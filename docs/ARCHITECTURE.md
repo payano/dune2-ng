@@ -77,7 +77,6 @@ world.checksum()       // u64 over all state, for desync detection and tests
 - `noise.rs`: coordinate hash, value noise and Voronoi cells used by the art.
 - `map_view.rs`: the map baked into 64×64-tile chunks (1024² textures, nearest filtering), re-bake of changed
   areas, drawing of visible chunks at the level that matches the zoom.
-- `test_map.rs`: TEMPORARY hand-made 96×64 map until generated maps (M1-05) replace it at the call in `app::run`.
 
 ## Game loop (client)
 ```

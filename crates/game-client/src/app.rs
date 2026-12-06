@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use game_core::Map;
+use game_core::mapgen::{self, MapGenParams};
 use macroquad::prelude::*;
 
 use crate::args::{Mode, View};
@@ -10,13 +11,13 @@ use crate::camera::{Camera, Zoom};
 use crate::camera_control::{self, CameraControl};
 use crate::display::Display;
 use crate::map_view::MapView;
-use crate::{screenshot, test_map};
+use crate::screenshot;
 
 /// Shown around the map where it does not fill the screen.
 const BACKGROUND: Color = Color::new(0.06, 0.05, 0.05, 1.0);
 
 pub async fn run(mode: Mode) {
-    let map = test_map::build();
+    let map = mapgen::generate(&MapGenParams::default());
     match mode {
         Mode::Play { fullscreen, view } => play(&map, fullscreen, view).await,
         Mode::Screenshot { path, frames, view } => {

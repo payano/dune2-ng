@@ -276,9 +276,9 @@ const _: () = assert!(
     "terrain art reaches further than REACH_TILES"
 );
 
-/// Ore amount drawn at full density; larger amounts look the same. A visual placeholder until
-/// balance data defines how much ore a tile holds.
-const ORE_FULL_AMOUNT: u16 = 1000;
+/// Ore amount drawn at full density; larger amounts look the same. Matches the richest tiles the
+/// map generator places (the core of a field); revisit when balance data defines ore amounts.
+const ORE_FULL_AMOUNT: u16 = 900;
 /// Density of the smallest non-zero amount, so even nearly harvested tiles stay visible.
 const ORE_MIN_DENSITY: f32 = 0.2;
 /// Side of the grid cells that hold at most one crystal each, in pixels: fits the largest of

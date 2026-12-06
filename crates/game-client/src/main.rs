@@ -9,7 +9,6 @@ mod map_view;
 mod noise;
 mod screenshot;
 mod terrain_art;
-mod test_map;
 
 use std::process::ExitCode;
 
