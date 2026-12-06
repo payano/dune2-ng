@@ -18,8 +18,8 @@ Prefer solutions Claude can verify itself (tests, headless runs, screenshots) ov
 crates/game-core/    deterministic simulation (NO engine, NO floats, NO I/O)
 crates/game-data/    data formats + loading (units, maps, missions; serde/RON)
 crates/game-net/     lockstep networking (later)
-crates/game-client/  Macroquad frontend: render, input, UI, audio, editor → the executable
-assets/              sprites, audio, maps, missions, data files
+crates/game-client/  Bevy 3D frontend (Macroquad 2D until M1-20): render, input, UI, audio, editor → the executable
+assets/              models (glTF, later), textures, audio, maps, missions, data files
 docs/
 ```
 
@@ -40,7 +40,8 @@ Everything in `game-core` must produce bit-identical results on every machine, O
    not even in single-player.
 5. **Fixed tick** (20 ticks/s). Game speed changes how many ticks run per second, never the tick's contents.
 6. **Every gameplay change keeps the determinism test passing**, and new state is added to `World::checksum()`.
-7. `game-core` must never depend on macroquad, egui, kira or any other engine/IO crate.
+7. `game-core` must never depend on bevy, macroquad, egui, kira or any other engine/IO crate. Bevy ECS is only a
+   client-side view: sim state lives in `World`, never in Bevy components.
 
 ## Conventions
 - Rust 2024 edition, stable toolchain. Keep `cargo clippy -D warnings` clean.

@@ -1,9 +1,13 @@
 # Backlog
 
-Status: `todo` · `doing` · `done`. Items are ordered by priority within each milestone.
+Status: `todo` · `doing` · `done` · `superseded` (replaced by a later item, named in the row).
+Items are ordered by priority within each milestone, except where a section gives a work order.
 IDs are stable; add new items at the end of the right section.
 
 ## M1: Skeleton
+
+**Work order after the switch to 3D:** M1-18 (look prototype) → M1-19 → M1-20 → M1-21 → M1-22 → M1-23 → M1-24 →
+M1-25 → M1-08, M1-12, M1-13, M1-14, M1-15 → M1-17.
 
 | ID | Item | Done when | Status |
 |---|---|---|---|
@@ -15,30 +19,41 @@ IDs are stable; add new items at the end of the right section.
 | M1-06 | `World` + `Command` + `step()` at 20 ticks/s; units with position, previous position, target, speed | Units move toward targets; never enter mountains | done |
 | M1-07 | `World::checksum()` (FNV-1a over all state) | Changes when state changes | done |
 | M1-08 | **Determinism test:** two worlds with the same seed and scripted commands → identical checksums for 1000+ ticks | Test passes; also a different seed → different checksum | todo |
-| M1-09 | Client window: fullscreen by default, `--windowed`, F11 / Alt+Enter toggle, Esc quits | Runs fullscreen on Linux | done |
-| M1-10 | Map rendering: bake the map to a texture with placeholder pixel art (per-pixel noise, dune ripples, cliff shading, ore speckles), nearest filtering | Screenshot looks like readable terrain | done |
-| M1-11 | Camera: WASD/arrows, edge scroll, middle-drag, wheel zoom toward cursor in steps, clamped to the map | Smooth control at all zoom levels | done |
+| M1-09 | Client window (Macroquad): fullscreen by default, `--windowed`, F11 / Alt+Enter toggle, Esc quits | Runs fullscreen on Linux | done (ported in M1-20) |
+| M1-10 | Map rendering: bake the map to a texture with placeholder pixel art (per-pixel noise, dune ripples, cliff shading, ore speckles), nearest filtering | Screenshot looks like readable terrain | superseded by M1-21 |
+| M1-11 | Camera: WASD/arrows, edge scroll, middle-drag, wheel zoom toward cursor in steps, clamped to the map | Smooth control at all zoom levels | superseded by M1-22 |
 | M1-12 | Fixed-timestep loop with accumulator and interpolated rendering | Motion smooth at 60/144 Hz | todo |
-| M1-13 | Selection: click, drag box, Shift adds; right-click → `Move` command with formation offsets | Units obey; selection visible | todo |
+| M1-13 | Selection: click, drag box, Shift adds; right-click → `Move` command with formation offsets. Uses the 3D picking of M1-25 | Units obey; selection visible (ring on the ground) | todo |
 | M1-14 | Game speed: pause (P), slower/faster (−/+) from 0.5× to 8× | Overlay shows speed; sim stays deterministic | todo |
 | M1-15 | Debug overlay (F1): FPS, tick, speed, seed, checksum, selection count; R = new random map | Visible and correct | todo |
-| M1-16 | Screenshot mode `--screenshot <path>` (renders N frames, saves PNG, exits) | Claude can verify visuals | done |
+| M1-16 | Screenshot mode `--screenshot <path>` (renders N frames, saves PNG, exits) | Claude can verify visuals | done (ported in M1-20) |
 | M1-17 | README: how to build, run and control the game | Present | todo |
+| M1-18 | **Look prototype** (Bevy, separate branch, throwaway code): a patch of generated map as 3D terrain with height, 2–3 low-poly units and a building made in code, sun with shadows, ambient occlusion, one explosion effect, RTS camera; screenshots from overview and close up | The owner has seen the screenshots and confirmed or changed art style, height in play and camera rotation; PLAN.md open decisions updated | todo |
+| M1-19 | **Elevation in the core:** `Map` gets an integer height layer (per tile corner, so slopes are exact); generator makes plateaus, cliffs and ramps from its noise; passability between tiles follows cliffs and ramps; heights in `checksum()` | Tests: same params → same heights; every plateau reachable by a ramp unless the generator marks it closed; cliffs block, ramps don't | todo |
+| M1-20 | **Bevy client:** replace Macroquad in `game-client`; the sim `World` lives in a Bevy resource; port the window modes (fullscreen, `--windowed`, F11 / Alt+Enter, Esc), CLI arguments (`--zoom`, `--center` become camera distance and focus) and the screenshot mode (offscreen render to PNG, works headless). Remove the 2D pixel-art and 2D camera code | All existing CLI flags work; `--screenshot` writes a correct PNG on this machine; clippy clean | todo |
+| M1-21 | **Terrain mesh:** chunked mesh built from the height layer, smooth normals with sharp cliff edges; terrain material blends sand, dunes, rock and mountain (splat weights + triplanar mapping on cliffs); ore as small crystal clusters; re-mesh of changed chunks | Screenshot: terrain types, cliffs and ramps are readable from overview and close up | todo |
+| M1-22 | **RTS camera:** perspective; pan (WASD/arrows, edge scroll, middle-drag) at a speed that scales with zoom; smooth wheel zoom toward the cursor with pitch that steepens when zoomed out; rotation (Q/E or Alt+drag) and a reset to north; follows terrain height; clamped to the map. Camera maths stays pure and tested. Designed so a script can drive it later (cutscenes) | Smooth control at all distances; unit tests for the maths | todo |
+| M1-23 | **Lighting and image baseline:** directional sun with cascaded shadows, sky and ambient light, ambient occlusion, tonemapping, anti-aliasing; graphics quality setting (low / high) | Screenshots at both qualities look right; 60 FPS on a 128×128 map on this machine at high | todo |
+| M1-24 | **Low-poly model kit:** code that builds meshes from primitives (box, bevelled box, prism, cylinder, wedge) with flat or soft normals and a faction-colour material slot; a first tank (hull + turning turret) and harvester | Screenshot: models read clearly at overview distance; faction colours distinct | todo |
+| M1-25 | **3D picking:** mouse ray → terrain point (ray march against the height field) and → unit (bounding shapes); screen-space box select of units | Clicking hits the right tile on slopes and cliff tops; tests for the ray maths | todo |
 
 ## M2: Movement & economy
 
 | ID | Item | Done when | Status |
 |---|---|---|---|
-| M2-01 | A* pathfinding on the tile grid with terrain costs; binary heap; reusable buffers | Tests: finds optimal paths, handles no-path | todo |
+| M2-01 | A* pathfinding on the tile grid with terrain costs, slope costs, cliffs blocking except at ramps; binary heap; reusable buffers | Tests: finds optimal paths, uses ramps, handles no-path | todo |
 | M2-02 | Time-sliced path requests (fixed node budget per tick) | 50 simultaneous orders don't spike frame time | todo |
 | M2-03 | Unit separation and simple local avoidance (deterministic) | Units don't stack; no jitter deadlocks in tests | todo |
 | M2-04 | Data files: `assets/data/units.ron`, `buildings.ron` loaded via `game-data` | Stats come from files | todo |
-| M2-05 | Buildings: footprint, placement rules (rock only, adjacent to own base), construction yard | Can place valid buildings; invalid ones rejected | todo |
+| M2-05 | Buildings: footprint, placement rules (flat rock only, adjacent to own base), construction yard | Can place valid buildings; invalid ones rejected (with a red ghost preview) | todo |
 | M2-06 | Economy: credits, harvester AI (find ore → harvest → return to refinery → unload), ore depletion | Harvest loop runs on its own | todo |
-| M2-07 | Production queue (multiple items, cancel, rally point) | Works from the sidebar | todo |
+| M2-07 | Production queue (multiple items, cancel, rally point) | Works from the interface | todo |
 | M2-08 | Power: plants produce, buildings consume; low power slows production | Shown in interface | todo |
-| M2-09 | Sidebar interface: credits, power bar, build buttons, queue progress, minimap | Usable with the mouse | todo |
-| M2-10 | Placeholder sprites generated in code for units and buildings (per-faction colours) | Readable at all zooms | todo |
+| M2-09 | Heads-up interface (replaces the sidebar idea): resources and power at the top, build and production panel, selection panel, minimap (click to move the camera, pings) | Usable with the mouse | todo |
+| M2-10 | Placeholder sprites generated in code for units and buildings (per-faction colours) | Readable at all zooms | superseded by M1-24 and M2-11 |
+| M2-11 | Building models from the model kit (construction yard, refinery, power plant, factory) and a construction animation (building rises, scaffold) | Screenshot: buildings distinct and readable | todo |
+| M2-12 | Modern order controls: control groups (Ctrl+number, double-tap to jump), Shift-queued orders with waypoint markers, smart right-click (move / harvest / attack by target) | Works in play | todo |
+| M2-13 | Unit motion feel (client only): turn rates, hulls tilt to follow slopes, independent turret rotation, track marks | Looks right in screenshots and play | todo |
 
 ## M3: Combat & opponent
 
@@ -46,27 +61,39 @@ IDs are stable; add new items at the end of the right section.
 |---|---|---|---|
 | M3-01 | Health, armour types, weapons (range, damage, reload), projectiles | Combat tests | todo |
 | M3-02 | Attack, attack-move, guard, auto-target nearest enemy in range | Works in play | todo |
-| M3-03 | Death, destruction, wreck/explosion events | Events reach the client | todo |
-| M3-04 | Fog of war (explored and visible per player) + rendering | Enemies hidden outside vision | todo |
+| M3-03 | Death, destruction, lasting wrecks, explosion events | Events reach the client | todo |
+| M3-04 | Fog of war (explored and visible per player) with line of sight over terrain height + rendering (soft-edged, darkened and desaturated) | Enemies hidden outside vision; ridges block sight in tests | todo |
 | M3-05 | AI player v1: build order, harvesting, defence, attack waves; issues `Command`s only | Beats a passive player; loses to an active one | todo |
 | M3-06 | Win/lose conditions + end screen | Game ends correctly | todo |
 | M3-07 | AI-vs-AI headless soak test (10k ticks, two runs, identical checksums) | Runs in CI and locally | todo |
 | M3-08 | Map hazard (placeholder creature or storm that threatens everyone) | Present and toggleable | todo |
+| M3-09 | High ground: units on higher ground get extra sight and range; firing uphill at units out of sight is not allowed | Tests for each rule | todo |
+| M3-10 | Ballistic projectiles in fixed-point 3D: arcs for artillery, straight shots for direct fire, terrain blocks or catches shells | Tests: a ridge stops a direct shot; arcs land where computed | todo |
+| M3-11 | Aircraft at altitude: fly over cliffs, separate targeting rules (only some weapons hit air) | Tests; works in play | todo |
 
 ## M4: Tools
 
 | ID | Item | Done when | Status |
 |---|---|---|---|
-| M4-01 | egui integration (verify bridge version) + debug/tweak panel | Panel toggles in game | todo |
+| M4-01 | egui integration via `bevy_egui` + debug/tweak panel | Panel toggles in game | todo |
 | M4-02 | Hot reload of data files (notify) | Editing `units.ron` updates the running game | todo |
 | M4-03 | Generator window with live sliders + seed; "open in editor" | Map regenerates while dragging | todo |
-| M4-04 | Map editor: paint terrain/ore, place start positions, buildings, units; undo/redo | Can make a map from scratch | todo |
-| M4-05 | Map file format (RON) save/load; "play this map" | Round-trip test | todo |
+| M4-04 | Map editor: paint terrain/ore, raise/lower/flatten heights, place ramps, start positions, buildings, units; undo/redo | Can make a map from scratch | todo |
+| M4-05 | Map file format (RON) save/load including heights; "play this map" | Round-trip test | todo |
 
 ## Later milestones (to be broken down)
-- **M5 Audio & feel:** kira music manager (calm/battle crossfade), sound effects with positional panning and
-  voice limits, generated placeholder sounds, visual effects, settings menu.
-- **M6 Campaign:** mission format + triggers, campaign map, briefings, in-engine cutscenes, save games,
-  faction differences, first missions.
+- **M5 Audio, effects & feel:** kira music manager (calm/battle crossfade), 3D-positioned sound effects with voice
+  limits, generated placeholder sounds, GPU particles, decals, bloom and heat haze, settings menu with graphics
+  quality.
+- **M6 Campaign & cutscenes:** mission format + triggers, campaign map, briefings, save games, faction
+  differences, first missions. Cutscene work, planned so far:
+  - Timeline format (RON) and player: camera, actor, effect, lighting, sound and text tracks; skip and replay
+  - Scripted camera: spline paths, look-at, follow, shake; smooth blend to and from player control
+  - In-mission scenes: `StartCutscene` / `EndCutscene` trigger actions in the sim, player control locked, skip jumps
+    to the end state
+  - Cinematic scenes without a sim (intro, between missions)
+  - Dialogue boxes with speaker name, portrait and subtitles; letterbox, title cards, fades
+  - `--cutscene`, `--screenshot-at` and `--record` flags so Claude can check scenes and the owner can review videos
+  - Timeline preview tool (egui): scrub, play from any time, capture the current view as a camera key
 - **M7 Multiplayer:** `game-net` lockstep, lobby/relay, desync detection, replays.
-- **M8 Identity & content:** setting, name, final art and audio, polish, packaging.
+- **M8 Identity & content:** setting, name, final models and audio, polish, packaging.

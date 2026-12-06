@@ -3,7 +3,9 @@
 ## Goals that shape the design
 | Goal | Consequence |
 |---|---|
-| Native desktop, fullscreen | Rust executable; Macroquad window with fullscreen toggle |
+| Native desktop, fullscreen | Rust executable; Bevy window with fullscreen toggle |
+| Modern 3D look | Bevy renderer: physically based lighting, shadows, ambient occlusion, particles, post-processing |
+| Height matters in play | Integer height layer in the core map; fixed-point 3D only where needed (projectiles, aircraft) |
 | Multiplayer later | **Deterministic lockstep simulation** from day one |
 | Campaign mode | Missions, triggers and campaign state live in the simulation and data files |
 | Tweakable maps and stats | Data-driven (RON files with hot reload), in-game editor, procedural generator with sliders |
@@ -17,7 +19,7 @@
 │ game-client  (the executable; engine-specific, replaceable)          │
 │                                                                      │
 │  Input ──► Command builder     Renderer (interpolated)   Audio (kira)│
-│  UI: sidebar, menus, briefings  Editor + debug panels (egui)         │
+│  UI: HUD, menus, briefings      Editor + debug panels (egui)         │
 │  Campaign flow (menus, save/load), hot reload of assets              │
 └───────────┬──────────────────────────────▲───────────────────────────┘
             │ Commands                     │ read-only state + events
@@ -59,7 +61,20 @@ world.checksum()       // u64 over all state, for desync detection and tests
 - AI players produce `Command`s through the same path as humans.
 - Mission triggers run inside `step`, so they stay deterministic.
 
-## Client modules (`crates/game-client/src`)
+## Client (`crates/game-client`) after the switch to Bevy (target)
+Bevy's ECS is a **client-side view** of the simulation. It never holds game state:
+- The sim `World` lives in a Bevy resource. A fixed-tick system feeds it the queued `Command`s and calls `step`.
+- Sync systems mirror sim units and buildings into render entities (spawned, moved, despawned by sim id), with
+  positions interpolated between the previous and current tick.
+- Input systems turn mouse and keyboard into `Command`s only.
+- Sim events (shots, deaths, construction done) trigger particles, sounds and interface messages.
+
+Planned modules (as Bevy plugins): `args` (CLI), `display` (window modes), `screenshot` (offscreen render → PNG,
+works headless), `camera` (pure RTS camera maths, tested) + `camera_control` (input), `terrain` (chunked height
+mesh and terrain material), `models` (low-poly model kit made in code), `picking` (mouse ray → terrain and units),
+`sim_sync`, `selection`, `hud`, `effects`, `audio`, `debug`.
+
+## Client modules today (Macroquad, 2D; replaced in M1-20) (`crates/game-client/src`)
 - `main.rs`: parses arguments once, builds the window config, hands control to `app`.
 - `args.rs`: CLI (`--windowed`, `--screenshot <path> [--frames <n>]`, `--zoom <scale>`, `--center <x,y>`,
   `--help`); exit 64 on bad usage. `--zoom`/`--center` set the starting view, so screenshots can show any spot.
@@ -115,33 +130,86 @@ These are summarised in CLAUDE.md and enforced by tests:
   credits ≥ X → spawn wave, show message, reveal area, win/lose, set flag.
   If data triggers become too limiting: embed **Rhai** with `no_float` (keeps scripts deterministic).
 - **Campaign file:** territory map, mission graph (choices → next mission), carried-over state (tech level, score).
-- **Briefings and cutscenes:** client-side (illustrated stills with pan and zoom, narration, text, in-engine
-  camera scripts). Not part of the simulation unless they affect gameplay.
+- **Briefings:** client-side (illustrated stills with pan and zoom, narration, text, the mission map with
+  objectives marked).
+
+## Cutscenes
+All cutscenes run **in the game engine**, using the same terrain, models, lighting and effects as play.
+No pre-rendered video, so they always match the game's look and can be changed by editing text files.
+
+**Three kinds:**
+| Kind | When | Simulation |
+|---|---|---|
+| **Cinematic** | Intro, between missions, campaign ending | None. A client-only scene: a map (or part of one), actors, lights. Floats are fine |
+| **In-mission scene** | Fired by a mission trigger: reinforcements arrive, a base is revealed, an enemy boss appears | The sim pauses (or keeps running with player control locked). Anything that changes gameplay goes through trigger actions inside `step`, so every player sees the same result |
+| **Short camera moment** | Brief "look here" without taking control away for long: camera flies to an event and back | Sim keeps running; client only |
+
+**Timeline file** (`assets/cutscenes/*.ron`): tracks of timed keyframes.
+- **Camera:** spline paths with position and look-at keys, ease in/out, follow an actor, shake, field of view.
+- **Actors:** spawn a model (unit, building or prop), move along a path, turn, aim turrets, fire, explode, despawn.
+  In-mission scenes can also point at real sim units by id.
+- **Effects and lighting:** particle bursts, decals, time of day and sun angle, fog, colour grade.
+- **Sound:** music cues, sound effects, voice lines.
+- **Text and framing:** subtitles with speaker name and portrait, title cards, letterbox bars, fades.
+- **Control:** wait for time or for a sim event; skip (Esc or click; in-mission skip jumps to the scene's end
+  state); replay seen cutscenes from the menu.
+
+**Characters:** shown as portraits in dialogue boxes (images made for the project or by AI tools, chosen in M8).
+Rigged and animated human figures are out of scope at first; vehicles, buildings, effects and camera work carry
+the scenes.
+
+**Verification without watching:** `--cutscene <file>` plays a timeline, `--screenshot-at <t>` saves frames at given
+times, and `--record <dir>` writes a frame sequence that ffmpeg can turn into a video for the owner to review.
+
+**Determinism:** cinematics never touch the sim. In-mission scenes are started and ended by sim trigger actions
+(`StartCutscene`, `EndCutscene`), which are recorded in replays, so all players agree when control is locked. The
+camera, actors that exist only for show, effects and text are client-only.
 
 ## Pathfinding
-- A* on the tile grid using typed costs (sand, dunes slower, rock, impassable mountains and buildings).
+- A* on the tile grid using typed costs (sand, dunes slower, rock, impassable mountains and buildings), plus
+  slope costs; cliffs block movement except at ramps.
 - Group moves: formation offsets; later **flow fields** when many units share a destination.
 - Time-sliced: a fixed node budget per tick keeps frame time stable and stays deterministic.
 - Later if maps grow large: hierarchical A* over map chunks.
 - Local avoidance: simple deterministic separation and yielding, no physics engine.
 
-## Rendering
-- Map baked into chunked textures (only touched chunks re-bake when terrain changes); units and buildings as
-  sprites on top.
-- Pixel art with nearest-neighbour filtering; zoom steps of 1/4, 1/2, 1, 2, 3, 4 and 6 screen pixels per art
-  pixel. Below 1 a pre-shrunk (box-filtered) copy is drawn at 1:1, so zooming out never aliases.
-- Fog of war: per-tile visibility grid from the sim, drawn as a texture overlay.
+## Terrain height (core)
+- `Map` carries an integer height per tile corner. Slopes are exact and identical on every machine; the client
+  builds its mesh from the same numbers.
+- Neighbouring tiles connect when their shared edge is not a cliff. Ramps are generated (and painted in the
+  editor) where plateaus meet lower ground.
+- Units move on the 2D grid (`FxVec`); their height comes from the map. Only projectiles and aircraft carry a
+  fixed-point height of their own.
+- Line of sight (fog of war, direct fire) samples terrain height along the line with integer maths.
+
+## Rendering (3D, Bevy)
+- **Terrain:** the height layer becomes a mesh in chunks (64×64 tiles); only changed chunks are re-meshed. A terrain
+  shader blends sand, dunes, rock and mountain from per-vertex weights, with triplanar mapping on cliffs so they
+  don't stretch. Ore is drawn as instanced crystal clusters.
+- **Models:** low-poly meshes built in code from primitives, with a faction-colour material slot. Many units of the
+  same type are drawn with GPU instancing. Externally made models (glTF) can replace them later.
+- **Lighting:** directional sun with cascaded shadow maps, sky and ambient light, ambient occlusion,
+  physically based materials, tonemapping, anti-aliasing. A low-quality setting turns off the expensive parts.
+- **Effects:** GPU particles (dust, smoke, fire, explosions, debris), decals (tracks, scorch marks), bloom and heat
+  haze. Visual only; driven by sim events.
+- **Camera:** perspective RTS camera: pan, zoom toward the cursor, rotation, pitch that changes with zoom.
+  The maths is pure and unit tested; the camera follows terrain height. It can be driven by player input or by a
+  script (cutscene timelines, "look here" moments), with smooth blends between the two.
+- **Fog of war:** per-tile visibility grid from the sim, uploaded as a texture that the terrain and model shaders
+  read (soft edges, explored areas darkened and desaturated).
 - Interpolated positions for smooth motion at any refresh rate.
+- **Screenshots:** render to an offscreen image and save a PNG, so it also works without a visible window.
 
 ## Software stack
 
 | Area | Choice | Notes |
 |---|---|---|
 | Language | **Rust** (stable, 2024 edition) | Cargo workspace |
-| Window, rendering, input | **Macroquad** 0.4 | Fullscreen, OpenGL; stable API; also builds to WebAssembly |
-| Editor, debug and tweak panels | **egui** (via an egui-macroquad bridge) | Check bridge/version compatibility when adding |
-| Game UI (sidebar, menus) | Custom-drawn in Macroquad | Pixel-art RTS interface |
-| Audio | **kira** | Music crossfades, sound-effect mixing, positional panning |
+| Window, rendering, input | **Bevy** (latest stable at port time, pinned) | 3D renderer on wgpu (Vulkan/Metal/DX12); replaces Macroquad 0.4 in M1-20 |
+| Particles | **bevy_hanabi** (GPU particles) | Check it matches the pinned Bevy version |
+| Editor, debug and tweak panels | **egui** via **bevy_egui** | Version must match Bevy |
+| Game UI (heads-up interface, menus) | Bevy UI | Minimal modern RTS interface |
+| Audio | **kira** (via bevy_kira_audio or directly) | Music crossfades, sound-effect mixing, 3D-positioned sounds |
 | Data formats | **serde** + **RON** (JSON where tools need it) | Units, buildings, maps, missions, campaign |
 | Hot reload | **notify** (file watcher) | Data and asset changes apply without restart |
 | Mission scripting (if needed) | **Rhai** (`no_float`) | Deterministic embedded scripting |
@@ -153,6 +221,7 @@ These are summarised in CLAUDE.md and enforced by tests:
 | Content tools (outside code) | AI music/voice/image tools, asset packs, artists | All content original or properly licensed |
 
 ## Swapping the engine
-Only `game-client` touches Macroquad, egui and kira. Moving to Bevy, Godot (godot-rust) or a web frontend
-(core compiled to WebAssembly) means rewriting rendering, UI and audio glue. Simulation, AI, pathfinding,
-missions, data formats and networking stay as they are.
+Only `game-client` touches the engine, egui and kira. This paid off when the game moved from a 2D Macroquad client
+to a 3D Bevy client: the simulation, map generator, fixed-point maths and tests carried over unchanged. The same
+holds for any later move (Godot via godot-rust, a web frontend): rendering, UI and audio glue are rewritten;
+simulation, AI, pathfinding, missions, data formats and networking stay as they are.
