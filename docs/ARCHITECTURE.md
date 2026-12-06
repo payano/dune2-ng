@@ -61,11 +61,23 @@ world.checksum()       // u64 over all state, for desync detection and tests
 
 ## Client modules (`crates/game-client/src`)
 - `main.rs`: parses arguments once, builds the window config, hands control to `app`.
-- `args.rs`: CLI (`--windowed`, `--screenshot <path> [--frames <n>]`, `--help`); exit 64 on bad usage.
+- `args.rs`: CLI (`--windowed`, `--screenshot <path> [--frames <n>]`, `--zoom <scale>`, `--center <x,y>`,
+  `--help`); exit 64 on bad usage. `--zoom`/`--center` set the starting view, so screenshots can show any spot.
 - `display.rs`: window config per mode; fullscreen toggle (F11 / Alt+Enter).
-- `app.rs`: play loop and screenshot loop; `draw_frame()` is where rendering plugs in.
+- `app.rs`: play loop and screenshot loop; builds the map, its `MapView` and the camera; `draw_frame()` is where
+  rendering plugs in.
 - `screenshot.rs`: framebuffer → upright opaque PNG, with real errors instead of panics.
-- `test_pattern.rs`: temporary frame until map rendering (M1-10) replaces it.
+- `camera.rs`: pure camera maths (no macroquad calls): zoom steps, world↔screen transforms, zoom toward a point,
+  drag, scroll, clamping/centring, resize. Screen units are physical pixels; every zoom step is a whole number of
+  pixels per tile and the map offset is rounded to whole pixels, so pixel art does not shimmer.
+- `camera_control.rs`: thin input layer onto the camera: WASD/arrows and edge scroll (fullscreen, focused only)
+  at a fixed screen speed, middle-drag, wheel zoom toward the cursor with platform-independent wheel stepping.
+- `terrain_art.rs`: pure, deterministic placeholder pixel art (16 px per tile): per-terrain textures, organic
+  borders, raised-terrain relief, ore crystals; bakes any tile rectangle plus half/quarter-size copies, in parallel.
+- `noise.rs`: coordinate hash, value noise and Voronoi cells used by the art.
+- `map_view.rs`: the map baked into 64×64-tile chunks (1024² textures, nearest filtering), re-bake of changed
+  areas, drawing of visible chunks at the level that matches the zoom.
+- `test_map.rs`: TEMPORARY hand-made 96×64 map until generated maps (M1-05) replace it at the call in `app::run`.
 
 ## Game loop (client)
 ```
@@ -115,8 +127,10 @@ These are summarised in CLAUDE.md and enforced by tests:
 - Local avoidance: simple deterministic separation and yielding, no physics engine.
 
 ## Rendering
-- Map rendered to a texture (re-baked when terrain changes); units and buildings as sprites on top.
-- Pixel art with nearest-neighbour filtering; integer-friendly zoom steps.
+- Map baked into chunked textures (only touched chunks re-bake when terrain changes); units and buildings as
+  sprites on top.
+- Pixel art with nearest-neighbour filtering; zoom steps of 1/4, 1/2, 1, 2, 3, 4 and 6 screen pixels per art
+  pixel. Below 1 a pre-shrunk (box-filtered) copy is drawn at 1:1, so zooming out never aliases.
 - Fog of war: per-tile visibility grid from the sim, drawn as a texture overlay.
 - Interpolated positions for smooth motion at any refresh rate.
 
