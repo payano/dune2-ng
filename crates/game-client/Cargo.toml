@@ -1,0 +1,13 @@
+[package]
+name = "game-client"
+description = "Macroquad frontend and game executable."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+game-core.workspace = true
+macroquad.workspace = true
+
+[lints]
+workspace = true

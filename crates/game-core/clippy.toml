@@ -1,0 +1,4 @@
+disallowed-types = [
+    { path = "f32", reason = "floats are not deterministic across machines; use Fx/FxVec" },
+    { path = "f64", reason = "floats are not deterministic across machines; use Fx/FxVec" },
+]

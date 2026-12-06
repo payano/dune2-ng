@@ -7,7 +7,7 @@ IDs are stable; add new items at the end of the right section.
 
 | ID | Item | Done when | Status |
 |---|---|---|---|
-| M1-01 | Cargo workspace: `game-core`, `game-client`; release/dev profiles (dependencies optimised in dev); `.gitignore` | `cargo build --workspace` succeeds | todo |
+| M1-01 | Cargo workspace: `game-core`, `game-client`; release/dev profiles (dependencies optimised in dev); `.gitignore` | `cargo build --workspace` succeeds | done |
 | M1-02 | Fixed-point math: `Fx` (i32 16.16), `FxVec`, `+ - * /`, integer sqrt length, `step_towards` | Unit tests for arithmetic, rounding, length | todo |
 | M1-03 | Seeded RNG (PCG32) inside the sim; `range`, state readable for checksum | Same seed → same sequence test | todo |
 | M1-04 | Map model: terrain enum (sand, dunes, rock, mountain), ore layer, passable/buildable queries | Unit tests | todo |

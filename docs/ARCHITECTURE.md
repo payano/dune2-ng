@@ -78,6 +78,8 @@ These are summarised in CLAUDE.md and enforced by tests:
 - One seeded PCG32 `Rng` inside the world.
 - Entities in `Vec`s sorted by id; no hash-map iteration; no threads inside `step`.
 - A test runs two worlds with the same seed and command script and asserts identical checksums every tick.
+- Enforced by the compiler where possible: `game-core` is `#![no_std]` (only `core` + `alloc`, so no clocks,
+  threads, I/O or hash maps exist), its `clippy.toml` disallows `f32`/`f64`, and `clippy::float_arithmetic` is denied.
 
 ## Multiplayer model (later)
 - **Lockstep with input delay:** commands issued at tick T execute at T+N (N ≈ 3–6 ticks, 150–300 ms),
@@ -126,7 +128,7 @@ These are summarised in CLAUDE.md and enforced by tests:
 | Map editing | In-game editor (egui) + procedural generator | Tiled import optional |
 | Tests | `cargo test`, determinism tests, headless sim runs | Screenshot mode in the client for visual checks |
 | Lint and format | clippy (`-D warnings`), rustfmt | |
-| Packaging | `cargo build --release` per platform | Linux first; Windows/macOS builds later (CI) |
+| Packaging | `cargo build --profile dist` per platform (fat LTO, stripped) | Linux first; Windows/macOS builds later (CI) |
 | Content tools (outside code) | AI music/voice/image tools, asset packs, artists | All content original or properly licensed |
 
 ## Swapping the engine
