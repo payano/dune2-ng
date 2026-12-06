@@ -19,7 +19,7 @@ const WINDOW_HEIGHT: u32 = 900;
 /// (unless a tiling window manager overrides the size; the capture reports the real size).
 pub fn conf(mode: &Mode) -> Conf {
     let (fullscreen, interactive) = match mode {
-        Mode::Play { fullscreen } => (*fullscreen, true),
+        Mode::Play { fullscreen, .. } => (*fullscreen, true),
         Mode::Screenshot { .. } => (false, false),
     };
     Conf {
@@ -43,6 +43,10 @@ pub struct Display {
 impl Display {
     pub fn new(fullscreen: bool) -> Self {
         Self { fullscreen }
+    }
+
+    pub fn is_fullscreen(&self) -> bool {
+        self.fullscreen
     }
 
     /// Call once per frame, before drawing.

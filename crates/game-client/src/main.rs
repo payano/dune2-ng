@@ -2,9 +2,14 @@
 
 mod app;
 mod args;
+mod camera;
+mod camera_control;
 mod display;
+mod map_view;
+mod noise;
 mod screenshot;
-mod test_pattern;
+mod terrain_art;
+mod test_map;
 
 use std::process::ExitCode;
 
