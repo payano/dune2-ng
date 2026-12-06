@@ -16,7 +16,7 @@ use crate::world::UnitId;
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Command {
     /// Order `units` to move to `target`, a world position in tile units. Unknown ids are
-    /// ignored.
+    /// ignored, and so is the whole order if `target` is on an impassable or off-map tile.
     Move {
         /// The units to order, in any order; duplicates are harmless.
         units: Vec<UnitId>,
