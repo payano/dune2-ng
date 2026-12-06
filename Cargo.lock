@@ -115,6 +115,7 @@ name = "game-client"
 version = "0.1.0"
 dependencies = [
  "game-core",
+ "image",
  "macroquad",
 ]
 
