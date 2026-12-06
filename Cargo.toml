@@ -10,6 +10,9 @@ publish = false
 [workspace.dependencies]
 game-core = { path = "crates/game-core" }
 macroquad = "0.4.16"
+# PNG encoding for screenshots. Same version and features macroquad already pulls in,
+# so this adds no crates to the build.
+image = { version = "0.24", default-features = false, features = ["png"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

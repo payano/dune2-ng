@@ -1,26 +1,30 @@
 //! The game executable: window, input, rendering and audio around the `game-core` simulation.
 
-use macroquad::prelude::*;
+mod app;
+mod args;
+mod display;
+mod screenshot;
+mod test_pattern;
 
-/// Working title until the game's real name is chosen.
-const TITLE: &str = "Untitled RTS";
+use std::process::ExitCode;
 
-fn window_conf() -> Conf {
-    Conf {
-        window_title: TITLE.to_owned(),
-        window_width: 1600,
-        window_height: 900,
-        fullscreen: true,
-        high_dpi: true,
-        window_resizable: true,
-        ..Default::default()
-    }
-}
+/// Exit code for invalid command-line arguments (BSD `EX_USAGE`).
+const EXIT_USAGE: u8 = 64;
 
-#[macroquad::main(window_conf)]
-async fn main() {
-    loop {
-        clear_background(BLACK);
-        next_frame().await;
-    }
+/// What `#[macroquad::main]` would generate, plus argument handling: the arguments decide
+/// how the window is created, so they are parsed before it exists.
+fn main() -> ExitCode {
+    let mode = match args::parse(std::env::args_os().skip(1)) {
+        Ok(args::Command::Run(mode)) => mode,
+        Ok(args::Command::Help) => {
+            print!("{}", args::usage());
+            return ExitCode::SUCCESS;
+        }
+        Err(err) => {
+            eprint!("error: {err}\n\n{}", args::usage());
+            return ExitCode::from(EXIT_USAGE);
+        }
+    };
+    macroquad::Window::from_config(display::conf(&mode), app::run(mode));
+    ExitCode::SUCCESS
 }
