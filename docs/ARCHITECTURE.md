@@ -59,6 +59,14 @@ world.checksum()       // u64 over all state, for desync detection and tests
 - AI players produce `Command`s through the same path as humans.
 - Mission triggers run inside `step`, so they stay deterministic.
 
+## Client modules (`crates/game-client/src`)
+- `main.rs`: parses arguments once, builds the window config, hands control to `app`.
+- `args.rs`: CLI (`--windowed`, `--screenshot <path> [--frames <n>]`, `--help`); exit 64 on bad usage.
+- `display.rs`: window config per mode; fullscreen toggle (F11 / Alt+Enter).
+- `app.rs`: play loop and screenshot loop; `draw_frame()` is where rendering plugs in.
+- `screenshot.rs`: framebuffer → upright opaque PNG, with real errors instead of panics.
+- `test_pattern.rs`: temporary frame until map rendering (M1-10) replaces it.
+
 ## Game loop (client)
 ```
 every frame:

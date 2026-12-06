@@ -8,21 +8,21 @@ IDs are stable; add new items at the end of the right section.
 | ID | Item | Done when | Status |
 |---|---|---|---|
 | M1-01 | Cargo workspace: `game-core`, `game-client`; release/dev profiles (dependencies optimised in dev); `.gitignore` | `cargo build --workspace` succeeds | done |
-| M1-02 | Fixed-point math: `Fx` (i32 16.16), `FxVec`, `+ - * /`, integer sqrt length, `step_towards` | Unit tests for arithmetic, rounding, length | todo |
-| M1-03 | Seeded RNG (PCG32) inside the sim; `range`, state readable for checksum | Same seed → same sequence test | todo |
-| M1-04 | Map model: terrain enum (sand, dunes, rock, mountain), ore layer, passable/buildable queries | Unit tests | todo |
+| M1-02 | Fixed-point math: `Fx` (i32 16.16), `FxVec`, `+ - * /`, integer sqrt length, `step_towards` | Unit tests for arithmetic, rounding, length | done |
+| M1-03 | Seeded RNG (PCG32) inside the sim; `range`, state readable for checksum | Same seed → same sequence test | done |
+| M1-04 | Map model: terrain enum (sand, dunes, rock, mountain), ore layer, passable/buildable queries | Unit tests | done |
 | M1-05 | Procedural map generator: integer value-noise fBm; parameters for size, seed, rock %, mountain %, dunes %, ore % | Same params → identical map; percentages within tolerance | todo |
 | M1-06 | `World` + `Command` + `step()` at 20 ticks/s; units with position, previous position, target, speed | Units move toward targets; never enter mountains | todo |
 | M1-07 | `World::checksum()` (FNV-1a over all state) | Changes when state changes | todo |
 | M1-08 | **Determinism test:** two worlds with the same seed and scripted commands → identical checksums for 1000+ ticks | Test passes; also a different seed → different checksum | todo |
-| M1-09 | Client window: fullscreen by default, `--windowed`, F11 / Alt+Enter toggle, Esc quits | Runs fullscreen on Linux | todo |
+| M1-09 | Client window: fullscreen by default, `--windowed`, F11 / Alt+Enter toggle, Esc quits | Runs fullscreen on Linux | done |
 | M1-10 | Map rendering: bake the map to a texture with placeholder pixel art (per-pixel noise, dune ripples, cliff shading, ore speckles), nearest filtering | Screenshot looks like readable terrain | todo |
 | M1-11 | Camera: WASD/arrows, edge scroll, middle-drag, wheel zoom toward cursor in steps, clamped to the map | Smooth control at all zoom levels | todo |
 | M1-12 | Fixed-timestep loop with accumulator and interpolated rendering | Motion smooth at 60/144 Hz | todo |
 | M1-13 | Selection: click, drag box, Shift adds; right-click → `Move` command with formation offsets | Units obey; selection visible | todo |
 | M1-14 | Game speed: pause (P), slower/faster (−/+) from 0.5× to 8× | Overlay shows speed; sim stays deterministic | todo |
 | M1-15 | Debug overlay (F1): FPS, tick, speed, seed, checksum, selection count; R = new random map | Visible and correct | todo |
-| M1-16 | Screenshot mode `--screenshot <path>` (renders N frames, saves PNG, exits) | Claude can verify visuals | todo |
+| M1-16 | Screenshot mode `--screenshot <path>` (renders N frames, saves PNG, exits) | Claude can verify visuals | done |
 | M1-17 | README: how to build, run and control the game | Present | todo |
 
 ## M2: Movement & economy
