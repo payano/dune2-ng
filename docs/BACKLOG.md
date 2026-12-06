@@ -9,6 +9,11 @@ IDs are stable; add new items at the end of the right section.
 **Work order after the switch to 3D:** M1-18 (look prototype) → M1-19 → M1-20 → M1-21 → M1-22 → M1-23 → M1-24 →
 M1-25 → M1-08, M1-12, M1-13, M1-14, M1-15 → M1-17.
 
+**Lessons from the look prototype (M1-18, branch `look-prototype`):** plateau outlines that follow tiles exactly
+look stair-stepped, so blur the level mask before meshing (M1-21); ramps read clearly only as explicit straight
+wedges; vertex colours are linear (convert the sRGB palette); `unlit` materials ignore emissive; boulders and
+strong sun shadows carry most of the look; units need larger faction-colour areas to read at overview distance.
+
 | ID | Item | Done when | Status |
 |---|---|---|---|
 | M1-01 | Cargo workspace: `game-core`, `game-client`; release/dev profiles (dependencies optimised in dev); `.gitignore` | `cargo build --workspace` succeeds | done |
@@ -19,22 +24,22 @@ M1-25 → M1-08, M1-12, M1-13, M1-14, M1-15 → M1-17.
 | M1-06 | `World` + `Command` + `step()` at 20 ticks/s; units with position, previous position, target, speed | Units move toward targets; never enter mountains | done |
 | M1-07 | `World::checksum()` (FNV-1a over all state) | Changes when state changes | done |
 | M1-08 | **Determinism test:** two worlds with the same seed and scripted commands → identical checksums for 1000+ ticks | Test passes; also a different seed → different checksum | todo |
-| M1-09 | Client window (Macroquad): fullscreen by default, `--windowed`, F11 / Alt+Enter toggle, Esc quits | Runs fullscreen on Linux | done (ported in M1-20) |
+| M1-09 | Client window (Macroquad): fullscreen by default, `--windowed`, F11 / Alt+Enter toggle, Esc quits | Runs fullscreen on Linux | done in Macroquad; to be ported in M1-20 |
 | M1-10 | Map rendering: bake the map to a texture with placeholder pixel art (per-pixel noise, dune ripples, cliff shading, ore speckles), nearest filtering | Screenshot looks like readable terrain | superseded by M1-21 |
 | M1-11 | Camera: WASD/arrows, edge scroll, middle-drag, wheel zoom toward cursor in steps, clamped to the map | Smooth control at all zoom levels | superseded by M1-22 |
 | M1-12 | Fixed-timestep loop with accumulator and interpolated rendering | Motion smooth at 60/144 Hz | todo |
 | M1-13 | Selection: click, drag box, Shift adds; right-click → `Move` command with formation offsets. Uses the 3D picking of M1-25 | Units obey; selection visible (ring on the ground) | todo |
 | M1-14 | Game speed: pause (P), slower/faster (−/+) from 0.5× to 8× | Overlay shows speed; sim stays deterministic | todo |
 | M1-15 | Debug overlay (F1): FPS, tick, speed, seed, checksum, selection count; R = new random map | Visible and correct | todo |
-| M1-16 | Screenshot mode `--screenshot <path>` (renders N frames, saves PNG, exits) | Claude can verify visuals | done (ported in M1-20) |
+| M1-16 | Screenshot mode `--screenshot <path>` (renders N frames, saves PNG, exits) | Claude can verify visuals | done in Macroquad; to be ported in M1-20 |
 | M1-17 | README: how to build, run and control the game | Present | todo |
-| M1-18 | **Look prototype** (Bevy, separate branch, throwaway code): a patch of generated map as 3D terrain with height, 2–3 low-poly units and a building made in code, sun with shadows, ambient occlusion, one explosion effect, RTS camera; screenshots from overview and close up | The owner has seen the screenshots and confirmed or changed art style, height in play and camera rotation; PLAN.md open decisions updated | todo |
+| M1-18 | **Look prototype** (Bevy, separate branch, throwaway code): a patch of generated map as 3D terrain with height, 2–3 low-poly units and a building made in code, sun with shadows, ambient occlusion, one explosion effect, RTS camera; screenshots from overview and close up | The owner has seen the screenshots and confirmed or changed art style, height in play and camera rotation; PLAN.md open decisions updated | done (branch `look-prototype`; all three confirmed) |
 | M1-19 | **Elevation in the core:** `Map` gets an integer height layer (per tile corner, so slopes are exact); generator makes plateaus, cliffs and ramps from its noise; passability between tiles follows cliffs and ramps; heights in `checksum()` | Tests: same params → same heights; every plateau reachable by a ramp unless the generator marks it closed; cliffs block, ramps don't | todo |
 | M1-20 | **Bevy client:** replace Macroquad in `game-client`; the sim `World` lives in a Bevy resource; port the window modes (fullscreen, `--windowed`, F11 / Alt+Enter, Esc), CLI arguments (`--zoom`, `--center` become camera distance and focus) and the screenshot mode (offscreen render to PNG, works headless). Remove the 2D pixel-art and 2D camera code | All existing CLI flags work; `--screenshot` writes a correct PNG on this machine; clippy clean | todo |
 | M1-21 | **Terrain mesh:** chunked mesh built from the height layer, smooth normals with sharp cliff edges; terrain material blends sand, dunes, rock and mountain (splat weights + triplanar mapping on cliffs); ore as small crystal clusters; re-mesh of changed chunks | Screenshot: terrain types, cliffs and ramps are readable from overview and close up | todo |
 | M1-22 | **RTS camera:** perspective; pan (WASD/arrows, edge scroll, middle-drag) at a speed that scales with zoom; smooth wheel zoom toward the cursor with pitch that steepens when zoomed out; rotation (Q/E or Alt+drag) and a reset to north; follows terrain height; clamped to the map. Camera maths stays pure and tested. Designed so a script can drive it later (cutscenes) | Smooth control at all distances; unit tests for the maths | todo |
 | M1-23 | **Lighting and image baseline:** directional sun with cascaded shadows, sky and ambient light, ambient occlusion, tonemapping, anti-aliasing; graphics quality setting (low / high) | Screenshots at both qualities look right; 60 FPS on a 128×128 map on this machine at high | todo |
-| M1-24 | **Low-poly model kit:** code that builds meshes from primitives (box, bevelled box, prism, cylinder, wedge) with flat or soft normals and a faction-colour material slot; a first tank (hull + turning turret) and harvester | Screenshot: models read clearly at overview distance; faction colours distinct | todo |
+| M1-24 | **Low-poly model kit:** code that builds meshes from primitives (box, bevelled box, prism, cylinder, wedge) with flat or soft normals and a faction-colour material slot; a first tank (hull + turning turret) and harvester. Models sit behind one interface so loaded higher-poly glTF models can replace them later | Screenshot: models read clearly at overview distance; faction colours distinct | todo |
 | M1-25 | **3D picking:** mouse ray → terrain point (ray march against the height field) and → unit (bounding shapes); screen-space box select of units | Clicking hits the right tile on slopes and cliff tops; tests for the ray maths | todo |
 
 ## M2: Movement & economy
@@ -96,4 +101,4 @@ M1-25 → M1-08, M1-12, M1-13, M1-14, M1-15 → M1-17.
   - `--cutscene`, `--screenshot-at` and `--record` flags so Claude can check scenes and the owner can review videos
   - Timeline preview tool (egui): scrub, play from any time, capture the current view as a camera key
 - **M7 Multiplayer:** `game-net` lockstep, lobby/relay, desync detection, replays.
-- **M8 Identity & content:** setting, name, final models and audio, polish, packaging.
+- **M8 Identity & content:** setting, name, final models (higher-poly glTF loaded through the model interface of M1-24) and audio, polish, packaging.

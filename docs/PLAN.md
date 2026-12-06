@@ -24,13 +24,12 @@ so the direction changed:
 | Engine | **Bevy** replaces Macroquad in `game-client`. `game-core` is unchanged and stays engine-free |
 | Height in gameplay | **Matters** (level B): high ground gives sight and range, ridges block line of sight, cliffs are crossed only at ramps, slopes slow vehicles, shells fly in arcs and can hit terrain, aircraft fly at altitude |
 | Physics | No physics engine in the sim (it can't stay deterministic). Purely visual effects (debris, wreck tumbling) may use client-side physics |
-| Art | **Stylized low-poly, made in code**: flat- or softly-shaded shapes, faction colours, strong lighting. External or AI-generated models stay possible later |
-| Camera | Free RTS camera: pan, smooth zoom from overview down to near the ground, rotation |
+| Art | **Stylized low-poly, made in code** for now: flat- or softly-shaded shapes, faction colours, strong lighting. Higher-poly models (glTF) will be loaded later, so model code sits behind one interface that a loaded model can replace |
+| Camera | Free RTS camera: pan, smooth zoom from overview down to near the ground, free rotation with a key to reset to north |
 | Controls and interface | Modern RTS conventions: control groups, shift-queued orders, rally points, smart right-click, a minimal heads-up interface and a minimap instead of a heavy sidebar |
 
-**Proposed and still to confirm:** the art style, the gameplay level of height, and camera rotation. They are
-checked by the **look prototype** (M1-18) before the client is ported. If the owner changes their mind, only
-the M1 3D items and this table change.
+**Confirmed by the owner after the look prototype (M1-18, 2026-12-06):** the art style, height level B and free
+camera rotation. The prototype stays on the `look-prototype` branch as a reference; its code is not merged.
 
 ## Milestones
 
@@ -91,9 +90,9 @@ voices; polish the interface; balance; packaging for Linux, Windows, macOS.
 | Decision | When needed | Status |
 |---|---|---|
 | Setting, game name, factions | Before M6 (content) | Open; placeholders for now |
-| Art style | Look prototype (M1-18) | Proposed: stylized low-poly made in code |
-| How much height matters in play | Look prototype (M1-18) | Proposed: level B (see the table above) |
-| Camera rotation | Look prototype (M1-18) | Proposed: free rotation, with a key to reset to north |
+| Art style | Look prototype (M1-18) | **Decided:** stylized low-poly made in code as the proof of concept; load higher-poly models later |
+| How much height matters in play | Look prototype (M1-18) | **Decided:** level B (see the table above) |
+| Camera rotation | Look prototype (M1-18) | **Decided:** free rotation, with a key to reset to north |
 | Bevy version | M1-20 | Latest stable at port time; pinned, upgraded deliberately |
 | Map size limits | M2 (pathfinding design) | Default 128×128, max ~256×256 |
 | Data triggers vs. Rhai scripting | M6 | Start with data triggers |
