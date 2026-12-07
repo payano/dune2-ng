@@ -6,6 +6,7 @@
 
 mod app;
 mod args;
+mod bench;
 mod camera;
 mod diag;
 mod display;

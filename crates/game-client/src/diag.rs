@@ -6,7 +6,8 @@
 //! - F7: anti-aliasing (SMAA)
 //! - F8: terrain detail: chosen by distance, then forced to level 0, 1, 2
 //!
-//! Everything starts on; these keys only exist to measure.
+//! Everything starts on; these keys only exist to measure. `--bench` (see `bench.rs`) goes
+//! through the same settings on its own.
 
 use bevy::anti_alias::smaa::Smaa;
 use bevy::prelude::*;
@@ -17,8 +18,15 @@ pub struct DiagPlugin;
 
 impl Plugin for DiagPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Toggles>()
-            .add_systems(Update, (toggle, hide_new_ore).chain());
+        app.init_resource::<Toggles>().add_systems(
+            Update,
+            (
+                keys,
+                apply.run_if(resource_changed::<Toggles>),
+                hide_new_ore,
+            )
+                .chain(),
+        );
     }
 }
 
@@ -61,41 +69,49 @@ fn next_level(level: Option<usize>) -> Option<usize> {
     }
 }
 
-fn toggle(
+/// F5–F8 change the settings; [`apply`] carries them out.
+fn keys(
     keys: Res<ButtonInput<KeyCode>>,
     mut toggles: ResMut<Toggles>,
     force: Option<Res<ForceLevel>>,
     mut commands: Commands,
-    mut lights: Query<&mut DirectionalLight>,
-    mut ore: Query<&mut Visibility, With<OreCrystals>>,
-    cameras: Query<Entity, With<Camera3d>>,
 ) {
     if keys.just_pressed(KeyCode::F5) {
         toggles.shadows = !toggles.shadows;
-        for mut light in &mut lights {
-            light.shadow_maps_enabled = toggles.shadows;
-        }
     }
     if keys.just_pressed(KeyCode::F6) {
         toggles.ore = !toggles.ore;
-        for mut visibility in &mut ore {
-            *visibility = ore_visibility(toggles.ore);
-        }
     }
     if keys.just_pressed(KeyCode::F7) {
         toggles.smaa = !toggles.smaa;
-        for camera in &cameras {
-            if toggles.smaa {
-                commands.entity(camera).insert(Smaa::default());
-            } else {
-                commands.entity(camera).remove::<Smaa>();
-            }
-        }
     }
     if keys.just_pressed(KeyCode::F8) {
         match next_level(force.map(|f| f.0)) {
             Some(level) => commands.insert_resource(ForceLevel(level)),
             None => commands.remove_resource::<ForceLevel>(),
+        }
+    }
+}
+
+/// Switches the features to match [`Toggles`] (from the keys, or from the benchmark).
+fn apply(
+    toggles: Res<Toggles>,
+    mut commands: Commands,
+    mut lights: Query<&mut DirectionalLight>,
+    mut ore: Query<&mut Visibility, With<OreCrystals>>,
+    cameras: Query<(Entity, Has<Smaa>), With<Camera3d>>,
+) {
+    for mut light in &mut lights {
+        light.shadow_maps_enabled = toggles.shadows;
+    }
+    for mut visibility in &mut ore {
+        *visibility = ore_visibility(toggles.ore);
+    }
+    for (camera, has_smaa) in &cameras {
+        if toggles.smaa && !has_smaa {
+            commands.entity(camera).insert(Smaa::default());
+        } else if !toggles.smaa && has_smaa {
+            commands.entity(camera).remove::<Smaa>();
         }
     }
 }

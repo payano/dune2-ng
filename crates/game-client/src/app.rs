@@ -5,12 +5,14 @@ use std::time::Duration;
 use bevy::app::ScheduleRunnerPlugin;
 use bevy::light::CascadeShadowConfigBuilder;
 use bevy::prelude::*;
+use bevy::window::PresentMode;
 use bevy::winit::WinitPlugin;
 use game_core::World;
 use game_core::mapgen::{self, MapGenParams};
 
 use crate::args::{Mode, View};
-use crate::camera::{self, DEFAULT_DISTANCE, MapView};
+use crate::bench::BenchPlugin;
+use crate::camera::{self, DEFAULT_DISTANCE, MAX_DISTANCE, MapView};
 use crate::diag::DiagPlugin;
 use crate::display;
 use crate::perf::PerfOverlayPlugin;
@@ -36,6 +38,20 @@ pub fn build(mode: Mode) -> App {
                 .add_systems(Update, camera::control.before(camera::apply))
                 .add_plugins((PerfOverlayPlugin, DiagPlugin));
             view
+        }
+        Mode::Bench { fullscreen, view } => {
+            let mut window = display::window_plugin(fullscreen);
+            if let Some(window) = &mut window.primary_window {
+                // Uncapped, so the frame time shows the real cost.
+                window.present_mode = PresentMode::AutoNoVsync;
+            }
+            app.add_plugins(DefaultPlugins.set(window))
+                .add_systems(Update, display::quit_on_escape)
+                .add_plugins((DiagPlugin, BenchPlugin));
+            View {
+                distance: view.distance.or(Some(MAX_DISTANCE)),
+                ..view
+            }
         }
         Mode::Screenshot { path, frames, view } => {
             app.add_plugins((

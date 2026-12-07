@@ -26,6 +26,8 @@ docs/
 ## Commands
 - Run: `cargo run --release -p game-client` (fullscreen; `-- --windowed` for a window)
 - Test: `cargo test --workspace`
+- Rendering cost: `cargo run --release -p game-client -- --bench` (about a minute, prints a table). Needs the real
+  GPU: Claude's shell has none, so the owner runs it and pastes the output
 - Lint: `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all`
 - Screenshot for verification: `cargo run -p game-client -- --screenshot <path> [--zoom <dist>] [--center <x,y>]`,
   then view the PNG. Renders offscreen (no window); in a shell without GPU access it falls back to llvmpipe

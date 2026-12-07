@@ -27,6 +27,8 @@ pub enum Command {
 pub enum Mode {
     /// Normal interactive play.
     Play { fullscreen: bool, view: View },
+    /// Measure frame times under several rendering settings in turn, print them and exit.
+    Bench { fullscreen: bool, view: View },
     /// Render `frames` frames offscreen at a fixed size, save the last one as a PNG and exit.
     Screenshot {
         path: PathBuf,
@@ -54,6 +56,7 @@ pub enum ArgError {
     Repeated(&'static str),
     InvalidFrames(String),
     FramesWithoutScreenshot,
+    BenchWithScreenshot,
     InvalidZoom(String),
     InvalidCenter(String),
     InvalidTerrainLevel(String),
@@ -69,6 +72,7 @@ impl fmt::Display for ArgError {
                 write!(f, "--frames must be a positive integer, got '{value}'")
             }
             Self::FramesWithoutScreenshot => write!(f, "--frames only applies to --screenshot"),
+            Self::BenchWithScreenshot => write!(f, "--bench and --screenshot cannot be combined"),
             Self::InvalidZoom(value) => {
                 write!(
                     f,
@@ -100,6 +104,9 @@ Usage: {bin} [OPTIONS]
 
 Options:
   --windowed            Start in a window instead of fullscreen
+  --bench               Measure frame and GPU times with shadows, ore, anti-aliasing and
+                        terrain detail switched in turn (vsync off, about a minute), print a
+                        table and exit. Zoomed fully out unless --zoom is given
   --screenshot <PATH>   Render {width}x{height} offscreen (no window), save it as PNG to PATH
                         and exit
   --frames <N>          Frames to render before the screenshot (default {DEFAULT_SCREENSHOT_FRAMES})
@@ -129,6 +136,7 @@ Keys:
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgError> {
     let mut args = args.into_iter();
     let mut windowed = false;
+    let mut bench = false;
     let mut screenshot: Option<PathBuf> = None;
     let mut frames: Option<u32> = None;
     let mut view = View::default();
@@ -137,6 +145,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
         match arg.to_str() {
             Some("-h" | "--help") => return Ok(Command::Help),
             Some("--windowed") => windowed = true,
+            Some("--bench") => bench = true,
             Some("--screenshot") => {
                 const FLAG: &str = "--screenshot";
                 let path = PathBuf::from(value(&mut args, FLAG)?);
@@ -166,7 +175,14 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
         }
     }
 
+    if bench && screenshot.is_some() {
+        return Err(ArgError::BenchWithScreenshot);
+    }
     let mode = match (screenshot, frames) {
+        (None, None) if bench => Mode::Bench {
+            fullscreen: !windowed,
+            view,
+        },
         (Some(path), frames) => Mode::Screenshot {
             path,
             frames: frames.unwrap_or(DEFAULT_SCREENSHOT_FRAMES),
@@ -389,6 +405,7 @@ mod tests {
         let text = usage();
         for option in [
             "--windowed",
+            "--bench",
             "--screenshot",
             "--frames",
             "--zoom",
@@ -474,6 +491,35 @@ mod tests {
                 "--terrain-lod {bad}"
             );
         }
+    }
+
+    #[test]
+    fn bench_takes_window_and_view_options() {
+        assert_eq!(
+            run(&["--bench", "--windowed", "--zoom", "60"]),
+            Mode::Bench {
+                fullscreen: false,
+                view: View {
+                    distance: Some(60.0),
+                    ..View::default()
+                }
+            }
+        );
+        assert_eq!(
+            run(&["--bench"]),
+            Mode::Bench {
+                fullscreen: true,
+                view: View::default()
+            }
+        );
+        assert_eq!(
+            parse_strs(&["--bench", "--screenshot", "a.png"]),
+            Err(ArgError::BenchWithScreenshot)
+        );
+        assert_eq!(
+            parse_strs(&["--bench", "--frames", "3"]),
+            Err(ArgError::FramesWithoutScreenshot)
+        );
     }
 
     #[test]
