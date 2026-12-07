@@ -8,7 +8,7 @@
 //!
 //! Uses only the crate's public API, as a peer or a replay player would.
 
-use game_core::{Command, Fx, FxVec, MapGenParams, Rng, UnitId, World, mapgen};
+use game_core::{Command, Fx, FxVec, Map, MapGenParams, Rng, UnitId, World, mapgen};
 
 /// More ticks than the 1000 the backlog asks for: 100 s of game time.
 const TICKS: usize = 2000;
@@ -160,28 +160,57 @@ fn the_script_exercises_the_rules() {
     assert!(unknown_ids > 10, "{unknown_ids}");
     assert!(busy_ticks > 100, "{busy_ticks}");
 
-    // Units keep moving through the whole run; some arrive, others stop against an obstacle.
+    // Units keep moving through the whole run; most arrive, others stop short in a crowd.
     let (mut world, _) = scenario.build();
-    let (mut moving_ticks, mut arrived, mut blocked) = (0, 0, 0);
+    let (mut moving_ticks, mut arrived, mut short) = (0, 0, 0);
+    let (mut climbs, mut detours, mut carried_over, mut path_nodes) = (0, 0, 0, 0);
+    let mut order_height = vec![None; world.units().len()];
     for commands in &log {
         let before = world.units().to_vec();
         world.step(commands);
         if world.units().iter().any(|u| u.pos != u.prev_pos) {
             moving_ticks += 1;
         }
-        for (was, unit) in before.iter().zip(world.units()) {
+        path_nodes += world.path_nodes_last_step();
+        if world.path_queue().len() > 0 {
+            carried_over += 1;
+        }
+        for ((was, unit), height) in before.iter().zip(world.units()).zip(&mut order_height) {
+            if unit.target.is_some() && unit.path.len() > 1 {
+                detours += 1;
+            }
+            if was.target != unit.target && unit.target.is_some() {
+                *height = Some(world.map().height_at(unit.pos));
+            }
             if let (Some(target), None) = (was.target, unit.target) {
                 if unit.pos == target {
                     arrived += 1;
                 } else {
-                    blocked += 1;
+                    // Unreachable target, or stopped short in a crowd.
+                    short += 1;
+                }
+                // Arrived on another plateau level than the order was given on.
+                let level = Fx::from_int(i32::from(Map::STEPS_PER_LEVEL));
+                if let Some(start) = height.take()
+                    && (world.map().height_at(unit.pos) - start).abs() >= level
+                {
+                    climbs += 1;
                 }
             }
         }
     }
     assert!(moving_ticks > TICKS * 9 / 10, "{moving_ticks}");
     assert!(arrived > 20, "{arrived}");
-    assert!(blocked > 20, "{blocked}");
+    assert!(short > 20, "{short}");
+    // Paths lead up and down ramps and around obstacles.
+    assert!(climbs > 10, "{climbs}");
+    assert!(
+        detours > 1000,
+        "{detours} unit-ticks on a path with corners"
+    );
+    assert!(path_nodes > 100_000, "{path_nodes}");
+    // Some ticks run out of path budget and finish searches in a later tick.
+    assert!(carried_over > 50, "{carried_over}");
     for unit in world.units() {
         let (tx, ty) = unit.pos.tile();
         assert!(world.map().is_passable(tx, ty), "{unit:?}");
@@ -248,8 +277,8 @@ fn checksum_trace_matches_frozen_value() {
     assert_eq!(trace.len(), TICKS);
     assert_eq!(
         trace.last().copied(),
-        Some(0xccd1_338d_513a_dd18),
+        Some(0x011a_496c_27d3_31fd),
         "final checksum"
     );
-    assert_eq!(fold(&trace), 0x45e8_f082_e336_065f, "trace");
+    assert_eq!(fold(&trace), 0x246d_f55c_0330_76b3, "trace");
 }

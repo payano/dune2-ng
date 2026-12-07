@@ -24,9 +24,11 @@
 extern crate alloc;
 
 pub mod command;
+pub mod crowd;
 pub mod fx;
 pub mod map;
 pub mod mapgen;
+pub mod path;
 pub mod rng;
 pub mod world;
 
