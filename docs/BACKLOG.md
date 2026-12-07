@@ -7,7 +7,7 @@ IDs are stable; add new items at the end of the right section.
 ## M1: Skeleton
 
 **Work order after the switch to 3D:** M1-18 (look prototype) → M1-08 (determinism test first, so it guards every
-later sim change) → M1-19 → M1-20 → M1-21 → M1-26 → M1-22 → M1-23 → M1-24 → M1-25 → M1-12, M1-13, M1-14, M1-15 → M1-17.
+later sim change) → M1-19 → M1-20 → M1-21 → M1-26 → M1-27 → M1-22 → M1-23 → M1-24 → M1-25 → M1-12, M1-13, M1-14, M1-15 → M1-17.
 
 **Lessons from the look prototype (M1-18, branch `look-prototype`, tag `m1-18-look-prototype`; read its
 `crates/look-proto` for the terrain and model-kit code when doing M1-21 and M1-24):** plateau outlines that follow tiles exactly
@@ -42,7 +42,8 @@ strong sun shadows carry most of the look; units need larger faction-colour area
 | M1-23 | **Lighting and image baseline:** directional sun with cascaded shadows, sky and ambient light, ambient occlusion, tonemapping, anti-aliasing; graphics quality setting (low / high) | Screenshots at both qualities look right; 60 FPS on a 128×128 map on this machine at high | todo |
 | M1-24 | **Low-poly model kit:** code that builds meshes from primitives (box, bevelled box, prism, cylinder, wedge) with flat or soft normals and a faction-colour material slot; a first tank (hull + turning turret) and harvester. Models sit behind one interface so loaded higher-poly glTF models can replace them later | Screenshot: models read clearly at overview distance; faction colours distinct | todo |
 | M1-25 | **3D picking:** mouse ray → terrain point (ray march against the height field) and → unit (bounding shapes); screen-space box select of units | Clicking hits the right tile on slopes and cliff tops; tests for the ray maths | todo |
-| M1-26 | **Terrain LOD:** each chunk meshed at 4, 2 and 1 cells per tile side; the camera's distance to each chunk picks the level; skirts or stitched edges hide seams between chunks at different levels; shadow passes use the same levels | Zoomed-out view draws ≥4× fewer triangles; no visible cracks in screenshots; 60 FPS zoomed out on the Iris Xe | doing (all but the FPS check done: `mesh.rs` levels 0–2 with skirts and a per-level error; `lod.rs` picks the coarsest level under 1 px error, and level ≥1 once full-detail cells are under 3 px; zoomed out 1.21M → 285k triangles (4.2×), screenshots match full detail, crack test over all level pairs; `--terrain-lod N` forces a level; F3 overlay shows terrain triangles. Waiting for the owner to read FPS on the Iris Xe) |
+| M1-26 | **Terrain LOD:** each chunk meshed at 4, 2 and 1 cells per tile side; the camera's distance to each chunk picks the level; skirts or stitched edges hide seams between chunks at different levels; shadow passes use the same levels | Zoomed-out view draws ≥4× fewer triangles; no visible cracks in screenshots; 60 FPS zoomed out on the Iris Xe | done (`mesh.rs` levels 0–2 with skirts and a per-level error; `lod.rs` picks the coarsest level under 1 px error, and level ≥1 once full-detail cells are under 3 px; zoomed out 1.21M → 285k terrain triangles (4.2×), screenshots match full detail, crack test over all level pairs; `--terrain-lod N` forces a level; F3 overlay shows terrain triangles. The 60 FPS goal was **not** met: about 40 FPS zoomed out on the Iris Xe, so triangles were not the limit; moved to M1-27) |
+| M1-27 | **Zoomed-out frame rate:** find what costs frame time zoomed out on the Iris Xe with the debug keys F5–F8 (shadows, ore crystals, SMAA, terrain level) and the window size, then fix it (suspects: 248k ore crystal triangles drawn into 4 shadow cascades, shadow distance, per-pixel terrain shader cost at high resolution) | 60 FPS zoomed out on the Iris Xe | todo |
 
 ## M2: Movement & economy
 
