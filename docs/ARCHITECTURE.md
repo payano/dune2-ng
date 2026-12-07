@@ -77,15 +77,19 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
 ## Client modules today (`crates/game-client/src`)
 - `main.rs`: parses arguments before Bevy starts, builds the app, maps `AppExit` to the process exit code.
 - `args.rs`: CLI (`--windowed`, `--screenshot <path> [--frames <n>]`, `--zoom <distance>`, `--center <x,y>`,
-  `--help`); exit 64 on bad usage. `--zoom`/`--center` set the camera's starting distance (tiles) and focus tile.
+  `--yaw <deg>`, `--help`); exit 64 on bad usage. `--zoom`/`--center`/`--yaw` set the camera's starting distance
+  (tiles), focus tile and heading.
 - `app.rs`: builds the Bevy app per mode (play: winit window; screenshot: no window, `WinitPlugin` disabled,
   schedule runner); generates the map, inserts the `Sim`, spawns terrain, camera and a basic sun.
 - `sim.rs`: `Sim` resource holding the `game-core` `World` (read-only to everyone else), `PendingCommands`, and
   the `FixedUpdate` system that calls `step` at 20 Hz. `ground_steps` asks the sim for the ground height under a
   float point (input-side float → fixed conversion).
 - `display.rs`: window plugin per mode (borderless fullscreen or 1600×900 logical), F11 / Alt+Enter toggle, Esc.
-- `camera.rs`: basic map camera (focus, distance, pitch that steepens with distance) with pure tested maths;
-  WASD/arrows pan and wheel zoom. The starting point for M1-22.
+- `camera/`: RTS camera. `rig.rs` is pure maths (glam only, unit tested): a `Rig` holds a target `Pose` (focus,
+  distance, yaw) set by input or, later, a script (`set_target`, `snap`), and a current pose easing toward it
+  (frame-rate independent); pitch follows distance; zoom keeps the point under the cursor; clamped to the map;
+  the focus follows an area-averaged, eased terrain height. `mod.rs` holds the Bevy side: `MapView` component,
+  `spawn`, `control` (input → target) and `apply` (ease, sample terrain via `sim::ground_steps`, write `Transform`).
 - `terrain/`: `TerrainPlugin`. `surface.rs` computes heights and blend weights on a grid of 4 vertices per tile
   side (0.9 units per plateau level): vertices touching a walkable tile lie exactly on the sim's ground; the rest
   (cliff tiles) take the Gaussian-blurred ground pushed through a terrace curve, and mountain interiors get noise
