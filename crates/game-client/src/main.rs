@@ -8,6 +8,7 @@ mod app;
 mod args;
 mod camera;
 mod display;
+mod noise;
 mod screenshot;
 mod sim;
 mod terrain;

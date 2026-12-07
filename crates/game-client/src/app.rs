@@ -57,7 +57,8 @@ pub fn build(mode: Mode) -> App {
             brightness: 380.0,
             ..default()
         })
-        .add_systems(Startup, (terrain::spawn, spawn_camera, spawn_sun))
+        .add_plugins(terrain::TerrainPlugin)
+        .add_systems(Startup, (spawn_camera, spawn_sun))
         .add_systems(Update, camera::apply);
     app
 }
@@ -92,6 +93,9 @@ fn spawn_sun(mut commands: Commands) {
             color: Color::srgb(1.0, 0.94, 0.84),
             illuminance: 11_000.0,
             shadow_maps_enabled: true,
+            // Steep cliff faces at a grazing sun angle show acne with the default biases.
+            shadow_depth_bias: 0.04,
+            shadow_normal_bias: 2.6,
             ..default()
         },
         Transform::default().looking_at(Vec3::new(0.55, -0.62, -0.55), Vec3::Y),

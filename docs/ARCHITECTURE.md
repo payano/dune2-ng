@@ -86,8 +86,17 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
 - `display.rs`: window plugin per mode (borderless fullscreen or 1600×900 logical), F11 / Alt+Enter toggle, Esc.
 - `camera.rs`: basic map camera (focus, distance, pitch that steepens with distance) with pure tested maths;
   WASD/arrows pan and wheel zoom. The starting point for M1-22.
-- `terrain.rs`: placeholder terrain: one flat-shaded mesh, a quad per tile on its corner heights, vertex colours
-  by terrain (0.9 units per plateau level, as in the look prototype). Replaced by M1-21.
+- `terrain/`: `TerrainPlugin`. `surface.rs` computes heights and blend weights on a grid of 4 vertices per tile
+  side (0.9 units per plateau level): vertices touching a walkable tile lie exactly on the sim's ground; the rest
+  (cliff tiles) take the Gaussian-blurred ground pushed through a terrace curve, and mountain interiors get noise
+  peaks. Every step is local (`INFLUENCE` tiles), so `Surface::update` recomputes a region with the same result
+  as a full build. The grid extends 32 tiles beyond the map, repeating the edge tiles. `mesh.rs` builds 32×32-tile
+  chunk meshes with crease-angle normals (weights in vertex colour, ramp weight in UV). `material.rs` +
+  `terrain.wesl`: `ExtendedMaterial<StandardMaterial, _>` whose fragment shader blends code-made texture layers
+  (2D array with mipmaps) and maps cliffs triplanar; outside the map it dims. `ore.rs`: crystal clusters per chunk,
+  1–3 per tile by ore amount. Each tick the plugin diffs the map layers against what it meshed and rebuilds only
+  the chunks a change reaches.
+- `noise.rs`: float value noise and fBm (optionally tileable) for client visuals only.
 - `screenshot.rs`: renders into an offscreen 1600×900 image, waits until the render world has no pipelines
   compiling, then `--frames` more frames, captures with Bevy's `Screenshot`, writes an opaque PNG and exits
   (code 1 with a message on failure or after a 300 s timeout). Works without a display server.
@@ -190,9 +199,9 @@ camera, actors that exist only for show, effects and text are client-only.
 - Line of sight (fog of war, direct fire) samples terrain height along the line with integer maths.
 
 ## Rendering (3D, Bevy)
-- **Terrain:** the height layer becomes a mesh in chunks (64×64 tiles); only changed chunks are re-meshed. A terrain
+- **Terrain:** the height layer becomes a mesh in chunks (32×32 tiles); only changed chunks are re-meshed. A terrain
   shader blends sand, dunes, rock and mountain from per-vertex weights, with triplanar mapping on cliffs so they
-  don't stretch. Ore is drawn as instanced crystal clusters.
+  don't stretch. Ore is drawn as crystal clusters merged into one mesh per chunk.
 - **Models:** low-poly meshes built in code from primitives, with a faction-colour material slot. Many units of the
   same type are drawn with GPU instancing. Externally made models (glTF) can replace them later.
 - **Lighting:** directional sun with cascaded shadow maps, sky and ambient light, ambient occlusion,
