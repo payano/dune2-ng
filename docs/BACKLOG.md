@@ -7,7 +7,7 @@ IDs are stable; add new items at the end of the right section.
 ## M1: Skeleton
 
 **Work order after the switch to 3D:** M1-18 (look prototype) → M1-08 (determinism test first, so it guards every
-later sim change) → M1-19 → M1-20 → M1-21 → M1-22 → M1-23 → M1-24 → M1-25 → M1-12, M1-13, M1-14, M1-15 → M1-17.
+later sim change) → M1-19 → M1-20 → M1-21 → M1-26 → M1-22 → M1-23 → M1-24 → M1-25 → M1-12, M1-13, M1-14, M1-15 → M1-17.
 
 **Lessons from the look prototype (M1-18, branch `look-prototype`, tag `m1-18-look-prototype`; read its
 `crates/look-proto` for the terrain and model-kit code when doing M1-21 and M1-24):** plateau outlines that follow tiles exactly
@@ -42,6 +42,7 @@ strong sun shadows carry most of the look; units need larger faction-colour area
 | M1-23 | **Lighting and image baseline:** directional sun with cascaded shadows, sky and ambient light, ambient occlusion, tonemapping, anti-aliasing; graphics quality setting (low / high) | Screenshots at both qualities look right; 60 FPS on a 128×128 map on this machine at high | todo |
 | M1-24 | **Low-poly model kit:** code that builds meshes from primitives (box, bevelled box, prism, cylinder, wedge) with flat or soft normals and a faction-colour material slot; a first tank (hull + turning turret) and harvester. Models sit behind one interface so loaded higher-poly glTF models can replace them later | Screenshot: models read clearly at overview distance; faction colours distinct | todo |
 | M1-25 | **3D picking:** mouse ray → terrain point (ray march against the height field) and → unit (bounding shapes); screen-space box select of units | Clicking hits the right tile on slopes and cliff tops; tests for the ray maths | todo |
+| M1-26 | **Terrain LOD:** each chunk meshed at 4, 2 and 1 cells per tile side; the camera's distance to each chunk picks the level; skirts or stitched edges hide seams between chunks at different levels; shadow passes use the same levels | Zoomed-out view draws ≥4× fewer triangles; no visible cracks in screenshots; 60 FPS zoomed out on the Iris Xe | todo |
 
 ## M2: Movement & economy
 
