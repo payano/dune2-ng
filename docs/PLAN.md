@@ -29,7 +29,8 @@ so the direction changed:
 | Controls and interface | Modern RTS conventions: control groups, shift-queued orders, rally points, smart right-click, a minimal heads-up interface and a minimap instead of a heavy sidebar |
 
 **Confirmed by the owner after the look prototype (M1-18, 2026-12-06):** the art style, height level B and free
-camera rotation. The prototype stays on the `look-prototype` branch as a reference; its code is not merged.
+camera rotation. The prototype is kept as a reference on the `look-prototype` branch and the
+`m1-18-look-prototype` tag; it is not part of the workspace on `main`.
 
 ## Milestones
 

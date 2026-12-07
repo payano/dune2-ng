@@ -6,10 +6,11 @@ IDs are stable; add new items at the end of the right section.
 
 ## M1: Skeleton
 
-**Work order after the switch to 3D:** M1-18 (look prototype) → M1-19 → M1-20 → M1-21 → M1-22 → M1-23 → M1-24 →
-M1-25 → M1-08, M1-12, M1-13, M1-14, M1-15 → M1-17.
+**Work order after the switch to 3D:** M1-18 (look prototype) → M1-08 (determinism test first, so it guards every
+later sim change) → M1-19 → M1-20 → M1-21 → M1-22 → M1-23 → M1-24 → M1-25 → M1-12, M1-13, M1-14, M1-15 → M1-17.
 
-**Lessons from the look prototype (M1-18, branch `look-prototype`):** plateau outlines that follow tiles exactly
+**Lessons from the look prototype (M1-18, branch `look-prototype`, tag `m1-18-look-prototype`; read its
+`crates/look-proto` for the terrain and model-kit code when doing M1-21 and M1-24):** plateau outlines that follow tiles exactly
 look stair-stepped, so blur the level mask before meshing (M1-21); ramps read clearly only as explicit straight
 wedges; vertex colours are linear (convert the sRGB palette); `unlit` materials ignore emissive; boulders and
 strong sun shadows carry most of the look; units need larger faction-colour areas to read at overview distance.
