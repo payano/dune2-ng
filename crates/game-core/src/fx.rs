@@ -49,12 +49,14 @@ impl Fx {
 
     /// Wraps a raw 16.16 value. Exact.
     #[must_use]
+    #[inline]
     pub const fn from_raw(raw: i32) -> Fx {
         Fx(raw)
     }
 
     /// The raw 16.16 value. Exact; this is what checksums and save files store.
     #[must_use]
+    #[inline]
     pub const fn raw(self) -> i32 {
         self.0
     }
@@ -62,6 +64,7 @@ impl Fx {
     /// Converts an integer. Exact for `n` in [`Fx::INT_MIN`]`..=`[`Fx::INT_MAX`]; anything else
     /// is an overflow (see the module docs).
     #[must_use]
+    #[inline]
     pub const fn from_int(n: i32) -> Fx {
         debug_assert!(
             n >= Self::INT_MIN && n <= Self::INT_MAX,
@@ -76,6 +79,7 @@ impl Fx {
     /// # Panics
     /// If `den` is zero.
     #[must_use]
+    #[inline]
     pub const fn from_ratio(num: i32, den: i32) -> Fx {
         assert!(den != 0, "Fx::from_ratio with zero denominator");
         Fx(narrow(num as i64 * Self::ONE_I64 / den as i64))
@@ -83,12 +87,14 @@ impl Fx {
 
     /// The largest integer less than or equal to `self` (floor, also for negative values).
     #[must_use]
+    #[inline]
     pub const fn to_int_floor(self) -> i32 {
         self.0 >> Self::FRAC_BITS
     }
 
     /// Absolute value. `Fx::MIN.abs()` overflows.
     #[must_use]
+    #[inline]
     pub const fn abs(self) -> Fx {
         Fx(self.0.abs())
     }
@@ -109,6 +115,7 @@ const fn narrow(value: i64) -> i32 {
 
 impl Add for Fx {
     type Output = Fx;
+    #[inline]
     fn add(self, rhs: Fx) -> Fx {
         Fx(self.0 + rhs.0)
     }
@@ -116,6 +123,7 @@ impl Add for Fx {
 
 impl Sub for Fx {
     type Output = Fx;
+    #[inline]
     fn sub(self, rhs: Fx) -> Fx {
         Fx(self.0 - rhs.0)
     }
@@ -123,6 +131,7 @@ impl Sub for Fx {
 
 impl Neg for Fx {
     type Output = Fx;
+    #[inline]
     fn neg(self) -> Fx {
         Fx(-self.0)
     }
@@ -131,6 +140,7 @@ impl Neg for Fx {
 /// Fixed-point product, rounded toward zero.
 impl Mul for Fx {
     type Output = Fx;
+    #[inline]
     fn mul(self, rhs: Fx) -> Fx {
         Fx(narrow(i64::from(self.0) * i64::from(rhs.0) / Fx::ONE_I64))
     }
@@ -139,6 +149,7 @@ impl Mul for Fx {
 /// Fixed-point quotient, rounded toward zero. Panics if `rhs` is zero.
 impl Div for Fx {
     type Output = Fx;
+    #[inline]
     fn div(self, rhs: Fx) -> Fx {
         Fx(narrow(i64::from(self.0) * Fx::ONE_I64 / i64::from(rhs.0)))
     }
@@ -147,6 +158,7 @@ impl Div for Fx {
 /// Scales by an integer. Exact unless it overflows.
 impl Mul<i32> for Fx {
     type Output = Fx;
+    #[inline]
     fn mul(self, rhs: i32) -> Fx {
         Fx(self.0 * rhs)
     }
@@ -158,30 +170,35 @@ impl Mul<i32> for Fx {
 /// wrap); a plain `i32` division would panic unconditionally there, even in release builds.
 impl Div<i32> for Fx {
     type Output = Fx;
+    #[inline]
     fn div(self, rhs: i32) -> Fx {
         Fx(narrow(i64::from(self.0) / i64::from(rhs)))
     }
 }
 
 impl AddAssign for Fx {
+    #[inline]
     fn add_assign(&mut self, rhs: Fx) {
         *self = *self + rhs;
     }
 }
 
 impl SubAssign for Fx {
+    #[inline]
     fn sub_assign(&mut self, rhs: Fx) {
         *self = *self - rhs;
     }
 }
 
 impl MulAssign for Fx {
+    #[inline]
     fn mul_assign(&mut self, rhs: Fx) {
         *self = *self * rhs;
     }
 }
 
 impl DivAssign for Fx {
+    #[inline]
     fn div_assign(&mut self, rhs: Fx) {
         *self = *self / rhs;
     }
@@ -214,12 +231,14 @@ impl FxVec {
 
     /// Creates a vector from its components.
     #[must_use]
+    #[inline]
     pub const fn new(x: Fx, y: Fx) -> FxVec {
         FxVec { x, y }
     }
 
     /// The centre of tile `(tx, ty)`, i.e. `(tx + 0.5, ty + 0.5)`.
     #[must_use]
+    #[inline]
     pub const fn tile_center(tx: i32, ty: i32) -> FxVec {
         FxVec::new(
             Fx(Fx::from_int(tx).0 + Fx::HALF.0),
@@ -230,6 +249,7 @@ impl FxVec {
     /// The tile containing this position (both components floored). The result may be outside
     /// the map; check it with [`Map::in_bounds`](crate::Map::in_bounds).
     #[must_use]
+    #[inline]
     pub const fn tile(self) -> (i32, i32) {
         (self.x.to_int_floor(), self.y.to_int_floor())
     }
@@ -353,6 +373,7 @@ fn signed_like(sign_of: Fx, magnitude: u64) -> Fx {
 
 impl Add for FxVec {
     type Output = FxVec;
+    #[inline]
     fn add(self, rhs: FxVec) -> FxVec {
         FxVec::new(self.x + rhs.x, self.y + rhs.y)
     }
@@ -360,6 +381,7 @@ impl Add for FxVec {
 
 impl Sub for FxVec {
     type Output = FxVec;
+    #[inline]
     fn sub(self, rhs: FxVec) -> FxVec {
         FxVec::new(self.x - rhs.x, self.y - rhs.y)
     }
@@ -367,6 +389,7 @@ impl Sub for FxVec {
 
 impl Neg for FxVec {
     type Output = FxVec;
+    #[inline]
     fn neg(self) -> FxVec {
         FxVec::new(-self.x, -self.y)
     }
@@ -375,6 +398,7 @@ impl Neg for FxVec {
 /// Scales both components, rounding each toward zero.
 impl Mul<Fx> for FxVec {
     type Output = FxVec;
+    #[inline]
     fn mul(self, rhs: Fx) -> FxVec {
         FxVec::new(self.x * rhs, self.y * rhs)
     }
@@ -383,18 +407,21 @@ impl Mul<Fx> for FxVec {
 /// Divides both components, rounding each toward zero. Panics if `rhs` is zero.
 impl Div<Fx> for FxVec {
     type Output = FxVec;
+    #[inline]
     fn div(self, rhs: Fx) -> FxVec {
         FxVec::new(self.x / rhs, self.y / rhs)
     }
 }
 
 impl AddAssign for FxVec {
+    #[inline]
     fn add_assign(&mut self, rhs: FxVec) {
         *self = *self + rhs;
     }
 }
 
 impl SubAssign for FxVec {
+    #[inline]
     fn sub_assign(&mut self, rhs: FxVec) {
         *self = *self - rhs;
     }

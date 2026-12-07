@@ -25,11 +25,13 @@ docs/
 
 ## Commands
 - Run: `cargo run --release -p game-client` (fullscreen; `-- --windowed` for a window)
-- Test: `cargo test --workspace`
+- Test: `cargo test --workspace --release` (release, so tests reuse the one Bevy build the game uses; a dev
+  build of Bevy would be a second ~10-minute build). The overflow-panic tests in `fx.rs` only exist in debug
+  builds: also run `cargo test -p game-core` (dev, no Bevy, quick) when touching `game-core` arithmetic
 - Rendering cost: `cargo run --release -p game-client -- --bench` (about a minute, prints a table). Needs the real
   GPU: Claude's shell has none, so the owner runs it and pastes the output
 - Lint: `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all`
-- Screenshot for verification: `cargo run -p game-client -- --screenshot <path> [--zoom <dist>] [--center <x,y>]`,
+- Screenshot for verification: `cargo run --release -p game-client -- --screenshot <path> [--zoom <dist>] [--center <x,y>]`,
   then view the PNG. Renders offscreen (no window); in a shell without GPU access it falls back to llvmpipe
   (slow start, ~30 s, but correct)
 
