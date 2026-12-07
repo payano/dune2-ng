@@ -76,14 +76,36 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
 
 ## Client modules today (`crates/game-client/src`)
 - `main.rs`: parses arguments before Bevy starts, builds the app, maps `AppExit` to the process exit code.
-- `args.rs`: CLI (`--windowed`, `--screenshot <path> [--frames <n>] [--pick <x,y>]`, `--zoom <distance>`,
+- `args.rs`: CLI (`--windowed`, `--screenshot <path> [--frames <n>] [--pick <x,y>] [--select <x0,y0,x1,y1>]`, `--zoom <distance>`,
   `--center <x,y>`, `--yaw <deg>`, `--bench`, `--terrain-lod <n>`, `--help`); exit 64 on bad usage. `--zoom`/`--center`/`--yaw` set the camera's starting distance
   (tiles), focus tile and heading.
 - `app.rs`: builds the Bevy app per mode (play: winit window; screenshot: no window, `WinitPlugin` disabled,
-  schedule runner); generates the map, inserts the `Sim`, spawns terrain, camera and a basic sun.
-- `sim.rs`: `Sim` resource holding the `game-core` `World` (read-only to everyone else), `PendingCommands`, and
-  the `FixedUpdate` system that calls `step` at 20 Hz. `ground_steps` asks the sim for the ground height under a
-  float point (input-side float → fixed conversion).
+  schedule runner); builds the starting world (`scenario::start`), inserts the `Sim`, spawns terrain, camera and
+  a basic sun; R (new map) in play mode only.
+- `sim.rs`: `Sim` resource holding the `game-core` `World` (read-only to everyone else) with its seed and a
+  generation counter (`Sim::replace` starts over with a fresh world; views rebuild when the generation changes),
+  `PendingCommands`, and the `FixedUpdate` system that calls `step` at 20 Hz of virtual time. `ground_steps` asks
+  the sim for the ground height under a float point; `to_fx_vec`/`to_vec2` convert map points (input-side float →
+  fixed, fixed → float for rendering).
+- `scenario.rs`: the starting setup until missions exist: map and simulation from one seed, two groups of six
+  units (tanks, harvesters) in two placeholder team colours on the flat walkable area nearest the map centre
+  (`World::spawn_unit` before the first step). The `Roster` resource records each unit's model and colour
+  client-side, since the sim has no owners or unit types yet. R (`new_map_on_key`) replaces the world with the
+  next seed of a fixed SplitMix64 sequence.
+- `units.rs`: `UnitsPlugin` (M1-12): one model per sim unit (`UnitView { id, yaw }` on the model root), spawned,
+  placed and despawned by unit id each frame. Drawn at `lerp(prev_pos, pos, Time<Fixed>::overstep_fraction)`, so
+  motion is linear in time at any refresh rate (one tick behind the sim); height from the sim's ground, tilted with
+  its slope; heading derived from the last tick's movement and eased in game time. Pure helpers (`interpolate`,
+  `facing_yaw`, `turn_towards`, `ground_normal`) are tested, including a fixed-timestep run at several refresh rates.
+- `selection.rs`: `SelectionPlugin` (M1-13): `Selection` (unit ids, client-side) from left click
+  (`Picker::pick`) and drag box (`Picker::box_select`), Shift toggles/adds, Alt is left to the camera; right click
+  on the ground turns the selection into one `Command::Move` per unit to its `formation` slot (a grid centred on
+  the target with rows across the direction of travel, blocked slots moved to the nearest open grid points).
+  Rings on the ground under selected units (separate entities, so they do not count toward picking bounds) and a
+  UI drag rectangle. `ScreenSelect` (`--select`, screenshot mode) applies a fixed box. Pure logic tested.
+- `speed.rs`: `SpeedPlugin` (M1-14): P pauses, −/+ (and keypad) step through 0.5×–8× by scaling Bevy's virtual
+  time, which feeds the fixed-timestep accumulator: more or fewer ticks per real second, same tick contents. The
+  camera and the frame-time overlay use real time, so they keep working while paused.
 - `display.rs`: window plugin per mode (borderless fullscreen or 1600×900 logical), F11 / Alt+Enter toggle, Esc.
 - `camera/`: RTS camera. `rig.rs` is pure maths (glam only, unit tested): a `Rig` holds a target `Pose` (focus,
   distance, yaw) set by input or, later, a script (`set_target`, `snap`), and a current pose easing toward it
@@ -94,10 +116,11 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   normals, linear vertex colours, a faction-colour slot as a separate mesh); `designs.rs` holds a `Blueprint` (named
   parts with mounts and meshes) per `ModelKind`; `mod.rs` turns blueprints into a `ModelLibrary` of shared meshes and
   per-faction materials, `spawn_model` builds the entity hierarchy, `aim_turrets` applies `TurretYaw`. A glTF loader
-  can later fill the same blueprints. `showcase.rs` places a temporary line-up of models until units come from the sim.
+  can later fill the same blueprints.
 - `picking/`: `PickingPlugin`. `ray.rs` is pure maths (glam only, tested): `Eye` (screen point ↔ ray), `Ground` (ray
   vs the sim height field: clip to the map box, march, bisect), unit boxes, `nearest_unit`, `box_select`. `mod.rs`:
-  `Picker` system param (`pick`, `box_select`), the `Pointer` resource updated each frame after `camera::apply`, an
+  `Picker` system param (`pick`, `box_select`), the `Pointer` resource updated each frame after `camera::apply` (in
+  `PickingSet`, which input systems run after), an
   F4 debug marker, and `ScreenPick` (`--pick`, screenshot mode) that marks and logs a pick. The camera's wheel zoom
   uses `picking::ground` and `Eye` to anchor on the terrain under the cursor.
 - `terrain/`: `TerrainPlugin`. `surface.rs` computes heights and blend weights on a grid of 4 vertices per tile
@@ -115,7 +138,10 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   (2D array with mipmaps) and maps cliffs triplanar; outside the map it dims. `ore.rs`: crystal clusters per chunk,
   1–3 per tile by ore amount, with a near mesh and a far one (one plain crystal per cluster, no shadow) used
   where a tile is under 16 px on screen. Each tick the plugin diffs the map layers against what it meshed and rebuilds only
-  the chunks a change reaches (all levels). `TerrainStats` (triangles drawn) feeds the F3 overlay.
+  the chunks a change reaches (all levels); a new world (`Sim::generation`) despawns everything and meshes it from
+  scratch. `TerrainStats` (triangles drawn) feeds the F3 overlay.
+- `perf.rs`: the debug overlay (F3; M1-15): FPS and frame times, tick, game speed, seed, checksum, selection count,
+  terrain and ore triangles, window size and the `diag.rs` toggles.
 - `diag.rs`: debug keys F5–F10 that switch shadows, ore crystals, SMAA, the terrain level, soft shadow filtering
   and the terrain shader's fine detail while the game runs,
   shown in the F3 overlay with the window's pixel size, to measure what costs frame time.
