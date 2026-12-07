@@ -6,12 +6,12 @@
 //! still where they are drawn. Things that are not game time (camera, frame-time overlay)
 //! use real time and keep working while paused.
 
+use bevy::input::keyboard::Key;
 use bevy::prelude::*;
 
 pub const PAUSE_KEY: KeyCode = KeyCode::KeyP;
-pub const SLOWER_KEYS: [KeyCode; 2] = [KeyCode::Minus, KeyCode::NumpadSubtract];
-/// `=` is the key `+` is on without Shift on most layouts.
-pub const FASTER_KEYS: [KeyCode; 2] = [KeyCode::Equal, KeyCode::NumpadAdd];
+/// The keypad's − and +, by position (in case the keypad types no character).
+const KEYPAD: [(KeyCode, i32); 2] = [(KeyCode::NumpadSubtract, -1), (KeyCode::NumpadAdd, 1)];
 
 /// The speeds − and + step through.
 pub const STEPS: [f32; 8] = [0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 8.0];
@@ -72,16 +72,43 @@ impl GameSpeed {
     }
 }
 
-fn keys(keys: Res<ButtonInput<KeyCode>>, mut speed: ResMut<GameSpeed>) {
+/// The speed step a key asks for: −1 slower, +1 faster, 0 none. − and + go by the character
+/// they type, not their position, so they are the keys labelled − and + on any layout (on a
+/// Nordic keyboard the + key sits where a US keyboard has −). `=` counts as +, since US
+/// layouts put + on it with Shift.
+pub fn speed_step(key: &Key) -> i32 {
+    match key {
+        Key::Character(c) => match c.as_str() {
+            "-" => -1,
+            "+" | "=" => 1,
+            _ => 0,
+        },
+        _ => 0,
+    }
+}
+
+fn keys(
+    keys: Res<ButtonInput<KeyCode>>,
+    typed: Option<Res<ButtonInput<Key>>>,
+    mut speed: ResMut<GameSpeed>,
+) {
     let mut next = *speed;
     if keys.just_pressed(PAUSE_KEY) {
         next.paused = !next.paused;
     }
-    if keys.any_just_pressed(SLOWER_KEYS) {
-        next = next.slower();
+    let mut step: i32 = typed.map_or(0, |t| t.get_just_pressed().map(speed_step).sum());
+    if step == 0 {
+        // A keypad that types a character was counted above already.
+        step = KEYPAD
+            .iter()
+            .filter(|(code, _)| keys.just_pressed(*code))
+            .map(|(_, s)| s)
+            .sum();
     }
-    if keys.any_just_pressed(FASTER_KEYS) {
-        next = next.faster();
+    match step.signum() {
+        -1 => next = next.slower(),
+        1 => next = next.faster(),
+        _ => {}
     }
     speed.set_if_neq(next);
 }
@@ -123,6 +150,16 @@ mod tests {
         seen.dedup();
         assert_eq!(seen, STEPS);
         assert!(STEPS.windows(2).all(|w| w[0] < w[1]));
+    }
+
+    #[test]
+    fn minus_and_plus_go_by_the_character_typed() {
+        let char = |c: &str| Key::Character(c.into());
+        assert_eq!(speed_step(&char("-")), -1);
+        assert_eq!(speed_step(&char("+")), 1);
+        assert_eq!(speed_step(&char("=")), 1);
+        assert_eq!(speed_step(&char("p")), 0);
+        assert_eq!(speed_step(&Key::Enter), 0);
     }
 
     #[test]
