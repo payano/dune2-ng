@@ -113,15 +113,32 @@ impl Pose {
     /// Where the ray through `ndc` (normalised device coordinates: -1 to 1, y up) meets the
     /// level plane through the focus, as an offset from the focus. `None` above the horizon.
     pub fn ground_offset(&self, lens: Lens, ndc: Vec2) -> Option<Vec2> {
+        self.offset_at_height(lens, ndc, 0.0)
+    }
+
+    /// Like [`Pose::ground_offset`], for the level plane `height` above the focus. `None` if
+    /// the ray doesn't come down to it.
+    pub fn offset_at_height(&self, lens: Lens, ndc: Vec2, height: f32) -> Option<Vec2> {
         let camera = self.transform(0.0, f32::NEG_INFINITY);
         let half = (lens.fov / 2.0).tan();
         let dir = camera.rotation * Vec3::new(ndc.x * half * lens.aspect, ndc.y * half, -1.0);
-        if dir.y >= -1e-6 {
+        if dir.y >= -1e-6 || camera.translation.y <= height {
             return None;
         }
-        let hit = camera.translation + dir * (-camera.translation.y / dir.y);
+        let hit = camera.translation + dir * ((height - camera.translation.y) / dir.y);
         Some(Vec2::new(hit.x, hit.z) - self.focus)
     }
+}
+
+/// What a wheel zoom keeps under the cursor.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ZoomAnchor {
+    pub lens: Lens,
+    /// The cursor in normalised device coordinates.
+    pub ndc: Vec2,
+    /// Height of the point under the cursor above the ground the focus rests on: 0 for the
+    /// level plane through the focus.
+    pub height: f32,
 }
 
 /// The camera state: a target pose, the current pose easing toward it, and the smoothed
@@ -161,6 +178,12 @@ impl Rig {
         self.current
     }
 
+    /// The smoothed terrain height the focus rests on: the height of the focus in the world.
+    /// `None` before the first [`Rig::update`].
+    pub fn ground(&self) -> Option<f32> {
+        self.ground
+    }
+
     /// Sets where the camera heads for; it eases there. Clamped like [`Rig::new`].
     pub fn set_target(&mut self, pose: Pose) {
         self.target = clamp_pose(pose, self.map_size);
@@ -190,19 +213,20 @@ impl Rig {
         self.target.focus = clamp_focus(self.target.focus + delta, self.map_size);
     }
 
-    /// Zooms the target by wheel `notches` (positive moves closer). With a cursor, the ground
-    /// point under it in the target view stays under it.
-    pub fn zoom(&mut self, notches: f32, cursor: Option<(Lens, Vec2)>) {
+    /// Zooms the target by wheel `notches` (positive moves closer). With a cursor, the point
+    /// under it in the target view stays under it: the point where its ray meets the level
+    /// plane at the anchor's height (the terrain hit under the cursor, when there is one).
+    pub fn zoom(&mut self, notches: f32, cursor: Option<ZoomAnchor>) {
         let distance =
             (self.target.distance * ZOOM_PER_NOTCH.powf(notches)).clamp(MIN_DISTANCE, MAX_DISTANCE);
         let mut zoomed = Pose {
             distance,
             ..self.target
         };
-        if let Some((lens, ndc)) = cursor
+        if let Some(ZoomAnchor { lens, ndc, height }) = cursor
             && let (Some(before), Some(after)) = (
-                self.target.ground_offset(lens, ndc),
-                zoomed.ground_offset(lens, ndc),
+                self.target.offset_at_height(lens, ndc, height),
+                zoomed.offset_at_height(lens, ndc, height),
             )
         {
             zoomed.focus += before - after;
@@ -504,7 +528,14 @@ mod tests {
                 for notches in [3.0, -2.0, 0.5] {
                     let mut rig = Rig::new(MAP, pose(64.0, 32.0, 40.0, yaw));
                     let before = under(rig.target(), ndc);
-                    rig.zoom(notches, Some((LENS, ndc)));
+                    rig.zoom(
+                        notches,
+                        Some(ZoomAnchor {
+                            lens: LENS,
+                            ndc,
+                            height: 0.0,
+                        }),
+                    );
                     let after = under(rig.target(), ndc);
                     assert!(
                         close_vec(before, after),
@@ -516,6 +547,40 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn zoom_keeps_a_raised_point_under_the_cursor() {
+        // The cursor is on a plateau 1.8 above the focus: that point stays under it, where the
+        // plane through the focus would have drifted.
+        let height = 1.8;
+        for yaw in [0.0, 70.0] {
+            for ndc in [Vec2::new(0.5, 0.6), Vec2::new(-0.7, -0.4)] {
+                let mut rig = Rig::new(MAP, pose(64.0, 32.0, 30.0, yaw));
+                let raised = |p: Pose| p.focus + p.offset_at_height(LENS, ndc, height).unwrap();
+                let before = raised(rig.target());
+                let anchor = ZoomAnchor {
+                    lens: LENS,
+                    ndc,
+                    height,
+                };
+                rig.zoom(2.0, Some(anchor));
+                assert!(close_vec(raised(rig.target()), before), "{yaw} {ndc}");
+                // The plane through the focus has moved under the cursor.
+                let mut level = Rig::new(MAP, pose(64.0, 32.0, 30.0, yaw));
+                level.zoom(
+                    2.0,
+                    Some(ZoomAnchor {
+                        height: 0.0,
+                        ..anchor
+                    }),
+                );
+                assert!(!close_vec(raised(level.target()), before));
+            }
+        }
+        // A plane above the eye is never under the cursor.
+        let p = pose(64.0, 32.0, 10.0, 0.0);
+        assert_eq!(p.offset_at_height(LENS, Vec2::ZERO, 50.0), None);
     }
 
     #[test]

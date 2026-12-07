@@ -49,6 +49,9 @@ pub struct View {
     pub yaw: Option<f32>,
     /// Draw all terrain at this level of detail (0 finest), for comparing levels.
     pub terrain_level: Option<usize>,
+    /// Screenshot mode only: pick at this pixel (x, y from the top left) as if the cursor
+    /// were there, mark the pick in the image and log it.
+    pub pick: Option<(f32, f32)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +66,8 @@ pub enum ArgError {
     InvalidCenter(String),
     InvalidYaw(String),
     InvalidTerrainLevel(String),
+    InvalidPick(String),
+    PickWithoutScreenshot,
 }
 
 impl fmt::Display for ArgError {
@@ -95,6 +100,15 @@ impl fmt::Display for ArgError {
                     LEVELS - 1
                 )
             }
+            Self::InvalidPick(value) => {
+                write!(
+                    f,
+                    "--pick must be a pixel like 800,450 inside the {}x{} screenshot, got '{value}'",
+                    crate::screenshot::WIDTH,
+                    crate::screenshot::HEIGHT
+                )
+            }
+            Self::PickWithoutScreenshot => write!(f, "--pick only applies to --screenshot"),
         }
     }
 }
@@ -122,6 +136,8 @@ Options:
   --yaw <DEG>           Start looking DEG degrees clockwise from north (default 0, north)
   --terrain-lod <N>     Draw all terrain at detail level N, 0 (finest) to {max_level}, instead
                         of choosing by distance
+  --pick <X,Y>          With --screenshot: pick at pixel X,Y as if the cursor were there,
+                        mark the terrain point (yellow) or unit (magenta) hit and log it
   -h, --help            Show this help
 
 Keys:
@@ -132,6 +148,7 @@ Keys:
   Alt+drag              Turn the view (left or middle button)
   Home                  Face north again
   F3                    Show or hide frame times and terrain triangles
+  F4                    Debug: mark the terrain point or unit under the cursor
   F5 / F6 / F7          Debug: shadows / ore crystals / anti-aliasing on and off
   F8                    Debug: terrain detail auto, then forced to each level
   F9 / F10              Debug: soft shadow edges / terrain shader detail on and off
@@ -188,12 +205,20 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
                 let level = parse_terrain_level(value(&mut args, FLAG)?)?;
                 set_once(&mut view.terrain_level, level, FLAG)?;
             }
+            Some("--pick") => {
+                const FLAG: &str = "--pick";
+                let pixel = parse_pick(value(&mut args, FLAG)?)?;
+                set_once(&mut view.pick, pixel, FLAG)?;
+            }
             _ => return Err(ArgError::Unknown(arg.to_string_lossy().into_owned())),
         }
     }
 
     if bench && screenshot.is_some() {
         return Err(ArgError::BenchWithScreenshot);
+    }
+    if view.pick.is_some() && screenshot.is_none() {
+        return Err(ArgError::PickWithoutScreenshot);
     }
     let mode = match (screenshot, frames) {
         (None, None) if bench => Mode::Bench {
@@ -263,6 +288,21 @@ fn parse_terrain_level(value: OsString) -> Result<usize, ArgError> {
         .and_then(|s| s.parse::<usize>().ok())
         .filter(|&level| level < LEVELS)
         .ok_or_else(|| ArgError::InvalidTerrainLevel(value.to_string_lossy().into_owned()))
+}
+
+/// Parses an `X,Y` pixel inside the screenshot.
+#[expect(clippy::cast_precision_loss, reason = "screenshot sizes are small")]
+fn parse_pick(value: OsString) -> Result<(f32, f32), ArgError> {
+    let size = (
+        crate::screenshot::WIDTH as f32,
+        crate::screenshot::HEIGHT as f32,
+    );
+    value
+        .to_str()
+        .and_then(|s| s.split_once(','))
+        .and_then(|(x, y)| Some((x.parse::<f32>().ok()?, y.parse::<f32>().ok()?)))
+        .filter(|&(x, y)| (0.0..=size.0).contains(&x) && (0.0..=size.1).contains(&y))
+        .ok_or_else(|| ArgError::InvalidPick(value.to_string_lossy().into_owned()))
 }
 
 /// Parses `X,Y` tile coordinates. Any integers are accepted; the camera clamps to the map.
@@ -436,6 +476,7 @@ mod tests {
             "--zoom",
             "--center",
             "--yaw",
+            "--pick",
             "--help",
         ] {
             assert!(text.contains(option), "usage is missing {option}");
@@ -450,6 +491,7 @@ mod tests {
             center: Some((40, -3)),
             yaw: None,
             terrain_level: None,
+            pick: None,
         };
         assert_eq!(
             run(&["--zoom", "12.5", "--center", "40,-3"]),
@@ -566,6 +608,30 @@ mod tests {
         assert_eq!(
             parse_strs(&["--bench", "--frames", "3"]),
             Err(ArgError::FramesWithoutScreenshot)
+        );
+    }
+
+    #[test]
+    fn pick_is_a_pixel_inside_the_screenshot() {
+        let Mode::Screenshot { view, .. } = run(&["--screenshot", "a.png", "--pick", "800,450.5"])
+        else {
+            panic!("expected Screenshot");
+        };
+        assert_eq!(view.pick, Some((800.0, 450.5)));
+        for bad in ["800", "1601,10", "10,-1", "a,b", "NaN,3"] {
+            assert_eq!(
+                parse_strs(&["--screenshot", "a.png", "--pick", bad]),
+                Err(ArgError::InvalidPick(bad.into())),
+                "--pick {bad}"
+            );
+        }
+        assert_eq!(
+            parse_strs(&["--pick", "1,1"]),
+            Err(ArgError::PickWithoutScreenshot)
+        );
+        assert_eq!(
+            parse_strs(&["--screenshot", "a.png", "--pick", "1,1", "--pick", "2,2"]),
+            Err(ArgError::Repeated("--pick"))
         );
     }
 

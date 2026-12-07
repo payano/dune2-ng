@@ -19,8 +19,9 @@ use bevy::prelude::*;
 use bevy::render::view::NoIndirectDrawing;
 use bevy::window::PrimaryWindow;
 
-pub use rig::{DEFAULT_DISTANCE, Lens, MAX_DISTANCE, MIN_DISTANCE, Pose, Rig};
+pub use rig::{DEFAULT_DISTANCE, Lens, MAX_DISTANCE, MIN_DISTANCE, Pose, Rig, ZoomAnchor, to_ndc};
 
+use crate::picking;
 use crate::sim::{self, Sim};
 use crate::terrain::STEP_HEIGHT;
 
@@ -87,11 +88,17 @@ pub struct Drag {
 }
 
 /// Player input: panning (WASD, arrows, window edges, middle-drag), wheel zoom toward the
-/// cursor, rotation (Q/E, Alt+drag) and Home to face north again.
+/// cursor (keeping the terrain point under it in place), rotation (Q/E, Alt+drag) and Home to
+/// face north again.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a Bevy system: one parameter per resource it reads"
+)]
 pub fn control(
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Res<ButtonInput<MouseButton>>,
     scroll: Res<AccumulatedMouseScroll>,
+    sim: Res<Sim>,
     time: Res<Time>,
     window: Option<Single<&Window, With<PrimaryWindow>>>,
     mut drag: Local<Drag>,
@@ -124,7 +131,7 @@ pub fn control(
             if alt {
                 rig.turn(-(now.x - last.x) / size.x * DRAG_TURN_PER_WIDTH);
             } else {
-                rig.drag(lens, rig::to_ndc(last, size), rig::to_ndc(now, size));
+                rig.drag(lens, to_ndc(last, size), to_ndc(now, size));
             }
         }
         _ => {}
@@ -175,8 +182,32 @@ pub fn control(
         MouseScrollUnit::Pixel => scroll.delta.y / PIXELS_PER_NOTCH,
     };
     if notches != 0.0 {
-        rig.zoom(notches, cursor.map(|c| (lens, rig::to_ndc(c, size))));
+        let anchor = cursor.map(|c| {
+            let ndc = to_ndc(c, size);
+            ZoomAnchor {
+                lens,
+                ndc,
+                height: anchor_height(rig, &sim, lens, ndc),
+            }
+        });
+        rig.zoom(notches, anchor);
     }
+}
+
+/// Height above the focus ground of the terrain under `ndc` in the target view, so a wheel
+/// zoom keeps that very point under the cursor; 0 (the plane through the focus) when the ray
+/// misses the map.
+fn anchor_height(rig: &Rig, sim: &Sim, lens: Lens, ndc: Vec2) -> f32 {
+    let Some(ground) = rig.ground() else {
+        return 0.0;
+    };
+    let eye = picking::Eye {
+        transform: rig.target().transform(ground, f32::NEG_INFINITY),
+        lens,
+    };
+    picking::ground(sim.world())
+        .hit(eye.ray(ndc))
+        .map_or(0.0, |hit| hit.point.y - ground)
 }
 
 /// Eases the camera toward its target and places the Bevy camera, resting on the terrain.
