@@ -21,7 +21,6 @@
 
 mod designs;
 pub mod kit;
-mod showcase;
 
 use bevy::prelude::*;
 
@@ -34,9 +33,6 @@ impl Plugin for ModelsPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, build_library)
             .add_systems(Update, aim_turrets);
-        if showcase::SHOW_SHOWCASE {
-            app.add_systems(Startup, showcase::spawn_showcase.after(build_library));
-        }
     }
 }
 
@@ -114,10 +110,6 @@ pub struct PartBlueprint {
 
 /// The root of a spawned model.
 #[derive(Component, Clone, Copy, Debug)]
-#[allow(
-    dead_code,
-    reason = "for the systems that will draw units from the sim (M1-12)"
-)]
 pub struct Model {
     pub kind: ModelKind,
     pub team: TeamColor,

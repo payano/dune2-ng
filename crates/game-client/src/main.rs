@@ -14,9 +14,11 @@ mod models;
 mod noise;
 mod perf;
 mod picking;
+mod scenario;
 mod screenshot;
 mod sim;
 mod terrain;
+mod units;
 
 use std::process::ExitCode;
 

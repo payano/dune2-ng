@@ -10,7 +10,8 @@
 //! - [`ore`]: crystal clusters on ore tiles.
 //!
 //! The map is split into chunks of [`CHUNK_TILES`]² tiles (plus a ring of margin chunks
-//! around it). Each frame after a tick, [`sync`] compares the map with what was last meshed
+//! around it). [`spawn`] meshes them all, at the start and again for a new world (R). Each
+//! frame after a tick, [`sync`] compares the map with what was last meshed
 //! and rebuilds only the chunks a change can reach.
 //!
 //! Every chunk keeps a mesh per level; each frame [`choose_levels`] points it at the level its
@@ -47,8 +48,15 @@ impl Plugin for TerrainPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(TerrainMaterialPlugin)
             .init_resource::<TerrainStats>()
-            .add_systems(Startup, spawn)
-            .add_systems(Update, sync)
+            .add_systems(
+                Update,
+                (
+                    clear_on_new_world,
+                    spawn.run_if(not(resource_exists::<TerrainView>)),
+                    sync,
+                )
+                    .chain(),
+            )
             .add_systems(PostUpdate, choose_levels.after(TransformSystems::Propagate));
     }
 }
@@ -84,6 +92,8 @@ pub struct TerrainStats {
 /// What is drawn, and the map state it was drawn from.
 #[derive(Resource)]
 struct TerrainView {
+    /// The [`Sim::generation`] of the world drawn.
+    generation: u32,
     surface: Surface,
     seen: Seen,
     chunks: Vec<Chunk>,
@@ -253,11 +263,30 @@ fn spawn(
         ore_triangles
     );
     commands.insert_resource(TerrainView {
+        generation: sim.generation(),
         surface,
         seen: Seen::of(map, world.tick()),
         chunks,
         ore_material,
     });
+}
+
+/// When the world was replaced (a new map), removes everything drawn, so [`spawn`] draws the
+/// new map from scratch.
+fn clear_on_new_world(mut commands: Commands, sim: Res<Sim>, view: Option<Res<TerrainView>>) {
+    let Some(view) = view else {
+        return;
+    };
+    if view.generation == sim.generation() {
+        return;
+    }
+    for chunk in &view.chunks {
+        commands.entity(chunk.entity).despawn();
+        if let Some(ore) = &chunk.ore {
+            commands.entity(ore.entity).despawn();
+        }
+    }
+    commands.remove_resource::<TerrainView>();
 }
 
 /// The chunks covering the map and its margin, row by row.

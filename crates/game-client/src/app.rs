@@ -7,8 +7,6 @@ use bevy::light::{CascadeShadowConfig, CascadeShadowConfigBuilder};
 use bevy::prelude::*;
 use bevy::window::PresentMode;
 use bevy::winit::WinitPlugin;
-use game_core::World;
-use game_core::mapgen::{self, MapGenParams};
 
 use crate::args::{Mode, View};
 use crate::bench::BenchPlugin;
@@ -18,12 +16,14 @@ use crate::display;
 use crate::models::ModelsPlugin;
 use crate::perf::PerfOverlayPlugin;
 use crate::picking::{PickingPlugin, ScreenPick};
+use crate::scenario;
 use crate::screenshot::{ScreenshotPlugin, ScreenshotTarget};
 use crate::sim::{Sim, SimPlugin};
 use crate::terrain;
+use crate::units::UnitsPlugin;
 
-/// Seed of the simulation's random generator until scenarios choose one.
-const WORLD_SEED: u64 = 0;
+/// Seed of the first map and simulation; R moves on to the next ([`scenario::next_seed`]).
+const START_SEED: u64 = 0;
 
 /// Sky colour behind the map until M1-23 brings a real sky.
 const SKY: Color = Color::srgb(0.72, 0.62, 0.50);
@@ -35,7 +35,11 @@ pub fn build(mode: Mode) -> App {
             app.add_plugins(DefaultPlugins.set(display::window_plugin(fullscreen)))
                 .add_systems(
                     Update,
-                    (display::toggle_fullscreen, display::quit_on_escape),
+                    (
+                        display::toggle_fullscreen,
+                        display::quit_on_escape,
+                        scenario::new_map_on_key,
+                    ),
                 )
                 .add_systems(Update, camera::control.before(camera::apply))
                 .add_plugins((PerfOverlayPlugin, DiagPlugin));
@@ -74,9 +78,10 @@ pub fn build(mode: Mode) -> App {
     if let Some((x, y)) = view.pick {
         app.insert_resource(ScreenPick(Vec2::new(x, y)));
     }
-    let map = mapgen::generate(&MapGenParams::default());
-    app.add_plugins(SimPlugin)
-        .insert_resource(Sim::new(World::new(map, WORLD_SEED)))
+    let (world, roster) = scenario::start(START_SEED);
+    app.add_plugins((SimPlugin, UnitsPlugin))
+        .insert_resource(Sim::new(world, START_SEED))
+        .insert_resource(roster)
         .insert_resource(StartView(view))
         .insert_resource(ClearColor(SKY))
         .insert_resource(GlobalAmbientLight {

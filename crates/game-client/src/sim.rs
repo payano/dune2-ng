@@ -7,17 +7,45 @@
 use bevy::prelude::*;
 use game_core::{Command, Fx, FxVec, TICKS_PER_SECOND, World};
 
-/// The simulation. Read it freely; never mutate it outside [`step_world`].
+/// The simulation. Read it freely; never mutate it outside [`step_world`]. The only other
+/// change is [`Sim::replace`]: starting over with a fresh world (a new map).
 #[derive(Resource)]
-pub struct Sim(World);
+pub struct Sim {
+    world: World,
+    seed: u64,
+    generation: u32,
+}
 
 impl Sim {
-    pub fn new(world: World) -> Sim {
-        Sim(world)
+    /// Wraps `world`, made from `seed` (shown on the debug overlay).
+    pub fn new(world: World, seed: u64) -> Sim {
+        Sim {
+            world,
+            seed,
+            generation: 0,
+        }
     }
 
     pub fn world(&self) -> &World {
-        &self.0
+        &self.world
+    }
+
+    /// The seed the world and its map were made from.
+    pub fn seed(&self) -> u64 {
+        self.seed
+    }
+
+    /// Counts [`Sim::replace`] calls, so views of the world know to start over.
+    pub fn generation(&self) -> u32 {
+        self.generation
+    }
+
+    /// Starts over with a fresh `world` made from `seed`. Not a change to the running
+    /// simulation: a new game, which views (terrain, units) rebuild from scratch.
+    pub fn replace(&mut self, world: World, seed: u64) {
+        self.world = world;
+        self.seed = seed;
+        self.generation += 1;
     }
 }
 
@@ -27,8 +55,10 @@ pub struct PendingCommands(pub Vec<Command>);
 
 /// Steps the [`Sim`] in `FixedUpdate` at [`TICKS_PER_SECOND`].
 ///
-/// Bevy's fixed timestep is the accumulator; interpolated rendering between ticks comes with
-/// M1-12.
+/// Bevy's fixed timestep is the accumulator: it collects virtual time (scaled by the game
+/// speed, see `speed.rs`) and runs one tick per 1/20 s of it. What is left over,
+/// [`Time::<Fixed>::overstep_fraction`], is how far rendering is between the last two ticks
+/// (see `units.rs`).
 pub struct SimPlugin;
 
 impl Plugin for SimPlugin {
@@ -41,7 +71,7 @@ impl Plugin for SimPlugin {
 
 fn step_world(mut sim: ResMut<Sim>, mut pending: ResMut<PendingCommands>) {
     let commands = std::mem::take(&mut pending.0);
-    sim.0.step(&commands);
+    sim.world.step(&commands);
 }
 
 /// The ground height in steps under the map point `(x, y)` in tile units, as the simulation
@@ -50,6 +80,17 @@ fn step_world(mut sim: ResMut<Sim>, mut pending: ResMut<PendingCommands>) {
 pub fn ground_steps(world: &World, x: f32, y: f32) -> f32 {
     let height = world.map().height_at(FxVec::new(to_fx(x), to_fx(y)));
     from_fx(height)
+}
+
+/// A map point in tile units as a fixed-point position: the input side of the float/fixed
+/// boundary (a command's target is the shared truth once built).
+pub fn to_fx_vec(p: Vec2) -> FxVec {
+    FxVec::new(to_fx(p.x), to_fx(p.y))
+}
+
+/// A fixed-point position as a map point in tile units, for rendering.
+pub fn to_vec2(p: FxVec) -> Vec2 {
+    Vec2::new(from_fx(p.x), from_fx(p.y))
 }
 
 /// Rounds to the nearest fixed-point value; saturates far outside any map.
@@ -88,11 +129,21 @@ mod tests {
     }
 
     #[test]
+    fn positions_convert_both_ways() {
+        let p = Vec2::new(12.25, -3.5);
+        assert_eq!(to_vec2(to_fx_vec(p)), p);
+        assert_eq!(
+            to_fx_vec(Vec2::new(1.5, 2.0)),
+            FxVec::new(Fx::from_ratio(3, 2), Fx::from_int(2))
+        );
+    }
+
+    #[test]
     fn a_tick_consumes_the_pending_commands() {
         use bevy::ecs::system::RunSystemOnce;
         let mut app = App::new();
         app.add_plugins(SimPlugin)
-            .insert_resource(Sim::new(World::new(Map::new(4, 4), 1)));
+            .insert_resource(Sim::new(World::new(Map::new(4, 4), 1), 1));
         app.world_mut()
             .resource_mut::<PendingCommands>()
             .0
