@@ -3,14 +3,21 @@
 //!
 //! - [`surface`]: heights and blend weights on a vertex grid ([`surface::SUB`] per tile),
 //!   exact on walkable ground, reshaped on cliffs and mountains.
-//! - [`mesh`]: chunk meshes with smooth normals and sharp cliff edges.
+//! - [`mesh`]: chunk meshes with smooth normals and sharp cliff edges, at [`mesh::LEVELS`]
+//!   levels of detail, with skirts that hide cracks between levels.
+//! - [`lod`]: which level each chunk is drawn at, from its distance to the camera.
 //! - [`material`]: the terrain material and its shader.
 //! - [`ore`]: crystal clusters on ore tiles.
 //!
 //! The map is split into chunks of [`CHUNK_TILES`]² tiles (plus a ring of margin chunks
 //! around it). Each frame after a tick, [`sync`] compares the map with what was last meshed
 //! and rebuilds only the chunks a change can reach.
+//!
+//! Every chunk keeps a mesh per level; each frame [`choose_levels`] points it at the level its
+//! distance to the camera calls for. Shadow passes draw the same mesh, so they use the same
+//! level.
 
+mod lod;
 mod material;
 mod mesh;
 mod ore;
@@ -25,6 +32,7 @@ use game_core::{Map, Terrain};
 use crate::sim::Sim;
 use material::{TerrainMaterial, TerrainMaterialPlugin};
 use mesh::ChunkMesh;
+pub use mesh::LEVELS;
 pub use surface::STEP_HEIGHT;
 use surface::{MARGIN, SUB, Surface};
 
@@ -36,9 +44,25 @@ pub struct TerrainPlugin;
 impl Plugin for TerrainPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(TerrainMaterialPlugin)
+            .init_resource::<TerrainStats>()
             .add_systems(Startup, spawn)
-            .add_systems(Update, sync);
+            .add_systems(Update, sync)
+            .add_systems(PostUpdate, choose_levels.after(TransformSystems::Propagate));
     }
+}
+
+/// Draws every chunk at one level of detail instead of choosing by distance (for comparing
+/// levels in screenshots).
+#[derive(Resource, Debug, Clone, Copy)]
+pub struct ForceLevel(pub usize);
+
+/// What the terrain currently draws, for the performance overlay.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
+pub struct TerrainStats {
+    /// Ground triangles in the chunks drawn, skirts included (before frustum culling).
+    pub triangles: usize,
+    /// Chunks drawn at each level.
+    pub chunks_at: [usize; LEVELS],
 }
 
 /// What is drawn, and the map state it was drawn from.
@@ -53,8 +77,36 @@ struct TerrainView {
 struct Chunk {
     /// Tiles covered (inclusive); margin chunks lie partly or wholly off the map.
     tiles: IRect,
-    ground: Handle<Mesh>,
+    entity: Entity,
+    /// One mesh per level of detail, finest first.
+    levels: [Handle<Mesh>; LEVELS],
+    triangles: [usize; LEVELS],
+    /// How far each level strays from the full surface ([`mesh::level_error`]).
+    errors: [f32; LEVELS],
+    /// The level drawn.
+    level: usize,
+    /// World-space bounds of every level.
+    bounds: (Vec3, Vec3),
     ore: Option<Entity>,
+}
+
+/// The meshes of one chunk at every level, finest first.
+fn build_levels(surface: &Surface, tiles: IRect) -> [ChunkMesh; LEVELS] {
+    std::array::from_fn(|level| ChunkMesh::build(surface, tiles, level))
+}
+
+fn level_errors(surface: &Surface, tiles: IRect) -> [f32; LEVELS] {
+    std::array::from_fn(|level| mesh::level_error(surface, tiles, level))
+}
+
+/// Bounds of all vertices in `levels`.
+fn bounds_of(levels: &[ChunkMesh]) -> (Vec3, Vec3) {
+    levels
+        .iter()
+        .flat_map(|mesh| &mesh.positions)
+        .fold((Vec3::MAX, Vec3::MIN), |(lo, hi), &p| {
+            (lo.min(Vec3::from_array(p)), hi.max(Vec3::from_array(p)))
+        })
 }
 
 /// The map layers as last meshed.
@@ -103,18 +155,33 @@ fn spawn(
 
     let mut chunks = Vec::new();
     for tiles in chunk_rects(map) {
-        let ground = meshes.add(ChunkMesh::build(&surface, tiles).into_mesh());
-        commands.spawn((
-            Name::new("terrain chunk"),
-            Mesh3d(ground.clone()),
-            MeshMaterial3d(ground_material.clone()),
-        ));
+        let built = build_levels(&surface, tiles);
+        let bounds = bounds_of(&built);
+        let triangles = std::array::from_fn(|level| built[level].triangles());
+        let errors = level_errors(&surface, tiles);
+        let levels = built.map(|mesh| meshes.add(mesh.into_mesh()));
+        let entity = commands
+            .spawn((
+                Name::new("terrain chunk"),
+                Mesh3d(levels[0].clone()),
+                MeshMaterial3d(ground_material.clone()),
+            ))
+            .id();
         let ore = ore::build_chunk(map, &surface, tiles)
             .map(|mesh| spawn_ore(&mut commands, meshes.add(mesh), &ore_material));
-        chunks.push(Chunk { tiles, ground, ore });
+        chunks.push(Chunk {
+            tiles,
+            entity,
+            levels,
+            triangles,
+            errors,
+            level: 0,
+            bounds,
+            ore,
+        });
     }
     info!(
-        "terrain: {} chunks meshed in {:.0} ms",
+        "terrain: {} chunks meshed at {LEVELS} levels in {:.0} ms",
         chunks.len(),
         started.elapsed().as_secs_f64() * 1000.0
     );
@@ -187,13 +254,22 @@ fn sync(
     let mut ore_dirty = changes.ore;
     if let Some(tiles) = changes.ground {
         let vertices = view.surface.update(map, tiles);
-        // Normals look one vertex beyond a chunk.
-        let reach = vertices.inflate(1);
-        for chunk in &view.chunks {
-            if !chunk_vertices(chunk.tiles).intersect(reach).is_empty() {
-                let mesh = ChunkMesh::build(&view.surface, chunk.tiles).into_mesh();
-                // Replace the mesh in place: the chunk entity keeps its handle.
-                let _ = meshes.insert(&chunk.ground, mesh);
+        for chunk in &mut view.chunks {
+            // A mesh looks beyond its chunk: normals one cell of its level, skirt depths
+            // [`mesh::SKIRT_REACH`] vertices along the edge.
+            if !chunk_vertices(chunk.tiles)
+                .inflate(mesh::SKIRT_REACH.max(mesh::step(LEVELS - 1)))
+                .intersect(vertices)
+                .is_empty()
+            {
+                let built = build_levels(&view.surface, chunk.tiles);
+                chunk.bounds = bounds_of(&built);
+                chunk.errors = level_errors(&view.surface, chunk.tiles);
+                for (level, mesh) in built.into_iter().enumerate() {
+                    chunk.triangles[level] = mesh.triangles();
+                    // Replace the meshes in place: the chunk entity keeps its handles.
+                    let _ = meshes.insert(&chunk.levels[level], mesh.into_mesh());
+                }
             }
         }
         // Crystals sit on the ground: re-place them where it moved.
@@ -216,6 +292,57 @@ fn sync(
             chunk.ore = ore::build_chunk(map, &view.surface, chunk.tiles)
                 .map(|mesh| spawn_ore(&mut commands, meshes.add(mesh), &view.ore_material));
         }
+    }
+}
+
+/// Points each chunk at the level of detail its distance to the camera calls for.
+fn choose_levels(
+    view: Option<ResMut<TerrainView>>,
+    camera: Query<(&Camera, &Projection, &GlobalTransform), With<Camera3d>>,
+    force: Option<Res<ForceLevel>>,
+    mut stats: ResMut<TerrainStats>,
+    mut commands: Commands,
+) {
+    let Some(mut view) = view else {
+        return;
+    };
+    let Ok((camera, projection, transform)) = camera.single() else {
+        return;
+    };
+    let Projection::Perspective(perspective) = projection else {
+        return;
+    };
+    let viewport_height = camera
+        .physical_viewport_size()
+        .map_or(lod::FALLBACK_VIEWPORT_HEIGHT, |size| size.y as f32);
+    let pixels = lod::pixels_per_unit(viewport_height, perspective.fov);
+    let eye = transform.translation();
+
+    let mut now = TerrainStats::default();
+    for chunk in &mut view.chunks {
+        let level = match force.as_deref() {
+            Some(&ForceLevel(level)) => level.min(LEVELS - 1),
+            None => {
+                let (lo, hi) = chunk.bounds;
+                let distance = eye.distance(eye.clamp(lo, hi));
+                lod::choose(distance, pixels, &chunk.errors, chunk.level)
+            }
+        };
+        if level != chunk.level {
+            chunk.level = level;
+            commands
+                .entity(chunk.entity)
+                .insert(Mesh3d(chunk.levels[level].clone()));
+        }
+        now.triangles += chunk.triangles[level];
+        now.chunks_at[level] += 1;
+    }
+    if *stats != now {
+        debug!(
+            "terrain: {} triangles, chunks per level {:?}",
+            now.triangles, now.chunks_at
+        );
+        *stats = now;
     }
 }
 

@@ -49,6 +49,9 @@ pub fn build(mode: Mode) -> App {
         }
     };
 
+    if let Some(level) = view.terrain_level {
+        app.insert_resource(terrain::ForceLevel(level));
+    }
     let map = mapgen::generate(&MapGenParams::default());
     app.add_plugins(SimPlugin)
         .insert_resource(Sim::new(World::new(map, WORLD_SEED)))

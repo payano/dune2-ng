@@ -1,4 +1,5 @@
-//! Performance overlay: frames per second and frame times in the top-left corner.
+//! Performance overlay: frames per second, frame times and terrain triangles in the top-left
+//! corner.
 //!
 //! Shows the average over the last second and the worst single frame in it: an average can
 //! look fine while single long frames make movement stutter. F3 hides and shows it.
@@ -6,6 +7,8 @@
 use std::collections::VecDeque;
 
 use bevy::prelude::*;
+
+use crate::terrain::TerrainStats;
 
 /// Frames older than this drop out of the statistics.
 const WINDOW_SECS: f32 = 1.0;
@@ -96,20 +99,27 @@ fn record(time: Res<Time<Real>>, mut times: ResMut<FrameTimes>) {
     }
 }
 
-fn refresh(mut times: ResMut<FrameTimes>, mut text: Single<&mut Text, With<PerfText>>) {
+fn refresh(
+    mut times: ResMut<FrameTimes>,
+    terrain: Res<TerrainStats>,
+    mut text: Single<&mut Text, With<PerfText>>,
+) {
     if times.since_refresh < REFRESH_SECS {
         return;
     }
     times.since_refresh = 0.0;
     if let Some(stats) = times.stats() {
-        text.0 = format(stats);
+        text.0 = format(stats, terrain.triangles);
     }
 }
 
-fn format(stats: Stats) -> String {
+fn format(stats: Stats, terrain_triangles: usize) -> String {
     format!(
-        "FPS {:.0}   frame {:.1} ms   worst {:.1} ms",
-        stats.fps, stats.avg_ms, stats.worst_ms
+        "FPS {:.0}   frame {:.1} ms   worst {:.1} ms   terrain {}k tris",
+        stats.fps,
+        stats.avg_ms,
+        stats.worst_ms,
+        terrain_triangles.div_ceil(1000)
     )
 }
 
@@ -170,6 +180,9 @@ mod tests {
             avg_ms: 6.97,
             worst_ms: 21.26,
         };
-        assert_eq!(format(stats), "FPS 143   frame 7.0 ms   worst 21.3 ms");
+        assert_eq!(
+            format(stats, 301_200),
+            "FPS 143   frame 7.0 ms   worst 21.3 ms   terrain 302k tris"
+        );
     }
 }

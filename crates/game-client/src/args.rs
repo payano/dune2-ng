@@ -9,6 +9,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 use crate::camera::{DEFAULT_DISTANCE, MAX_DISTANCE, MIN_DISTANCE};
+use crate::terrain::LEVELS;
 
 /// Frames rendered before a screenshot is captured, unless `--frames` says otherwise.
 /// More than one so shadows and other effects that build up over frames have settled.
@@ -34,13 +35,16 @@ pub enum Mode {
     },
 }
 
-/// Where the camera starts. `None` means the default: [`DEFAULT_DISTANCE`] from the map centre.
+/// What the camera starts showing. `None` means the default: [`DEFAULT_DISTANCE`] from the map
+/// centre, terrain detail chosen by distance.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct View {
     /// Camera distance from its focus, in tiles.
     pub distance: Option<f32>,
     /// Tile to centre on.
     pub center: Option<(i32, i32)>,
+    /// Draw all terrain at this level of detail (0 finest), for comparing levels.
+    pub terrain_level: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +56,7 @@ pub enum ArgError {
     FramesWithoutScreenshot,
     InvalidZoom(String),
     InvalidCenter(String),
+    InvalidTerrainLevel(String),
 }
 
 impl fmt::Display for ArgError {
@@ -72,6 +77,13 @@ impl fmt::Display for ArgError {
             }
             Self::InvalidCenter(value) => {
                 write!(f, "--center must be two integers like 40,12, got '{value}'")
+            }
+            Self::InvalidTerrainLevel(value) => {
+                write!(
+                    f,
+                    "--terrain-lod must be a level from 0 to {}, got '{value}'",
+                    LEVELS - 1
+                )
             }
         }
     }
@@ -94,16 +106,20 @@ Options:
   --zoom <DIST>         Start with the camera DIST tiles from the point it looks at,
                         {MIN_DISTANCE} to {MAX_DISTANCE} (default {DEFAULT_DISTANCE})
   --center <X,Y>        Start looking at tile X,Y (default: the map centre)
+  --terrain-lod <N>     Draw all terrain at detail level N, 0 (finest) to {max_level}, instead
+                        of choosing by distance
   -h, --help            Show this help
 
 Keys:
   WASD, arrow keys      Scroll
   Mouse wheel           Zoom
+  F3                    Show or hide frame times and terrain triangles
   F11, Alt+Enter        Toggle fullscreen
   Esc                   Quit
 ",
         width = crate::screenshot::WIDTH,
         height = crate::screenshot::HEIGHT,
+        max_level = LEVELS - 1,
     )
 }
 
@@ -138,6 +154,11 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
                 const FLAG: &str = "--center";
                 let center = parse_center(value(&mut args, FLAG)?)?;
                 set_once(&mut view.center, center, FLAG)?;
+            }
+            Some("--terrain-lod") => {
+                const FLAG: &str = "--terrain-lod";
+                let level = parse_terrain_level(value(&mut args, FLAG)?)?;
+                set_once(&mut view.terrain_level, level, FLAG)?;
             }
             _ => return Err(ArgError::Unknown(arg.to_string_lossy().into_owned())),
         }
@@ -191,6 +212,14 @@ fn parse_zoom(value: OsString) -> Result<f32, ArgError> {
         .and_then(|s| s.parse::<f32>().ok())
         .filter(|d| (MIN_DISTANCE..=MAX_DISTANCE).contains(d))
         .ok_or_else(|| ArgError::InvalidZoom(value.to_string_lossy().into_owned()))
+}
+
+fn parse_terrain_level(value: OsString) -> Result<usize, ArgError> {
+    value
+        .to_str()
+        .and_then(|s| s.parse::<usize>().ok())
+        .filter(|&level| level < LEVELS)
+        .ok_or_else(|| ArgError::InvalidTerrainLevel(value.to_string_lossy().into_owned()))
 }
 
 /// Parses `X,Y` tile coordinates. Any integers are accepted; the camera clamps to the map.
@@ -374,6 +403,7 @@ mod tests {
         let view = View {
             distance: Some(12.5),
             center: Some((40, -3)),
+            terrain_level: None,
         };
         assert_eq!(
             run(&["--zoom", "12.5", "--center", "40,-3"]),
@@ -424,6 +454,22 @@ mod tests {
                 parse_strs(&["--center", bad]),
                 Err(ArgError::InvalidCenter(bad.into())),
                 "--center {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn terrain_level_is_parsed_and_checked() {
+        let Mode::Screenshot { view, .. } = run(&["--screenshot", "a.png", "--terrain-lod", "2"])
+        else {
+            panic!("expected Screenshot");
+        };
+        assert_eq!(view.terrain_level, Some(2));
+        for bad in ["3", "-1", "x"] {
+            assert_eq!(
+                parse_strs(&["--terrain-lod", bad]),
+                Err(ArgError::InvalidTerrainLevel(bad.into())),
+                "--terrain-lod {bad}"
             );
         }
     }
