@@ -56,6 +56,10 @@ impl Plugin for TerrainPlugin {
 #[derive(Resource, Debug, Clone, Copy)]
 pub struct ForceLevel(pub usize);
 
+/// Marks the crystal mesh of a chunk.
+#[derive(Component)]
+pub struct OreCrystals;
+
 /// What the terrain currently draws, for the performance overlay.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
 pub struct TerrainStats {
@@ -154,6 +158,7 @@ fn spawn(
     });
 
     let mut chunks = Vec::new();
+    let mut ore_triangles = 0;
     for tiles in chunk_rects(map) {
         let built = build_levels(&surface, tiles);
         let bounds = bounds_of(&built);
@@ -167,8 +172,10 @@ fn spawn(
                 MeshMaterial3d(ground_material.clone()),
             ))
             .id();
-        let ore = ore::build_chunk(map, &surface, tiles)
-            .map(|mesh| spawn_ore(&mut commands, meshes.add(mesh), &ore_material));
+        let ore = ore::build_chunk(map, &surface, tiles).map(|mesh| {
+            ore_triangles += mesh.indices().map_or(0, |i| i.len() / 3);
+            spawn_ore(&mut commands, meshes.add(mesh), &ore_material)
+        });
         chunks.push(Chunk {
             tiles,
             entity,
@@ -181,9 +188,10 @@ fn spawn(
         });
     }
     info!(
-        "terrain: {} chunks meshed at {LEVELS} levels in {:.0} ms",
+        "terrain: {} chunks meshed at {LEVELS} levels in {:.0} ms; ore crystals {} triangles",
         chunks.len(),
-        started.elapsed().as_secs_f64() * 1000.0
+        started.elapsed().as_secs_f64() * 1000.0,
+        ore_triangles
     );
     commands.insert_resource(TerrainView {
         surface,
@@ -201,6 +209,7 @@ fn spawn_ore(
     commands
         .spawn((
             Name::new("ore crystals"),
+            OreCrystals,
             Mesh3d(mesh),
             MeshMaterial3d(material.clone()),
         ))

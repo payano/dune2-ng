@@ -8,7 +8,8 @@ use std::collections::VecDeque;
 
 use bevy::prelude::*;
 
-use crate::terrain::TerrainStats;
+use crate::diag::{self, Toggles};
+use crate::terrain::{ForceLevel, TerrainStats};
 
 /// Frames older than this drop out of the statistics.
 const WINDOW_SECS: f32 = 1.0;
@@ -102,6 +103,9 @@ fn record(time: Res<Time<Real>>, mut times: ResMut<FrameTimes>) {
 fn refresh(
     mut times: ResMut<FrameTimes>,
     terrain: Res<TerrainStats>,
+    toggles: Option<Res<Toggles>>,
+    force: Option<Res<ForceLevel>>,
+    windows: Query<&Window>,
     mut text: Single<&mut Text, With<PerfText>>,
 ) {
     if times.since_refresh < REFRESH_SECS {
@@ -110,6 +114,14 @@ fn refresh(
     times.since_refresh = 0.0;
     if let Some(stats) = times.stats() {
         text.0 = format(stats, terrain.triangles);
+        if let Ok(window) = windows.single() {
+            let (w, h) = (window.physical_width(), window.physical_height());
+            text.0 += &format!("\n{w}×{h} pixels");
+        }
+        if let Some(toggles) = toggles {
+            text.0 += "\n";
+            text.0 += &diag::describe(&toggles, force.map(|f| f.0));
+        }
     }
 }
 

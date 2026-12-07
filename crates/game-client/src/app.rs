@@ -11,6 +11,7 @@ use game_core::mapgen::{self, MapGenParams};
 
 use crate::args::{Mode, View};
 use crate::camera::{self, DEFAULT_DISTANCE, MapView};
+use crate::diag::DiagPlugin;
 use crate::display;
 use crate::perf::PerfOverlayPlugin;
 use crate::screenshot::{ScreenshotPlugin, ScreenshotTarget};
@@ -33,7 +34,7 @@ pub fn build(mode: Mode) -> App {
                     (display::toggle_fullscreen, display::quit_on_escape),
                 )
                 .add_systems(Update, camera::control.before(camera::apply))
-                .add_plugins(PerfOverlayPlugin);
+                .add_plugins((PerfOverlayPlugin, DiagPlugin));
             view
         }
         Mode::Screenshot { path, frames, view } => {

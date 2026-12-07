@@ -114,6 +114,8 @@ Keys:
   WASD, arrow keys      Scroll
   Mouse wheel           Zoom
   F3                    Show or hide frame times and terrain triangles
+  F5 / F6 / F7          Debug: shadows / ore crystals / anti-aliasing on and off
+  F8                    Debug: terrain detail auto, then forced to each level
   F11, Alt+Enter        Toggle fullscreen
   Esc                   Quit
 ",

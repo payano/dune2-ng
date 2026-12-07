@@ -7,6 +7,7 @@
 mod app;
 mod args;
 mod camera;
+mod diag;
 mod display;
 mod noise;
 mod perf;
