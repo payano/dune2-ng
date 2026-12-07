@@ -4,6 +4,7 @@
 //! smooth zoom toward the cursor). The maths in [`MapView`] is pure and tested; the systems
 //! below only feed it input and copy it into the Bevy camera.
 
+use bevy::anti_alias::smaa::Smaa;
 use bevy::camera::RenderTarget;
 use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
@@ -100,6 +101,10 @@ pub fn spawn(commands: &mut Commands, view: MapView, target: Option<RenderTarget
         // Intel Vulkan driver (seen on Iris Xe under sway); culling on the CPU is reliable
         // and costs nothing measurable with a few dozen large meshes.
         NoIndirectDrawing,
+        // SMAA instead of Bevy's default 4x MSAA: same look on the terrain, and MSAA was the
+        // largest single cost when zoomed out, where triangles are about a pixel in size.
+        Msaa::Off,
+        Smaa::default(),
     ));
     if let Some(target) = target {
         camera.insert(target);
