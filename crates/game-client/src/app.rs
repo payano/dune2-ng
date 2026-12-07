@@ -17,6 +17,7 @@ use crate::diag::DiagPlugin;
 use crate::display;
 use crate::models::ModelsPlugin;
 use crate::perf::PerfOverlayPlugin;
+use crate::picking::PickingPlugin;
 use crate::screenshot::{ScreenshotPlugin, ScreenshotTarget};
 use crate::sim::{Sim, SimPlugin};
 use crate::terrain;
@@ -80,7 +81,7 @@ pub fn build(mode: Mode) -> App {
             brightness: 380.0,
             ..default()
         })
-        .add_plugins((terrain::TerrainPlugin, ModelsPlugin))
+        .add_plugins((terrain::TerrainPlugin, ModelsPlugin, PickingPlugin))
         .add_systems(Startup, (spawn_camera, spawn_sun))
         .add_systems(Update, camera::apply);
     app

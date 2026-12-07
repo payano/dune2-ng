@@ -13,6 +13,7 @@ mod display;
 mod models;
 mod noise;
 mod perf;
+mod picking;
 mod screenshot;
 mod sim;
 mod terrain;
