@@ -1,16 +1,22 @@
 //! The simulation state and its fixed-tick update.
 
+use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
 use crate::command::Command;
 use crate::fx::{Fx, FxVec};
 use crate::map::Map;
+use crate::path::{self, Pathfinder};
 use crate::rng::Rng;
 
 /// Simulation ticks per second of game time at 1× speed. Game speed changes how many ticks run
 /// per real second, never what a tick does.
 pub const TICKS_PER_SECOND: u32 = 20;
+
+/// Pathfinding work allowed per tick, in A* node pops, shared by all waiting units. A typical
+/// path takes tens to a few hundred; a long detour on a 128×128 map a few thousand.
+pub const PATH_NODES_PER_TICK: u32 = 4096;
 
 /// Identifies a unit for the lifetime of a world. Ids are assigned in increasing order and never
 /// reused, so sorting by id is a stable, platform-independent iteration order.
@@ -18,6 +24,11 @@ pub const TICKS_PER_SECOND: u32 = 20;
 pub struct UnitId(pub u32);
 
 /// A mobile unit.
+///
+/// A unit is in one of three states:
+/// - **idle**: `target` is `None` and `path` empty;
+/// - **waiting** for its path: `target` is set and `path` still empty (see [`World::step`]);
+/// - **moving**: `target` is set and `path` holds the waypoints still ahead.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unit {
     /// Stable identity.
@@ -28,8 +39,14 @@ pub struct Unit {
     /// the client interpolates from here to `pos` between ticks, so a unit that did not move
     /// during the last step is drawn standing still. Equals `pos` before the first step.
     pub prev_pos: FxVec,
-    /// Where the unit is heading, or `None` when idle. Always on a passable tile.
+    /// The destination of the unit's current order, or `None` when idle. Always on a passable
+    /// tile. If it cannot be reached, the unit goes to the nearest reachable tile instead (the
+    /// last waypoint). Either way it becomes `None` when the unit stops.
     pub target: Option<FxVec>,
+    /// The waypoints still ahead, next first, joined by straight lines; the last one is where
+    /// the unit will stop (usually `target`). Empty when idle or waiting for a path. Drawing
+    /// `pos` followed by these shows the planned route.
+    pub path: Vec<FxVec>,
     /// Maximum distance moved per tick, in tiles. Non-negative.
     pub speed: Fx,
 }
@@ -46,6 +63,14 @@ pub struct World {
     /// Sorted by id; ids increase monotonically, so pushing keeps it sorted.
     units: Vec<Unit>,
     next_unit_id: u32,
+    /// Units waiting for a path, first served first. The front one's search may be under
+    /// way in `pathfinder`. A unit appears at most once.
+    path_queue: VecDeque<UnitId>,
+    /// Built from `map`; holds the paused search of the front of `path_queue`, if any. Its
+    /// state is a function of the map and its [`path::SearchProgress`], which is hashed.
+    pathfinder: Pathfinder,
+    /// Node pops spent on paths during the last step.
+    path_nodes: u32,
 }
 
 impl World {
@@ -55,10 +80,13 @@ impl World {
     pub fn new(map: Map, seed: u64) -> World {
         World {
             tick: 0,
+            pathfinder: Pathfinder::new(&map),
             map,
             rng: Rng::new(seed),
             units: Vec::new(),
             next_unit_id: 0,
+            path_queue: VecDeque::new(),
+            path_nodes: 0,
         }
     }
 
@@ -88,6 +116,7 @@ impl World {
             pos,
             prev_pos: pos,
             target: None,
+            path: Vec::new(),
             speed,
         });
         id
@@ -114,10 +143,19 @@ impl World {
     /// The unit with `id`, if it exists.
     #[must_use]
     pub fn unit(&self, id: UnitId) -> Option<&Unit> {
-        self.units
-            .binary_search_by_key(&id, |unit| unit.id)
-            .ok()
-            .map(|i| &self.units[i])
+        self.unit_index(id).map(|i| &self.units[i])
+    }
+
+    /// Units waiting for a path, in the order they will be served.
+    pub fn path_queue(&self) -> impl ExactSizeIterator<Item = UnitId> + '_ {
+        self.path_queue.iter().copied()
+    }
+
+    /// Pathfinding work done in the last step, in node pops; at most
+    /// [`PATH_NODES_PER_TICK`]. For profiling overlays and tests.
+    #[must_use]
+    pub const fn path_nodes_last_step(&self) -> u32 {
+        self.path_nodes
     }
 
     /// Advances the simulation by exactly one tick.
@@ -125,22 +163,33 @@ impl World {
     /// 1. Sets every unit's `prev_pos` to its `pos`, idle units included.
     /// 2. Applies `commands` in slice order. The caller supplies them in a canonical order that
     ///    is identical on every peer. A `Move` whose target is on an impassable or off-map tile
-    ///    is ignored as a whole, so the listed units keep their current orders; otherwise it
-    ///    sets the target of each listed unit that exists, replacing any earlier target.
-    /// 3. Moves every unit with a target, in id order, by [`FxVec::step_towards`] with its
-    ///    `speed`; a unit that lands exactly on its target becomes idle. A unit with zero speed
-    ///    keeps its target without moving, unless it already stands on it.
-    /// 4. Increments [`World::tick`].
+    ///    is ignored as a whole, so the listed units keep their current orders. Otherwise each
+    ///    listed unit that exists, in id order, gets the target, drops its waypoints (it stands
+    ///    still until its new path is ready) and joins the end of the path queue unless it is
+    ///    already in it. If its search was under way, the search restarts.
+    /// 3. **Paths**: serves the path queue from the front with a budget of
+    ///    [`PATH_NODES_PER_TICK`] node pops; a search that runs out pauses and resumes next
+    ///    tick (see [`path`]). A search runs from the unit's tile to its target's
+    ///    tile, or to the nearest reachable tile if the target cannot be reached, and is
+    ///    smoothed into waypoints ([`path::smooth`]) when it finishes. Short paths are ready in
+    ///    the tick they are ordered, so most units start moving at once.
+    /// 4. **Movement**, in id order: a moving unit walks along its waypoints by up to `speed`,
+    ///    turning at waypoints without losing distance. Reaching the last waypoint makes it
+    ///    idle. A unit with zero speed keeps its orders without moving, unless it already
+    ///    stands on its destination.
+    /// 5. Units whose move was blocked (see below) request a new path, in id order.
+    /// 6. Increments [`World::tick`].
     ///
     /// # Blocked moves
     /// A unit never enters an impassable tile ([`Map::is_passable`]: mountains and cliffs) or
-    /// leaves the map. Ramps are passable, so units climb plateaus only by ramps. Each tick's straight move is
-    /// checked against every tile it crosses, however long it is. A move that would enter a
-    /// blocked tile is cut short where it reaches that tile, rounded back into the last
-    /// passable tile (so the unit stands within one raw unit of the obstacle), and the unit
-    /// becomes idle. A move through the exact corner where four tiles meet touches all of them:
-    /// it is blocked if either tile beside the diagonal step is impassable, so units never
-    /// clip a mountain's corner or squeeze between diagonally touching mountains.
+    /// leaves the map. Each straight leg is checked against every tile it crosses, however long
+    /// it is, by the same rule paths are made with, so a unit on its path is never blocked.
+    /// One pushed off its line could be: its move is cut short where it reaches the blocked
+    /// tile, rounded back into the last passable tile (so it stands within one raw unit of the
+    /// obstacle), and it waits for a new path to its target. A move through the exact corner
+    /// where four tiles meet touches all of them: it is blocked if either tile beside the
+    /// diagonal step is impassable, so units never clip a mountain's corner or squeeze
+    /// between diagonally touching mountains.
     pub fn step(&mut self, commands: &[Command]) {
         for unit in &mut self.units {
             unit.prev_pos = unit.pos;
@@ -148,8 +197,16 @@ impl World {
         for command in commands {
             self.apply(command);
         }
+        self.find_paths();
+
+        let mut blocked = Vec::new();
         for unit in &mut self.units {
-            advance(&self.map, unit);
+            if advance(&self.map, unit) {
+                blocked.push(unit.id);
+            }
+        }
+        for id in blocked {
+            self.request_path(id);
         }
         self.tick += 1;
     }
@@ -166,7 +223,11 @@ impl World {
     ///    over corners (`u8` per corner).
     /// 3. The next unit id (`u32`), then the unit count (`u64`).
     /// 4. Every unit in id order: id (`u32`), `pos` and `prev_pos` (x then y), `target` (`u8`
-    ///    `0` for `None`, or `1` followed by x and y), then `speed`.
+    ///    `0` for `None`, or `1` followed by x and y), `speed`, then the waypoint count (`u64`)
+    ///    and each waypoint (x then y).
+    /// 5. The path queue: its length (`u64`) and each unit id (`u32`) from the front; then the
+    ///    paused search (`u8` `0` for none, or `1` followed by its start, goal and node count
+    ///    as `u32`); then the path nodes spent in the last step (`u32`).
     ///
     /// New state must be added here, which intentionally changes every checksum.
     #[must_use]
@@ -180,6 +241,20 @@ impl World {
         for unit in &self.units {
             hash_unit(&mut hash, unit);
         }
+        hash.u64(self.path_queue.len() as u64);
+        for id in &self.path_queue {
+            hash.u32(id.0);
+        }
+        match self.pathfinder.progress() {
+            None => hash.u8(0),
+            Some(progress) => {
+                hash.u8(1);
+                hash.u32(progress.start);
+                hash.u32(progress.goal);
+                hash.u32(progress.nodes);
+            }
+        }
+        hash.u32(self.path_nodes);
         hash.finish()
     }
 
@@ -191,37 +266,123 @@ impl World {
                 if !self.map.is_passable(tx, ty) {
                     return;
                 }
-                for &id in units {
-                    if let Some(unit) = self.unit_mut(id) {
-                        unit.target = Some(*target);
-                    }
+                let mut ids: Vec<UnitId> = units
+                    .iter()
+                    .copied()
+                    .filter(|&id| self.unit_index(id).is_some())
+                    .collect();
+                ids.sort_unstable();
+                ids.dedup();
+                for id in ids {
+                    let unit = self.unit_mut(id).expect("filtered above");
+                    unit.target = Some(*target);
+                    unit.path.clear();
+                    self.request_path(id);
                 }
             }
         }
     }
 
+    /// Queues `id` for a path to its target, restarting its search if it is under way.
+    fn request_path(&mut self, id: UnitId) {
+        if self.path_queue.front() == Some(&id) {
+            self.pathfinder.cancel();
+        } else if !self.path_queue.contains(&id) {
+            self.path_queue.push_back(id);
+        }
+    }
+
+    /// Serves the path queue within the tick's budget (see [`World::step`]).
+    fn find_paths(&mut self) {
+        let mut budget = PATH_NODES_PER_TICK;
+        while budget > 0 {
+            let Some(&id) = self.path_queue.front() else {
+                break;
+            };
+            let Some(i) = self.unit_index(id) else {
+                self.pathfinder.cancel();
+                self.path_queue.pop_front();
+                continue;
+            };
+            let unit = &self.units[i];
+            let Some(target) = unit.target else {
+                self.pathfinder.cancel();
+                self.path_queue.pop_front();
+                continue;
+            };
+            if self.pathfinder.progress().is_none()
+                && !self
+                    .pathfinder
+                    .begin(unit.pos.tile(), target.tile(), &mut budget)
+            {
+                break;
+            }
+            let Some(tiles) = self.pathfinder.advance(&mut budget) else {
+                break;
+            };
+            let last = *tiles.last().expect("paths are never empty");
+            let end = if last == target.tile() {
+                target
+            } else {
+                FxVec::tile_center(last.0, last.1)
+            };
+            let unit = &mut self.units[i];
+            unit.path = path::smooth(&self.map, unit.pos, &tiles, end);
+            self.path_queue.pop_front();
+        }
+        self.path_nodes = PATH_NODES_PER_TICK - budget;
+    }
+
+    fn unit_index(&self, id: UnitId) -> Option<usize> {
+        self.units.binary_search_by_key(&id, |unit| unit.id).ok()
+    }
+
     fn unit_mut(&mut self, id: UnitId) -> Option<&mut Unit> {
-        self.units
-            .binary_search_by_key(&id, |unit| unit.id)
-            .ok()
-            .map(|i| &mut self.units[i])
+        self.unit_index(id).map(|i| &mut self.units[i])
     }
 }
 
-/// Moves `unit` one tick toward its target, if it has one (see [`World::step`]).
-fn advance(map: &Map, unit: &mut Unit) {
-    let Some(target) = unit.target else {
-        return;
-    };
-    let next = unit.pos.step_towards(target, unit.speed);
-    if let Some(stop) = blocked_stop(map, unit.pos, next) {
-        unit.pos = stop;
-        unit.target = None;
-    } else {
-        unit.pos = next;
-        if next == target {
-            unit.target = None;
+/// Moves `unit` one tick along its waypoints, if it has any (see [`World::step`]). Returns
+/// `true` if the move was blocked; the unit then stands at the stop point with its waypoints
+/// dropped.
+fn advance(map: &Map, unit: &mut Unit) -> bool {
+    if unit.path.is_empty() {
+        return false;
+    }
+    let mut budget = unit.speed;
+    while let Some(&next) = unit.path.first() {
+        let to = unit.pos.step_towards(next, budget);
+        if let Some(stop) = blocked_stop(map, unit.pos, to) {
+            unit.pos = stop;
+            unit.path.clear();
+            return true;
         }
+        let travelled = length_ceil(to - unit.pos);
+        unit.pos = to;
+        if to != next {
+            break;
+        }
+        unit.path.remove(0);
+        budget -= travelled;
+        if budget <= Fx::ZERO {
+            break;
+        }
+    }
+    if unit.path.is_empty() {
+        unit.target = None;
+    }
+    false
+}
+
+/// The length of `v`, rounded up to the next raw unit.
+fn length_ceil(v: FxVec) -> Fx {
+    let floor = v.length();
+    let (x, y) = (i64::from(v.x.raw()), i64::from(v.y.raw()));
+    let f = i64::from(floor.raw());
+    if f * f < x * x + y * y {
+        floor + Fx::EPSILON
+    } else {
+        floor
     }
 }
 
@@ -361,6 +522,10 @@ fn hash_unit(hash: &mut Fnv1a, unit: &Unit) {
         }
     }
     hash.fx(unit.speed);
+    hash.u64(unit.path.len() as u64);
+    for &waypoint in &unit.path {
+        hash.fx_vec(waypoint);
+    }
 }
 
 /// The 64-bit FNV-1a hash of a byte stream, with helpers that feed values as little-endian
@@ -470,13 +635,22 @@ mod tests {
         panic!("unit {id:?} still moving after {limit} steps");
     }
 
-    /// Spawns a unit at `from` on `map`, orders it to `to` and runs until it is idle.
+    /// Spawns a unit at `from` on `map`, gives it the single waypoint `to` (no pathfinding)
+    /// and steps until it has arrived or been blocked, which drops its waypoints. Tests the
+    /// rule every leg of a path obeys.
     fn travel(map: Map, from: FxVec, to: FxVec, speed: Fx) -> Unit {
         let mut world = World::new(map, 0);
         let id = world.spawn_unit(from, speed);
-        world.step(&[move_to(&[id], to)]);
-        run_until_idle(&mut world, id, 1000);
-        unit(&world, id).clone()
+        let u = world.unit_mut(id).expect("spawned");
+        u.target = Some(to);
+        u.path = vec![to];
+        for _ in 0..1000 {
+            world.step(&[]);
+            if unit(&world, id).path.is_empty() {
+                return unit(&world, id).clone();
+            }
+        }
+        panic!("still travelling");
     }
 
     // ---------------------------------------------------------------------------------------
@@ -689,23 +863,27 @@ mod tests {
     fn prev_pos_catches_up_with_units_that_stopped() {
         let mut world = World::new(map_with_mountains(6, 6, &[(3, 4)]), 1);
         let arriving = world.spawn_unit(centre(0, 0), Fx::ONE);
-        let blocked = world.spawn_unit(centre(1, 4), Fx::ONE);
+        let detour = world.spawn_unit(centre(1, 4), Fx::ONE);
         let idle = world.spawn_unit(centre(5, 0), Fx::ONE);
         world.step(&[
             move_to(&[arriving], centre(2, 0)),
-            move_to(&[blocked], centre(5, 4)),
+            move_to(&[detour], centre(5, 4)),
         ]);
         world.step(&[]);
 
-        // Both have just stopped: `arriving` on its target, `blocked` against the mountain.
-        for id in [arriving, blocked] {
-            let u = unit(&world, id);
-            assert_eq!(u.target, None, "{id:?}");
-            assert_ne!(u.prev_pos, u.pos, "{id:?}");
-        }
+        // `arriving` has just stopped on its target.
+        let u = unit(&world, arriving);
+        assert_eq!(u.target, None);
+        assert_ne!(u.prev_pos, u.pos);
+        // `detour` goes around the mountain and stops on its last step.
+        let steps = run_until_idle(&mut world, detour, 20);
+        assert!(steps > 0);
+        let u = unit(&world, detour);
+        assert_eq!(u.pos, centre(5, 4));
+        assert_ne!(u.prev_pos, u.pos);
         for _ in 0..3 {
             world.step(&[]);
-            for id in [arriving, blocked, idle] {
+            for id in [arriving, detour, idle] {
                 let u = unit(&world, id);
                 assert_eq!(u.prev_pos, u.pos, "{id:?}");
             }
@@ -743,7 +921,6 @@ mod tests {
                 let ctx = format!("direction ({dx}, {dy}), speed {speed}");
                 assert_eq!(u.pos, raw_vec(stop(dx), stop(dy)), "{ctx}");
                 assert_eq!(u.pos.tile(), (3 + dx, 3 + dy), "{ctx}");
-                assert_eq!(u.target, None, "{ctx}");
             }
         }
     }
@@ -781,7 +958,6 @@ mod tests {
             );
             assert_eq!(slanted.pos.x.raw(), 4 * TILE - 1, "speed {speed}");
             assert_eq!(slanted.pos.tile(), (3, 1), "speed {speed}");
-            assert_eq!(slanted.target, None, "speed {speed}");
         }
     }
 
@@ -1134,6 +1310,7 @@ mod tests {
                     pos: raw_vec(half, TILE),
                     prev_pos: raw_vec(half, 3 * TILE / 4),
                     target: Some(raw_vec(half, TILE + half)),
+                    path: vec![raw_vec(half, TILE + half)],
                     speed: Fx::from_raw(TILE / 4),
                 },
                 Unit {
@@ -1141,18 +1318,19 @@ mod tests {
                     pos: raw_vec(2 * TILE + half, half),
                     prev_pos: raw_vec(2 * TILE + half, half),
                     target: None,
+                    path: Vec::new(),
                     speed: Fx::from_raw(TILE / 10),
                 },
             ]
         );
-        assert_eq!(world.checksum(), 0x49c7_d846_6764_56ee);
+        assert_eq!(world.checksum(), 0x41ae_e573_8fe8_a6b2);
     }
 
     #[test]
     fn checksum_changes_when_any_piece_of_state_changes() {
         type Mutation = (&'static str, fn(&mut World));
         let base = small_scenario();
-        let mutations: [Mutation; 17] = [
+        let mutations: [Mutation; 25] = [
             ("tick", |w| w.tick += 1),
             ("rng", |w| {
                 w.rng.next_u32();
@@ -1178,6 +1356,19 @@ mod tests {
                 w.units[0].target.as_mut().expect("moving").y += Fx::EPSILON;
             }),
             ("speed", |w| w.units[1].speed += Fx::EPSILON),
+            ("waypoint added", |w| w.units[1].path.push(FxVec::ZERO)),
+            ("waypoint dropped", |w| w.units[0].path.clear()),
+            ("waypoint.x", |w| w.units[0].path[0].x += Fx::EPSILON),
+            ("waypoint.y", |w| w.units[0].path[0].y += Fx::EPSILON),
+            ("path queue", |w| w.path_queue.push_back(UnitId(1))),
+            ("search", |w| {
+                assert!(w.pathfinder.begin((0, 0), (0, 1), &mut 1));
+            }),
+            ("search nodes", |w| {
+                assert!(w.pathfinder.begin((0, 0), (0, 1), &mut 1));
+                w.pathfinder.advance(&mut 1);
+            }),
+            ("path nodes", |w| w.path_nodes += 1),
         ];
         let mut checksums = vec![base.checksum()];
         for (what, mutate) in mutations {
@@ -1231,7 +1422,7 @@ mod tests {
     }
 
     #[test]
-    fn cliffs_block_and_ramps_lead_up() {
+    fn units_climb_plateaus_by_their_ramps() {
         let map = plateau_with_ramp();
         assert!((0..7).all(|y| (y == 2 || y == 3 || y == 4) == map.is_passable(5, y)));
         let mut world = World::new(map, 0);
@@ -1239,29 +1430,29 @@ mod tests {
         let at_cliff = world.spawn_unit(centre(1, 0), speed);
         let on_ramp = world.spawn_unit(centre(1, 3), speed);
         let down = world.spawn_unit(centre(9, 6), speed);
-        world.step(&[
-            move_to(&[at_cliff], centre(9, 0)),
-            move_to(&[on_ramp], centre(9, 3)),
-            move_to(&[down], centre(1, 6)),
-        ]);
-        for _ in 0..60 {
+        let orders = [
+            (at_cliff, centre(9, 0)),
+            (on_ramp, centre(9, 3)),
+            (down, centre(1, 6)),
+        ];
+        let commands: Vec<_> = orders.iter().map(|&(id, to)| move_to(&[id], to)).collect();
+        world.step(&commands);
+        for _ in 0..120 {
             world.step(&[]);
+            for u in world.units() {
+                // Column 5 is a cliff except where the ramp crosses it.
+                let (tx, ty) = u.pos.tile();
+                assert!(world.map().is_passable(tx, ty), "{u:?}");
+                assert!(tx != 5 || (2..=4).contains(&ty), "{u:?}");
+            }
         }
-        let unit = |id| world.unit(id).expect("spawned");
-
-        // Stopped against the cliff: within one raw unit of column 5, idle.
-        let stopped = unit(at_cliff);
-        assert_eq!(stopped.target, None);
-        assert_eq!(stopped.pos.x, Fx::from_int(5) - Fx::EPSILON);
-        // Same for the way down the cliff on the far side.
-        let stopped = unit(down);
-        assert_eq!(stopped.target, None);
-        assert_eq!(stopped.pos.x, Fx::from_int(6));
-
-        // The ramp carries the other unit to the top.
-        let climber = unit(on_ramp);
-        assert_eq!((climber.pos, climber.target), (centre(9, 3), None));
-        assert_eq!(world.map().height_at(climber.pos), Fx::from_int(4));
+        // Everyone got there: the two from the lowland by the ramp, one down it. The one
+        // from the north-west and the one from the south-east cross on the ramp.
+        for (id, to) in orders {
+            let u = unit(&world, id);
+            assert_eq!((u.pos, u.target), (to, None), "{id:?}");
+        }
+        assert_eq!(world.map().height_at(centre(9, 0)), Fx::from_int(4));
         // Halfway up the ramp the ground is halfway up the cliff.
         assert_eq!(
             world
@@ -1279,6 +1470,159 @@ mod tests {
         assert_eq!(world.unit(id).expect("spawned").target, None);
         world.step(&[move_to(&[id], centre(5, 2))]);
         assert_eq!(world.unit(id).expect("spawned").target, Some(centre(5, 2)));
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Paths
+    // ---------------------------------------------------------------------------------------
+
+    /// A `side`×`side` sand map split by a mountain wall down column `side / 2`, open only in
+    /// the bottom row, so crossing it takes a long search.
+    fn split_map(side: i32) -> Map {
+        let wall: Vec<_> = (0..side - 1).map(|y| (side / 2, y)).collect();
+        map_with_mountains(side, side, &wall)
+    }
+
+    #[test]
+    fn units_follow_paths_around_obstacles() {
+        let mut world = World::new(split_map(12), 1);
+        let id = world.spawn_unit(centre(2, 2), Fx::from_ratio(1, 3));
+        world.step(&[move_to(&[id], centre(9, 2))]);
+        let u = unit(&world, id);
+        // Down to the gap, through it, and up again; corners only, not every tile.
+        assert!((2..=4).contains(&u.path.len()), "{:?}", u.path);
+        assert_eq!(u.path.last(), Some(&centre(9, 2)));
+        let steps = run_until_idle(&mut world, id, 200);
+        assert_eq!(unit(&world, id).pos, centre(9, 2));
+        // About 2 × 9.3 + 1 tiles at a third of a tile per tick.
+        assert!((55..65).contains(&steps), "{steps}");
+    }
+
+    #[test]
+    fn unreachable_targets_lead_to_the_nearest_reachable_tile() {
+        // A walled pocket around (6, 2).
+        let pocket = [
+            (5, 1),
+            (6, 1),
+            (7, 1),
+            (5, 2),
+            (7, 2),
+            (5, 3),
+            (6, 3),
+            (7, 3),
+        ];
+        let mut world = World::new(map_with_mountains(10, 8, &pocket), 1);
+        let id = world.spawn_unit(centre(1, 6), Fx::from_ratio(1, 2));
+        world.step(&[move_to(&[id], centre(6, 2))]);
+        run_until_idle(&mut world, id, 100);
+        // Four tiles are two away; the lowest index wins.
+        let u = unit(&world, id);
+        assert_eq!(u.pos, centre(6, 0));
+        assert_eq!(u.target, None);
+    }
+
+    #[test]
+    fn fifty_orders_are_served_within_the_node_budget() {
+        let mut world = World::new(split_map(80), 1);
+        // A column of units, far enough apart that the moving ones never touch the waiting.
+        let ids: Vec<_> = (0..50)
+            .map(|i| world.spawn_unit(raw_vec(2 * TILE, TILE + i * 3 * TILE / 2), Fx::ONE))
+            .collect();
+        let orders: Vec<_> = ids
+            .iter()
+            .zip(0..)
+            .map(|(&id, i)| move_to(&[id], centre(70, 1 + i)))
+            .collect();
+        world.step(&orders);
+        let (mut total, mut ticks) = (0, 1);
+        loop {
+            let nodes = world.path_nodes_last_step();
+            assert!(nodes <= PATH_NODES_PER_TICK, "{nodes}");
+            total += nodes;
+            let waiting: Vec<_> = world.path_queue().collect();
+            for u in world.units() {
+                if waiting.contains(&u.id) {
+                    assert!(u.path.is_empty(), "{u:?}");
+                    assert_eq!(u.pos, u.prev_pos, "{u:?}");
+                } else {
+                    assert!(!u.path.is_empty() || u.target.is_none(), "{u:?}");
+                }
+            }
+            if waiting.is_empty() {
+                break;
+            }
+            world.step(&[]);
+            ticks += 1;
+        }
+        // Spread over several ticks, each using the full budget but the last.
+        assert!(ticks >= 5, "{ticks} ticks");
+        assert!(
+            total > (ticks - 1) * PATH_NODES_PER_TICK,
+            "{total} in {ticks} ticks"
+        );
+        assert!(world.units().iter().all(|u| u.target.is_some()));
+    }
+
+    #[test]
+    fn a_reordered_unit_keeps_its_place_and_restarts_its_search() {
+        let mut world = World::new(split_map(128), 1);
+        let a = world.spawn_unit(centre(2, 2), Fx::ONE);
+        let b = world.spawn_unit(centre(2, 6), Fx::ONE);
+        let c = world.spawn_unit(centre(2, 10), Fx::ONE);
+        world.step(&[
+            move_to(&[a, b], centre(120, 2)),
+            move_to(&[c], centre(120, 3)),
+        ]);
+        assert_eq!(world.path_queue().collect::<Vec<_>>(), [a, b, c]);
+        let progress = world
+            .pathfinder
+            .progress()
+            .expect("a's search is under way");
+        assert_eq!(progress.nodes, PATH_NODES_PER_TICK);
+
+        // New orders for the searched unit and one behind it.
+        world.step(&[move_to(&[b, a], centre(120, 4))]);
+        assert_eq!(world.path_queue().collect::<Vec<_>>(), [a, b, c]);
+        let restarted = world.pathfinder.progress().expect("still searching");
+        assert_eq!(restarted.nodes, PATH_NODES_PER_TICK);
+        assert_ne!(restarted.goal, progress.goal);
+
+        // Serving continues in order and ends with every unit on its way.
+        let mut served = Vec::new();
+        while world.path_queue().len() > 0 {
+            world.step(&[]);
+            for id in [a, b, c] {
+                if !unit(&world, id).path.is_empty() && !served.contains(&id) {
+                    served.push(id);
+                }
+            }
+        }
+        assert_eq!(served, [a, b, c]);
+        assert_eq!(unit(&world, a).path.last(), Some(&centre(120, 4)));
+    }
+
+    #[test]
+    fn a_unit_pushed_off_its_line_finds_a_new_path() {
+        let mut world = World::new(split_map(12), 1);
+        let id = world.spawn_unit(centre(2, 2), Fx::from_ratio(1, 4));
+        world.step(&[move_to(&[id], centre(9, 2))]);
+        // Pretend it was shoved: a straight leg to the target now crosses the wall.
+        let u = world.unit_mut(id).expect("spawned");
+        u.path = vec![centre(9, 2)];
+        for _ in 0..20 {
+            world.step(&[]);
+            if unit(&world, id).path.is_empty() {
+                break;
+            }
+        }
+        // Stopped at the wall, waiting for a path.
+        let u = unit(&world, id);
+        assert_eq!(u.pos.x, Fx::from_int(6) - Fx::EPSILON);
+        assert_eq!(u.target, Some(centre(9, 2)));
+        assert!(u.path.is_empty());
+        assert_eq!(world.path_queue().collect::<Vec<_>>(), [id]);
+        run_until_idle(&mut world, id, 200);
+        assert_eq!(unit(&world, id).pos, centre(9, 2));
     }
 
     // ---------------------------------------------------------------------------------------
