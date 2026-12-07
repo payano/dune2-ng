@@ -246,7 +246,7 @@ fn advance(map: &Map, unit: &mut Unit) {
 /// rounded toward `from` on each axis and then clamped into the last passable tile. It is on
 /// that tile, within one raw unit of the obstacle and of the segment, and never behind `from`
 /// on either axis.
-fn blocked_stop(map: &Map, from: FxVec, to: FxVec) -> Option<FxVec> {
+pub(crate) fn blocked_stop(map: &Map, from: FxVec, to: FxVec) -> Option<FxVec> {
     let (ax, ay) = (Axis::of(from.x, to.x), Axis::of(from.y, to.y));
     let (x0, y0) = (ax.raw(from.x), ay.raw(from.y));
     let (x1, y1) = (ax.raw(to.x), ay.raw(to.y));
