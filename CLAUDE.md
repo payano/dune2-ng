@@ -39,7 +39,7 @@ Everything in `game-core` must produce bit-identical results on every machine, O
 4. **All state changes come from `World::step(commands)`.** The client never mutates the world directly,
    not even in single-player.
 5. **Fixed tick** (20 ticks/s). Game speed changes how many ticks run per second, never the tick's contents.
-6. **Every gameplay change keeps the determinism test passing**, and new state is added to `World::checksum()`.
+6. **Every gameplay change keeps the determinism test passing** (`crates/game-core/tests/determinism.rs`), and new state is added to `World::checksum()`. A deliberate rule change updates its frozen values in the same commit.
 7. `game-core` must never depend on bevy, macroquad, egui, kira or any other engine/IO crate. Bevy ECS is only a
    client-side view: sim state lives in `World`, never in Bevy components.
 

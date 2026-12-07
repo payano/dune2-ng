@@ -24,7 +24,7 @@ strong sun shadows carry most of the look; units need larger faction-colour area
 | M1-05 | Procedural map generator: integer value-noise fBm; parameters for size, seed, rock %, mountain %, dunes %, ore % | Same params → identical map; percentages within tolerance | done |
 | M1-06 | `World` + `Command` + `step()` at 20 ticks/s; units with position, previous position, target, speed | Units move toward targets; never enter mountains | done |
 | M1-07 | `World::checksum()` (FNV-1a over all state) | Changes when state changes | done |
-| M1-08 | **Determinism test:** two worlds with the same seed and scripted commands → identical checksums for 1000+ ticks | Test passes; also a different seed → different checksum | todo |
+| M1-08 | **Determinism test:** two worlds with the same seed and scripted commands → identical checksums for 1000+ ticks | Test passes; also a different seed → different checksum | done (`crates/game-core/tests/determinism.rs`: 2000 ticks, 40 units, generated map, frozen checksum trace) |
 | M1-09 | Client window (Macroquad): fullscreen by default, `--windowed`, F11 / Alt+Enter toggle, Esc quits | Runs fullscreen on Linux | done in Macroquad; to be ported in M1-20 |
 | M1-10 | Map rendering: bake the map to a texture with placeholder pixel art (per-pixel noise, dune ripples, cliff shading, ore speckles), nearest filtering | Screenshot looks like readable terrain | superseded by M1-21 |
 | M1-11 | Camera: WASD/arrows, edge scroll, middle-drag, wheel zoom toward cursor in steps, clamped to the map | Smooth control at all zoom levels | superseded by M1-22 |
