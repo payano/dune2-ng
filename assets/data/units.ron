@@ -1,0 +1,14 @@
+// Unit types. Loaded by the `game-data` crate; the order is the unit kind id (0, 1, ...).
+//
+// Fractional numbers are written as decimal strings ("2.5"), never as bare RON floats: the
+// simulation is fixed point and must not see a value that went through f32/f64. See
+// `crates/game-data/src/decimal.rs` for the exact conversion.
+//
+//   name:  identifier used by maps, missions and the client (models, icons).
+//   speed: top speed in tiles per second at 1x game speed (20 ticks per second).
+(
+    units: [
+        (name: "tank", speed: "2.5"),
+        (name: "harvester", speed: "1.5"),
+    ],
+)

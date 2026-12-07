@@ -10,13 +10,15 @@ use bevy::winit::WinitPlugin;
 
 use crate::args::{Mode, View};
 use crate::bench::BenchPlugin;
+use crate::buildings::BuildingsPlugin;
 use crate::camera::{self, DEFAULT_DISTANCE, MAX_DISTANCE, MapView};
 use crate::diag::{DiagPlugin, Toggles};
 use crate::display;
 use crate::models::ModelsPlugin;
 use crate::perf::PerfOverlayPlugin;
 use crate::picking::{PickingPlugin, ScreenPick};
-use crate::scenario;
+use crate::placement::{PlacementInput, PlacementPlugin, ScreenGhost};
+use crate::scenario::{self, Roster};
 use crate::screenshot::{ScreenshotPlugin, ScreenshotTarget};
 use crate::selection::{ScreenSelect, SelectionPlugin};
 use crate::sim::{Sim, SimPlugin};
@@ -30,7 +32,11 @@ const START_SEED: u64 = 0;
 /// Sky colour behind the map until M1-23 brings a real sky.
 const SKY: Color = Color::srgb(0.72, 0.62, 0.50);
 
-pub fn build(mode: Mode) -> App {
+/// The app for `mode`, with a world made from `rules` (the loaded data files).
+///
+/// # Panics
+/// If `--ghost` names a building type `rules` lack (`main` checks that first).
+pub fn build(mode: Mode, rules: game_core::Rules) -> App {
     let mut app = App::new();
     let view = match mode {
         Mode::Play { fullscreen, view } => {
@@ -39,7 +45,8 @@ pub fn build(mode: Mode) -> App {
                     Update,
                     (
                         display::toggle_fullscreen,
-                        display::quit_on_escape,
+                        // Esc cancels building placement first (see placement.rs).
+                        display::quit_on_escape.after(PlacementInput),
                         scenario::new_map_on_key,
                     ),
                 )
@@ -83,8 +90,19 @@ pub fn build(mode: Mode) -> App {
     if let Some([x0, y0, x1, y1]) = view.select {
         app.insert_resource(ScreenSelect(Rect::new(x0, y0, x1, y1)));
     }
-    let (world, roster) = scenario::start(START_SEED);
+    if let Some((name, origin)) = &view.ghost {
+        let kind = rules
+            .building_kind(name)
+            .expect("main checks --ghost against the rules");
+        app.insert_resource(ScreenGhost {
+            kind,
+            origin: *origin,
+        });
+    }
+    let roster = Roster::new(&rules);
+    let world = scenario::start(START_SEED, rules);
     app.add_plugins((SimPlugin, SpeedPlugin, UnitsPlugin, SelectionPlugin))
+        .add_plugins((BuildingsPlugin, PlacementPlugin))
         .insert_resource(Sim::new(world, START_SEED))
         .insert_resource(roster)
         .insert_resource(StartView(view))

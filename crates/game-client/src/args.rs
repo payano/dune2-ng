@@ -39,7 +39,7 @@ pub enum Mode {
 
 /// What the camera starts showing. `None` means the default: [`DEFAULT_DISTANCE`] from the map
 /// centre, terrain detail chosen by distance.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct View {
     /// Camera distance from its focus, in tiles.
     pub distance: Option<f32>,
@@ -55,6 +55,9 @@ pub struct View {
     /// Screenshot mode only: select the units inside this box (pixels: x0, y0, x1, y1) as
     /// if it had been dragged, and draw the box.
     pub select: Option<[f32; 4]>,
+    /// Screenshot mode only: show the building placement preview (ghost) of the building
+    /// type named `.0` with its north-west tile at `.1`, green or red by the placement rules.
+    pub ghost: Option<(String, (i32, i32))>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,6 +76,8 @@ pub enum ArgError {
     PickWithoutScreenshot,
     InvalidSelect(String),
     SelectWithoutScreenshot,
+    InvalidGhost(String),
+    GhostWithoutScreenshot,
 }
 
 impl fmt::Display for ArgError {
@@ -125,6 +130,11 @@ impl fmt::Display for ArgError {
             Self::SelectWithoutScreenshot => {
                 write!(f, "--select only applies to --screenshot")
             }
+            Self::InvalidGhost(value) => write!(
+                f,
+                "--ghost must be a building name and a tile like power_plant,40,12, got '{value}'"
+            ),
+            Self::GhostWithoutScreenshot => write!(f, "--ghost only applies to --screenshot"),
         }
     }
 }
@@ -157,12 +167,18 @@ Options:
   --select <X0,Y0,X1,Y1>
                         With --screenshot: select the units inside this pixel box as if it
                         had been dragged, and draw the box
+  --ghost <NAME,X,Y>    With --screenshot: show the placement preview of building NAME (from
+                        assets/data/buildings.ron) with its north-west tile at X,Y: green if
+                        player 0 may build there, red if not
   -h, --help            Show this help
 
 Keys:
   Left click            Select a unit (Shift: add or remove it); on the ground: select none
   Left drag             Select the units in the box (Shift: add them)
   Right click           Move the selected units there, in formation
+  B                     Debug: building placement; each press picks the next building type,
+                        then off. The preview follows the cursor (green: allowed, red: not);
+                        left click builds (Shift: keep placing), right click or Esc cancels
   P                     Pause and resume
   - / +                 Game speed slower / faster, 0.5x to 8x (also on the keypad)
   R                     Start over on a new random map
@@ -179,7 +195,7 @@ Keys:
   F8                    Debug: terrain detail auto, then forced to each level
   F9 / F10              Debug: soft shadow edges / terrain shader detail on and off
   F11, Alt+Enter        Toggle fullscreen
-  Esc                   Quit
+  Esc                   Cancel building placement; otherwise quit
 ",
         width = crate::screenshot::WIDTH,
         height = crate::screenshot::HEIGHT,
@@ -241,6 +257,11 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
                 let rect = parse_select(value(&mut args, FLAG)?)?;
                 set_once(&mut view.select, rect, FLAG)?;
             }
+            Some("--ghost") => {
+                const FLAG: &str = "--ghost";
+                let ghost = parse_ghost(value(&mut args, FLAG)?)?;
+                set_once(&mut view.ghost, ghost, FLAG)?;
+            }
             _ => return Err(ArgError::Unknown(arg.to_string_lossy().into_owned())),
         }
     }
@@ -253,6 +274,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
     }
     if view.select.is_some() && screenshot.is_none() {
         return Err(ArgError::SelectWithoutScreenshot);
+    }
+    if view.ghost.is_some() && screenshot.is_none() {
+        return Err(ArgError::GhostWithoutScreenshot);
     }
     let mode = match (screenshot, frames) {
         (None, None) if bench => Mode::Bench {
@@ -361,6 +385,21 @@ fn parse_select(value: OsString) -> Result<[f32; 4], ArgError> {
                 .all(|(i, &v)| (0.0..=size[i % 2]).contains(&v))
         })
         .ok_or_else(|| ArgError::InvalidSelect(value.to_string_lossy().into_owned()))
+}
+
+/// Parses `NAME,X,Y`: a building name (checked against the data when the game starts) and a
+/// tile.
+fn parse_ghost(value: OsString) -> Result<(String, (i32, i32)), ArgError> {
+    value
+        .to_str()
+        .and_then(|s| {
+            let mut parts = s.split(',');
+            let name = parts.next().filter(|n| !n.is_empty())?;
+            let x = parts.next()?.parse().ok()?;
+            let y = parts.next()?.parse().ok()?;
+            parts.next().is_none().then(|| (name.to_string(), (x, y)))
+        })
+        .ok_or_else(|| ArgError::InvalidGhost(value.to_string_lossy().into_owned()))
 }
 
 /// Parses `X,Y` tile coordinates. Any integers are accepted; the camera clamps to the map.
@@ -551,6 +590,7 @@ mod tests {
             terrain_level: None,
             pick: None,
             select: None,
+            ghost: None,
         };
         assert_eq!(
             run(&["--zoom", "12.5", "--center", "40,-3"]),
@@ -688,6 +728,27 @@ mod tests {
         assert_eq!(
             parse_strs(&["--select", "1,1,2,2"]),
             Err(ArgError::SelectWithoutScreenshot)
+        );
+    }
+
+    #[test]
+    fn ghost_is_a_building_name_and_a_tile() {
+        let Mode::Screenshot { view, .. } =
+            run(&["--screenshot", "a.png", "--ghost", "refinery,40,-2"])
+        else {
+            panic!("screenshot mode");
+        };
+        assert_eq!(view.ghost, Some(("refinery".into(), (40, -2))));
+        for bad in ["refinery", "refinery,1", ",1,2", "a,1,2,3", "a,b,c", "a,1.5,2"] {
+            assert_eq!(
+                parse_strs(&["--screenshot", "a.png", "--ghost", bad]),
+                Err(ArgError::InvalidGhost(bad.into())),
+                "--ghost {bad}"
+            );
+        }
+        assert_eq!(
+            parse_strs(&["--ghost", "a,1,2"]),
+            Err(ArgError::GhostWithoutScreenshot)
         );
     }
 

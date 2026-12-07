@@ -179,7 +179,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .add_plugins((SimPlugin, SpeedPlugin))
-            .insert_resource(Sim::new(World::new(Map::new(4, 4), 1), 1))
+            .insert_resource(Sim::new(World::new(game_core::Rules::default(), Map::new(4, 4), 1), 1))
             .insert_resource(ButtonInput::<KeyCode>::default())
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
                 10,

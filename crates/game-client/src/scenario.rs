@@ -1,145 +1,183 @@
-//! The starting setup until missions exist: a generated map and two small groups of units in
-//! two placeholder team colours near the map centre. R starts over on a new random map.
+//! The starting setup until missions exist: a generated map and two players, each with a
+//! construction yard and a small group of units, west and east of the map centre. R starts
+//! over on a new random map.
 //!
-//! Setup is the world's initial state ([`World::spawn_unit`] before the first step); after
-//! that everything goes through [`World::step`]. The simulation has no owners or unit types
-//! yet, so which model and colour each unit is drawn with is recorded here, client-side, in
-//! the [`Roster`]: a placeholder until the sim knows teams and unit types.
+//! Setup is the world's initial state ([`World::spawn_building`], [`World::spawn_unit`] before
+//! the first step); after that everything goes through [`World::step`]. Owners and unit types
+//! live in the sim; the [`Roster`] holds only how they are drawn: a team colour per player and
+//! a model per unit type.
 
-use std::collections::BTreeMap;
-
-use bevy::math::IVec2;
 use bevy::prelude::*;
 use game_core::mapgen::{self, MapGenParams};
-use game_core::{Fx, Map, UnitId, World};
+use game_core::{BuildingKind, FxVec, Map, PlayerId, Rules, UnitKind, World};
 
 use crate::models::{ModelKind, TeamColor};
-use crate::sim::{PendingCommands, Sim, to_fx_vec};
+use crate::sim::{PendingCommands, Sim};
 
 /// Key that starts over on a new random map.
 pub const NEW_MAP_KEY: KeyCode = KeyCode::KeyR;
 
-/// How each unit is drawn: its model and team colour.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Look {
-    pub kind: ModelKind,
-    pub team: TeamColor,
-}
+/// The player at this computer: the only one whose units can be selected and ordered.
+pub const LOCAL_PLAYER: PlayerId = PlayerId(0);
 
-/// The look of every unit, by id. Units missing here are drawn as [`Roster::DEFAULT_LOOK`].
-#[derive(Resource, Clone, Debug, Default, PartialEq)]
-pub struct Roster(pub BTreeMap<UnitId, Look>);
+/// Players in the starting setup.
+pub const PLAYERS: u8 = 2;
 
-impl Roster {
-    pub const DEFAULT_LOOK: Look = Look {
-        kind: ModelKind::Tank,
-        team: TeamColor::Blue,
-    };
+/// The building every player starts with, by name in `buildings.ron`.
+pub const START_BUILDING: &str = "construction_yard";
 
-    pub fn look(&self, id: UnitId) -> Look {
-        self.0.get(&id).copied().unwrap_or(Self::DEFAULT_LOOK)
-    }
-}
-
-/// The two placeholder teams.
-const TEAMS: [TeamColor; 2] = [TeamColor::Blue, TeamColor::Red];
-
-/// Tiles per tick. Placeholder balance values until unit stats live in the data files.
-fn speed(kind: ModelKind) -> Fx {
-    match kind {
-        // 2.5 tiles/s.
-        ModelKind::Tank => Fx::from_ratio(1, 8),
-        // 1.5 tiles/s.
-        ModelKind::Harvester => Fx::from_ratio(3, 40),
-    }
-}
-
-/// The area the starting units stand in, in tiles: each team gets one half.
-const AREA: IVec2 = IVec2::new(10, 5);
-
-/// One team's group, as (kind, x, y) in tiles inside its half of [`AREA`] (5 × 5).
-const GROUP: [(ModelKind, f32, f32); 6] = [
-    (ModelKind::Harvester, 1.5, 1.2),
-    (ModelKind::Harvester, 3.5, 1.2),
-    (ModelKind::Tank, 1.0, 3.0),
-    (ModelKind::Tank, 2.5, 3.0),
-    (ModelKind::Tank, 4.0, 3.0),
-    (ModelKind::Tank, 2.5, 4.3),
+/// One player's starting units, by unit type name in `units.ron`.
+pub const GROUP: [&str; 6] = [
+    "harvester",
+    "harvester",
+    "tank",
+    "tank",
+    "tank",
+    "tank",
 ];
 
-/// Builds the starting world from `seed` (map and simulation alike) and the looks of its
-/// units.
-pub fn start(seed: u64) -> (World, Roster) {
+/// How far west (player 0) and east (player 1) of the map centre the bases are sought, in
+/// tiles.
+const BASE_OFFSET: i32 = 10;
+
+/// How sim players and unit types are drawn. Purely client-side: the sim knows owners and
+/// kinds, this maps them to a team colour and a model.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct Roster {
+    /// Model per unit kind, indexed by [`UnitKind`].
+    models: Vec<ModelKind>,
+}
+
+impl Roster {
+    /// The model for unit kinds the client has none for.
+    pub const DEFAULT_MODEL: ModelKind = ModelKind::Tank;
+
+    /// Models for the unit types in `rules`, matched by name.
+    pub fn new(rules: &Rules) -> Roster {
+        let models = rules
+            .units
+            .iter()
+            .map(|unit| {
+                ModelKind::ALL
+                    .into_iter()
+                    .find(|kind| kind.name() == unit.name)
+                    .unwrap_or_else(|| {
+                        warn!(
+                            "no model for unit type `{}`, drawn as {:?}",
+                            unit.name,
+                            Self::DEFAULT_MODEL
+                        );
+                        Self::DEFAULT_MODEL
+                    })
+            })
+            .collect();
+        Roster { models }
+    }
+
+    /// The model of a `kind` unit.
+    pub fn model(&self, kind: UnitKind) -> ModelKind {
+        self.models
+            .get(usize::from(kind.0))
+            .copied()
+            .unwrap_or(Self::DEFAULT_MODEL)
+    }
+
+    /// The colour of `player`'s units and buildings: the palette in order, repeating.
+    pub fn team(player: PlayerId) -> TeamColor {
+        TeamColor::ALL[usize::from(player.0) % TeamColor::ALL.len()]
+    }
+}
+
+/// Builds the starting world from `seed` (map and simulation alike) with `rules`.
+pub fn start(seed: u64, rules: Rules) -> World {
     let map = mapgen::generate(&MapGenParams {
         seed,
         ..MapGenParams::default()
     });
-    let mut world = World::new(map, seed);
-    let roster = spawn_units(&mut world);
-    (world, roster)
+    let mut world = World::new(rules, map, seed);
+    set_up_players(&mut world);
+    world
 }
 
-/// Spawns the two starting groups on flat walkable ground as close to the map centre as there
-/// is room; squeezed into a smaller flat area if there is no room for the full one.
-fn spawn_units(world: &mut World) -> Roster {
-    let mut roster = Roster::default();
-    let fallback = [AREA, IVec2::new(6, 3), IVec2::new(2, 1), IVec2::ONE];
-    let Some((corner, size)) = fallback
+/// Gives every player a construction yard on the rock site nearest its side of the map centre
+/// and its group of units on the open tiles nearest the yard (or the side point if there is
+/// no site).
+fn set_up_players(world: &mut World) {
+    let (width, height) = (world.map().width(), world.map().height());
+    let centre = (width / 2, height / 2);
+    let yard = world.rules().building_kind(START_BUILDING);
+    for player in 0..PLAYERS {
+        let owner = PlayerId(player);
+        let side = if player % 2 == 0 { -1 } else { 1 };
+        let home = (centre.0 + side * BASE_OFFSET, centre.1);
+        let base = yard.and_then(|kind| place_yard(world, owner, kind, home));
+        if yard.is_some() && base.is_none() {
+            warn!("no site for player {player}'s {START_BUILDING}");
+        }
+        // Units gather around the yard's centre, or the side point without one.
+        let gather = base.unwrap_or(home);
+        spawn_group(world, owner, gather);
+    }
+}
+
+/// Places `owner`'s yard on the valid site whose centre is nearest `home`; returns the yard's
+/// centre tile.
+fn place_yard(
+    world: &mut World,
+    owner: PlayerId,
+    kind: BuildingKind,
+    home: (i32, i32),
+) -> Option<(i32, i32)> {
+    let ty = world.rules().building(kind)?;
+    let (w, h) = (ty.width, ty.height);
+    let (width, height) = (world.map().width(), world.map().height());
+    let mut sites: Vec<(i32, i32)> = (0..=height - h)
+        .flat_map(|y| (0..=width - w).map(move |x| (x, y)))
+        .collect();
+    let centre_of = |(x, y): (i32, i32)| (x + w / 2, y + h / 2);
+    sites.sort_by_key(|&site| (distance_sq(centre_of(site), home), site.1, site.0));
+    sites
         .into_iter()
-        .find_map(|size| Some((find_flat_area(world.map(), size)?, size)))
-    else {
-        warn!("no walkable tile for the starting units");
-        return roster;
-    };
-    // Layout positions are in [`AREA`] units; a smaller area squeezes them in.
-    let scale = size.as_vec2() / AREA.as_vec2();
-    for (half, team) in TEAMS.into_iter().enumerate() {
-        #[expect(clippy::cast_precision_loss, reason = "two teams")]
-        let offset = Vec2::new(half as f32 * 5.0, 0.0);
-        for (kind, x, y) in GROUP {
-            let at = corner.as_vec2() + (offset + Vec2::new(x, y)) * scale;
-            // Kept off the area's far edges, so a squeezed layout stays on its tiles.
-            let at = at.clamp(
-                corner.as_vec2() + 0.05,
-                (corner + size).as_vec2() - Vec2::splat(0.05),
-            );
-            let id = world.spawn_unit(to_fx_vec(at), speed(kind));
-            roster.0.insert(id, Look { kind, team });
-        }
-    }
-    roster
+        .find(|&site| world.spawn_building(owner, kind, site).is_ok())
+        .map(centre_of)
 }
 
-/// The north-west tile of a `size` area of flat, passable tiles at one height, as close to
-/// the map centre as possible; `None` if the map has none.
-fn find_flat_area(map: &Map, size: IVec2) -> Option<IVec2> {
-    let centre = IVec2::new(map.width(), map.height()) / 2 - size / 2;
-    let mut best: Option<(i32, IVec2)> = None;
-    for y in 0..=map.height() - size.y {
-        for x in 0..=map.width() - size.x {
-            let at = IVec2::new(x, y);
-            let distance = (at - centre).length_squared();
-            if best.is_some_and(|(d, _)| d <= distance) {
-                continue;
-            }
-            if is_flat(map, at, size) {
-                best = Some((distance, at));
-            }
-        }
+/// Spawns `owner`'s [`GROUP`] one unit per tile on the passable tiles nearest `gather`
+/// (ties in row order), leaving a free ring around buildings.
+fn spawn_group(world: &mut World, owner: PlayerId, gather: (i32, i32)) {
+    let map = world.map();
+    let open = |x: i32, y: i32| {
+        map.is_passable(x, y) && (-1..=1).all(|dy| (-1..=1).all(|dx| !map.is_blocked(x + dx, y + dy)))
+    };
+    let mut tiles: Vec<(i32, i32)> = (0..map.height())
+        .flat_map(|y| (0..map.width()).map(move |x| (x, y)))
+        .filter(|&(x, y)| open(x, y))
+        .collect();
+    if tiles.is_empty() {
+        // A cramped map: any passable tile will do.
+        tiles = (0..map.height())
+            .flat_map(|y| (0..map.width()).map(move |x| (x, y)))
+            .filter(|&(x, y)| map.is_passable(x, y))
+            .collect();
     }
-    best.map(|(_, at)| at)
+    tiles.sort_by_key(|&tile| (distance_sq(tile, gather), tile.1, tile.0));
+    if tiles.is_empty() {
+        warn!("no walkable tile for player {}'s units", owner.0);
+        return;
+    }
+    let kinds: Vec<UnitKind> = GROUP
+        .iter()
+        .filter_map(|name| world.rules().unit_kind(name))
+        .collect();
+    for (i, kind) in kinds.into_iter().enumerate() {
+        // More units than tiles: they share the last ones (the sim spreads them out).
+        let (x, y) = tiles[i.min(tiles.len() - 1)];
+        world.spawn_unit(owner, kind, FxVec::tile_center(x, y));
+    }
 }
 
-fn is_flat(map: &Map, corner: IVec2, size: IVec2) -> bool {
-    let Some(height) = map.corner_height(corner.x, corner.y) else {
-        return false;
-    };
-    (0..size.y).all(|dy| {
-        (0..size.x).all(|dx| {
-            let (x, y) = (corner.x + dx, corner.y + dy);
-            map.is_passable(x, y) && map.tile_corners(x, y) == Some([height; 4])
-        })
-    })
+fn distance_sq(a: (i32, i32), b: (i32, i32)) -> i32 {
+    (a.0 - b.0).pow(2) + (a.1 - b.1).pow(2)
 }
 
 /// The seed after `seed` for R: a fixed sequence (SplitMix64), so a session's maps can be
@@ -151,89 +189,121 @@ pub fn next_seed(seed: u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// R: a fresh world on a new random map with the starting units. Orders not yet executed
-/// belong to the old world and are dropped.
+/// R: a fresh world on a new random map with the same rules and the starting setup. Orders
+/// not yet executed belong to the old world and are dropped.
 pub fn new_map_on_key(
     keys: Res<ButtonInput<KeyCode>>,
     mut sim: ResMut<Sim>,
-    mut roster: ResMut<Roster>,
     mut pending: ResMut<PendingCommands>,
 ) {
     if !keys.just_pressed(NEW_MAP_KEY) {
         return;
     }
     let seed = next_seed(sim.seed());
-    let (world, new_roster) = start(seed);
+    let world = start(seed, sim.world().rules().clone());
     info!("new map from seed {seed:#018x}");
     sim.replace(world, seed);
-    *roster = new_roster;
     pending.0.clear();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use game_core::Terrain;
 
-    #[test]
-    fn finds_the_flat_area_nearest_the_centre() {
-        let mut map = Map::new(20, 20);
-        // A flat open map: the area sits right in the middle.
-        assert_eq!(
-            find_flat_area(&map, IVec2::new(4, 2)),
-            Some(IVec2::new(8, 9))
-        );
-        // A bump in the middle pushes it aside.
-        map.set_corner_height(10, 10, 1);
-        let found = find_flat_area(&map, IVec2::new(4, 2)).unwrap();
-        assert!(is_flat(&map, found, IVec2::new(4, 2)));
-        assert!(!(found.x <= 10 && 10 <= found.x + 4 && found.y <= 10 && 10 <= found.y + 2));
-        assert!((found - IVec2::new(8, 9)).length_squared() <= 4);
+    pub(crate) fn rules() -> Rules {
+        game_data::load_shipped_rules().expect("shipped data loads")
     }
 
-    #[test]
-    fn a_raised_plateau_counts_as_flat() {
-        let mut map = Map::new(6, 6);
-        for cy in 0..=6 {
-            for cx in 0..=6 {
-                map.set_corner_height(cx, cy, 4);
+    fn rock_map(width: i32, height: i32) -> Map {
+        let mut map = Map::new(width, height);
+        for y in 0..height {
+            for x in 0..width {
+                map.set_terrain(x, y, Terrain::Rock);
             }
         }
-        assert!(is_flat(&map, IVec2::ZERO, IVec2::new(6, 6)));
-        assert_eq!(find_flat_area(&map, IVec2::new(7, 1)), None);
+        map
     }
 
     #[test]
-    fn two_groups_of_two_teams_on_walkable_ground() {
+    fn every_player_gets_a_yard_and_a_group() {
         for seed in [0, 1, next_seed(0)] {
-            let (world, roster) = start(seed);
-            assert_eq!(world.units().len(), 2 * GROUP.len(), "seed {seed}");
-            assert_eq!(roster.0.len(), world.units().len());
-            for team in TEAMS {
-                let count = roster.0.values().filter(|l| l.team == team).count();
-                assert_eq!(count, GROUP.len());
+            let world = start(seed, rules());
+            let yard = world.rules().building_kind(START_BUILDING).unwrap();
+            assert_eq!(world.buildings().len(), usize::from(PLAYERS), "seed {seed}");
+            for player in 0..PLAYERS {
+                let owner = PlayerId(player);
+                let yards = world
+                    .buildings()
+                    .iter()
+                    .filter(|b| b.owner == owner && b.kind == yard)
+                    .count();
+                assert_eq!(yards, 1, "seed {seed}, player {player}");
+                let mut names: Vec<&str> = world
+                    .units()
+                    .iter()
+                    .filter(|u| u.owner == owner)
+                    .map(|u| world.rules().unit(u.kind).unwrap().name.as_str())
+                    .collect();
+                names.sort_unstable();
+                let mut expected = GROUP.to_vec();
+                expected.sort_unstable();
+                assert_eq!(names, expected, "seed {seed}, player {player}");
             }
             for unit in world.units() {
                 let (x, y) = unit.pos.tile();
                 assert!(world.map().is_passable(x, y), "seed {seed}: {unit:?}");
+                // The speed is the unit type's.
+                assert_eq!(unit.speed, world.rules().unit(unit.kind).unwrap().speed);
             }
         }
     }
 
     #[test]
-    fn squeezed_into_a_single_tile_when_nothing_bigger_is_flat() {
-        let mut world = World::new(Map::new(1, 1), 0);
-        let roster = spawn_units(&mut world);
-        assert_eq!(roster.0.len(), 2 * GROUP.len());
+    fn the_west_base_is_player_0s() {
+        let mut world = World::new(rules(), rock_map(60, 30), 0);
+        set_up_players(&mut world);
+        let b = world.buildings();
+        assert_eq!(b.len(), 2);
+        assert_eq!((b[0].owner, b[1].owner), (PlayerId(0), PlayerId(1)));
+        assert!(b[0].origin.0 < 30 && b[1].origin.0 >= 30, "{b:?}");
+        // On an open map the yard is centred on its side point.
+        assert_eq!(b[0].origin, (19, 14));
+        for unit in world.units() {
+            let yard = &b[usize::from(unit.owner.0)];
+            let (x, y) = unit.pos.tile();
+            assert!((x - yard.origin.0 - 1).abs() <= 3 && (y - yard.origin.1 - 1).abs() <= 3);
+        }
+    }
+
+    #[test]
+    fn without_rock_there_is_no_yard_but_units_still_come() {
+        let mut world = World::new(rules(), Map::new(1, 1), 0);
+        set_up_players(&mut world);
+        assert!(world.buildings().is_empty());
+        assert_eq!(world.units().len(), 2 * GROUP.len());
         assert!(world.units().iter().all(|u| u.pos.tile() == (0, 0)));
     }
 
     #[test]
+    fn the_roster_maps_unit_types_to_models() {
+        let rules = rules();
+        let roster = Roster::new(&rules);
+        let tank = rules.unit_kind("tank").unwrap();
+        let harvester = rules.unit_kind("harvester").unwrap();
+        assert_eq!(roster.model(tank), ModelKind::Tank);
+        assert_eq!(roster.model(harvester), ModelKind::Harvester);
+        assert_eq!(roster.model(UnitKind(999)), Roster::DEFAULT_MODEL);
+        assert_eq!(Roster::team(PlayerId(0)), TeamColor::Blue);
+        assert_eq!(Roster::team(PlayerId(1)), TeamColor::Red);
+        assert_eq!(Roster::team(PlayerId(4)), TeamColor::Blue);
+    }
+
+    #[test]
     fn the_same_seed_gives_the_same_start() {
-        let (a, ra) = start(7);
-        let (b, rb) = start(7);
+        let (a, b) = (start(7, rules()), start(7, rules()));
         assert_eq!(a.checksum(), b.checksum());
-        assert_eq!(ra, rb);
-        assert_ne!(a.checksum(), start(8).0.checksum());
+        assert_ne!(a.checksum(), start(8, rules()).checksum());
     }
 
     #[test]
@@ -248,21 +318,21 @@ mod tests {
 
     #[test]
     fn r_starts_over_on_the_next_seed() {
-        use game_core::{Command, FxVec};
+        use game_core::{Command, UnitId};
 
         use crate::sim::SimPlugin;
 
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .add_plugins(SimPlugin)
-            .insert_resource(Sim::new(World::new(Map::new(4, 4), 0), 0))
-            .init_resource::<Roster>()
+            .insert_resource(Sim::new(World::new(rules(), Map::new(4, 4), 0), 0))
             .init_resource::<ButtonInput<KeyCode>>()
             .add_systems(Update, new_map_on_key);
         app.world_mut()
             .resource_mut::<PendingCommands>()
             .0
             .push(Command::Move {
+                player: LOCAL_PLAYER,
                 units: vec![UnitId(0)],
                 target: FxVec::tile_center(1, 1),
             });
@@ -273,13 +343,10 @@ mod tests {
         let sim = app.world().resource::<Sim>();
         assert_eq!(sim.generation(), 1);
         assert_eq!(sim.seed(), next_seed(0));
-        assert_eq!(sim.world().checksum(), start(next_seed(0)).0.checksum());
-        assert_eq!(app.world().resource::<Roster>().0.len(), 2 * GROUP.len());
+        assert_eq!(
+            sim.world().checksum(),
+            start(next_seed(0), rules()).checksum()
+        );
         assert!(app.world().resource::<PendingCommands>().0.is_empty());
-    }
-
-    #[test]
-    fn a_missing_look_is_the_default() {
-        assert_eq!(Roster::default().look(UnitId(3)), Roster::DEFAULT_LOOK);
     }
 }

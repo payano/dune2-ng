@@ -1,0 +1,330 @@
+//! Data files: serde types for the RON files in `assets/data`, loading, validation, and the
+//! conversion into the plain rule tables of `game-core` ([`Rules`]).
+//!
+//! `game-core` never sees a file or a parser: the client (or a tool, or a test) loads the
+//! files here and builds the [`World`](game_core::World) with the resulting [`Rules`]. All
+//! fixed-point values are converted with integer maths only (see [`decimal`]), so the same
+//! files give bit-identical rules on every machine; the rules' hash is part of the world's
+//! checksum, so peers with different files notice at once.
+//!
+//! # Files
+//! - `units.ron` ([`UnitsFile`]): unit types; speeds in tiles per second.
+//! - `buildings.ron` ([`BuildingsFile`]): building types (footprints) and the build distance.
+//!
+//! The order of the entries is the kind id: the first unit is `UnitKind(0)`.
+
+pub mod decimal;
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+use game_core::{BuildingType, Rules, RulesError, TICKS_PER_SECOND, UnitType};
+use serde::{Deserialize, Serialize};
+
+pub use decimal::Decimal;
+
+/// File name of the unit types in the data directory.
+pub const UNITS_FILE: &str = "units.ron";
+/// File name of the building types in the data directory.
+pub const BUILDINGS_FILE: &str = "buildings.ron";
+
+/// `units.ron`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UnitsFile {
+    pub units: Vec<UnitDef>,
+}
+
+/// One unit type in `units.ron`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UnitDef {
+    /// Identifier used by maps, missions and the client.
+    pub name: String,
+    /// Top speed in tiles per second at 1× game speed.
+    pub speed: Decimal,
+}
+
+/// `buildings.ron`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BuildingsFile {
+    /// The most tiles of gap between a new building and its owner's nearest building.
+    pub build_distance: i32,
+    pub buildings: Vec<BuildingDef>,
+}
+
+/// One building type in `buildings.ron`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BuildingDef {
+    /// Identifier used by maps, missions and the client.
+    pub name: String,
+    /// Footprint `(width, height)` in tiles.
+    pub size: (i32, i32),
+}
+
+/// Why the data could not be loaded.
+#[derive(Debug)]
+pub enum DataError {
+    /// No data directory was found (see [`find_data_dir`]).
+    NoDataDir,
+    /// A file could not be read.
+    Io { path: PathBuf, error: std::io::Error },
+    /// A file is not valid RON for its type.
+    Parse {
+        file: String,
+        error: ron::error::SpannedError,
+    },
+    /// A value cannot be converted (out of range).
+    Value { file: String, message: String },
+    /// The tables break a rule of the simulation.
+    Rules { error: RulesError },
+}
+
+impl fmt::Display for DataError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            DataError::NoDataDir => write!(
+                f,
+                "no data directory found (looked for assets/data/{UNITS_FILE} in the working \
+                 directory, next to the executable and in the source tree)"
+            ),
+            DataError::Io { path, error } => write!(f, "{}: {error}", path.display()),
+            DataError::Parse { file, error } => write!(f, "{file}: {error}"),
+            DataError::Value { file, message } => write!(f, "{file}: {message}"),
+            DataError::Rules { error } => write!(f, "invalid rules: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for DataError {}
+
+/// Parses `units.ron` text.
+///
+/// # Errors
+/// The RON error with its position.
+pub fn parse_units(text: &str) -> Result<UnitsFile, DataError> {
+    ron::from_str(text).map_err(|error| DataError::Parse {
+        file: UNITS_FILE.into(),
+        error,
+    })
+}
+
+/// Parses `buildings.ron` text.
+///
+/// # Errors
+/// The RON error with its position.
+pub fn parse_buildings(text: &str) -> Result<BuildingsFile, DataError> {
+    ron::from_str(text).map_err(|error| DataError::Parse {
+        file: BUILDINGS_FILE.into(),
+        error,
+    })
+}
+
+/// Converts parsed files into the simulation's rule tables and validates them.
+///
+/// Speeds go from tiles per second to tiles per tick (÷ [`TICKS_PER_SECOND`]), rounded toward
+/// zero to a raw fixed-point unit ([`Decimal::to_fx_per`]).
+///
+/// # Errors
+/// A value out of range, or tables [`Rules::validate`] rejects.
+pub fn to_rules(units: &UnitsFile, buildings: &BuildingsFile) -> Result<Rules, DataError> {
+    let ticks = i32::try_from(TICKS_PER_SECOND).expect("20 ticks per second");
+    let units = units
+        .units
+        .iter()
+        .map(|def| {
+            let speed = def.speed.to_fx_per(ticks).ok_or_else(|| DataError::Value {
+                file: UNITS_FILE.into(),
+                message: format!("unit `{}`: speed {} out of range", def.name, def.speed),
+            })?;
+            Ok(UnitType {
+                name: def.name.clone(),
+                speed,
+            })
+        })
+        .collect::<Result<Vec<_>, DataError>>()?;
+    let rules = Rules {
+        units,
+        buildings: buildings
+            .buildings
+            .iter()
+            .map(|def| BuildingType {
+                name: def.name.clone(),
+                width: def.size.0,
+                height: def.size.1,
+            })
+            .collect(),
+        build_distance: buildings.build_distance,
+    };
+    rules
+        .validate()
+        .map_err(|error| DataError::Rules { error })?;
+    Ok(rules)
+}
+
+/// Parses both files' text and converts them ([`to_rules`]).
+///
+/// # Errors
+/// See [`parse_units`], [`parse_buildings`] and [`to_rules`].
+pub fn rules_from_str(units: &str, buildings: &str) -> Result<Rules, DataError> {
+    to_rules(&parse_units(units)?, &parse_buildings(buildings)?)
+}
+
+/// Loads the rules from the files in `dir`.
+///
+/// # Errors
+/// A file that cannot be read, parsed or converted.
+pub fn load_rules(dir: &Path) -> Result<Rules, DataError> {
+    let read = |name: &str| {
+        let path = dir.join(name);
+        std::fs::read_to_string(&path).map_err(|error| DataError::Io { path, error })
+    };
+    rules_from_str(&read(UNITS_FILE)?, &read(BUILDINGS_FILE)?)
+}
+
+/// The shipped data directory: the first `assets/data` holding [`UNITS_FILE`] in the working
+/// directory, next to the executable, or in the source tree this crate was built from (so
+/// `cargo run` and `cargo test` work from anywhere in the workspace).
+#[must_use]
+pub fn find_data_dir() -> Option<PathBuf> {
+    let relative = Path::new("assets").join("data");
+    let mut candidates = vec![relative.clone()];
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        candidates.push(dir.join(&relative));
+    }
+    candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(&relative));
+    candidates
+        .into_iter()
+        .find(|dir| dir.join(UNITS_FILE).is_file())
+}
+
+/// Loads the rules from the shipped data directory ([`find_data_dir`]).
+///
+/// # Errors
+/// No data directory, or see [`load_rules`].
+pub fn load_shipped_rules() -> Result<Rules, DataError> {
+    load_rules(&find_data_dir().ok_or(DataError::NoDataDir)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use game_core::{BuildingKind, Fx, UnitKind};
+
+    fn shipped_dir() -> PathBuf {
+        find_data_dir().expect("the source tree has assets/data")
+    }
+
+    fn read(name: &str) -> String {
+        std::fs::read_to_string(shipped_dir().join(name)).expect("readable")
+    }
+
+    #[test]
+    fn the_shipped_files_load() {
+        let rules = load_shipped_rules().unwrap_or_else(|e| panic!("{e}"));
+        assert!(rules.validate().is_ok());
+        assert!(!rules.units.is_empty() && !rules.buildings.is_empty());
+        // The client looks these up by name.
+        for name in ["tank", "harvester"] {
+            assert!(rules.unit_kind(name).is_some(), "{name}");
+        }
+        assert_eq!(rules.building_kind("construction_yard"), Some(BuildingKind(0)));
+    }
+
+    #[test]
+    fn stats_come_from_the_files() {
+        let units = parse_units(&read(UNITS_FILE)).expect("parses");
+        let buildings = parse_buildings(&read(BUILDINGS_FILE)).expect("parses");
+        let rules = to_rules(&units, &buildings).expect("valid");
+        for (def, ty) in units.units.iter().zip(&rules.units) {
+            assert_eq!(def.name, ty.name);
+            assert_eq!(Some(ty.speed), def.speed.to_fx_per(20));
+        }
+        for (def, ty) in buildings.buildings.iter().zip(&rules.buildings) {
+            assert_eq!((def.name.as_str(), def.size), (ty.name.as_str(), (ty.width, ty.height)));
+        }
+        assert_eq!(rules.build_distance, buildings.build_distance);
+        // The values shipped today, to the raw unit: 2.5 tiles/s is exactly 1/8 tile per
+        // tick; 1.5 tiles/s is 0.075, truncated to 4915/65536.
+        let tank = rules.unit(rules.unit_kind("tank").unwrap()).unwrap();
+        assert_eq!(tank.speed, Fx::from_ratio(1, 8));
+        let harvester = rules.unit(UnitKind(1)).unwrap();
+        assert_eq!(harvester.speed.raw(), 4915);
+        let yard = rules.building(BuildingKind(0)).unwrap();
+        assert_eq!((yard.width, yard.height), (3, 3));
+    }
+
+    #[test]
+    fn files_round_trip_through_ron() {
+        let units = parse_units(&read(UNITS_FILE)).expect("parses");
+        let buildings = parse_buildings(&read(BUILDINGS_FILE)).expect("parses");
+        let pretty = ron::ser::PrettyConfig::default();
+        let units_text = ron::ser::to_string_pretty(&units, pretty.clone()).expect("writes");
+        let buildings_text = ron::ser::to_string_pretty(&buildings, pretty).expect("writes");
+        // Decimals are written as strings, never as float literals.
+        assert!(units_text.contains("speed: \"2.5\""), "{units_text}");
+        assert_eq!(parse_units(&units_text).unwrap(), units);
+        assert_eq!(parse_buildings(&buildings_text).unwrap(), buildings);
+        assert_eq!(
+            rules_from_str(&units_text, &buildings_text).unwrap(),
+            load_shipped_rules().unwrap()
+        );
+    }
+
+    #[test]
+    fn the_same_files_give_the_same_rules_hash() {
+        let a = load_shipped_rules().unwrap();
+        let b = load_shipped_rules().unwrap();
+        assert_eq!(a.hash(), b.hash());
+        let mut text = read(UNITS_FILE);
+        text = text.replace("\"2.5\"", "\"2.4\"");
+        let changed = rules_from_str(&text, &read(BUILDINGS_FILE)).unwrap();
+        assert_ne!(changed.hash(), a.hash());
+    }
+
+    #[test]
+    fn float_literals_are_refused() {
+        let error = parse_units(r#"(units: [(name: "tank", speed: 2.5)])"#).unwrap_err();
+        assert!(matches!(error, DataError::Parse { .. }), "{error}");
+        let error = parse_units(r#"(units: [(name: "tank", speed: "2.5x")])"#).unwrap_err();
+        assert!(error.to_string().contains("decimal"), "{error}");
+    }
+
+    #[test]
+    fn mistakes_are_reported() {
+        let buildings = r#"(build_distance: 2, buildings: [(name: "a", size: (2, 2))])"#;
+        // Unknown and missing fields.
+        assert!(parse_units(r#"(units: [(name: "t", speed: "1", armour: 3)])"#).is_err());
+        assert!(parse_units(r#"(units: [(name: "t")])"#).is_err());
+        // Out of range for the simulation.
+        let units = r#"(units: [(name: "t", speed: "-1")])"#;
+        assert!(matches!(
+            rules_from_str(units, buildings),
+            Err(DataError::Rules {
+                error: RulesError::NegativeSpeed(_)
+            })
+        ));
+        let units = r#"(units: [(name: "t", speed: "1"), (name: "t", speed: "2")])"#;
+        assert!(matches!(
+            rules_from_str(units, buildings),
+            Err(DataError::Rules {
+                error: RulesError::DuplicateName(_)
+            })
+        ));
+        let units = r#"(units: [(name: "t", speed: "1")])"#;
+        let bad = r#"(build_distance: 2, buildings: [(name: "a", size: (0, 2))])"#;
+        assert!(matches!(
+            rules_from_str(units, bad),
+            Err(DataError::Rules {
+                error: RulesError::BadFootprint(_)
+            })
+        ));
+        assert!(rules_from_str(units, buildings).is_ok());
+        let error = load_rules(Path::new("/nonexistent")).unwrap_err();
+        assert!(matches!(error, DataError::Io { .. }), "{error}");
+    }
+}

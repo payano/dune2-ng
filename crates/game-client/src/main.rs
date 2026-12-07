@@ -7,6 +7,7 @@
 mod app;
 mod args;
 mod bench;
+mod buildings;
 mod camera;
 mod diag;
 mod display;
@@ -14,6 +15,7 @@ mod models;
 mod noise;
 mod perf;
 mod picking;
+mod placement;
 mod scenario;
 mod screenshot;
 mod selection;
@@ -28,8 +30,11 @@ use bevy::app::AppExit;
 
 /// Exit code for invalid command-line arguments (BSD `EX_USAGE`).
 const EXIT_USAGE: u8 = 64;
+/// Exit code for data files that cannot be loaded (BSD `EX_DATAERR`).
+const EXIT_DATA: u8 = 65;
 
-/// Arguments are parsed before Bevy starts: they decide which plugins and window it gets.
+/// Arguments are parsed and the data files loaded before Bevy starts: they decide which
+/// plugins and window it gets, and what the world is made of.
 fn main() -> ExitCode {
     let mode = match args::parse(std::env::args_os().skip(1)) {
         Ok(args::Command::Run(mode)) => mode,
@@ -42,7 +47,25 @@ fn main() -> ExitCode {
             return ExitCode::from(EXIT_USAGE);
         }
     };
-    match app::build(mode).run() {
+    let rules = match game_data::load_shipped_rules() {
+        Ok(rules) => rules,
+        Err(err) => {
+            eprintln!("error: cannot load the game data: {err}");
+            return ExitCode::from(EXIT_DATA);
+        }
+    };
+    if let args::Mode::Screenshot { view, .. } = &mode
+        && let Some((name, _)) = &view.ghost
+        && rules.building_kind(name).is_none()
+    {
+        let names: Vec<&str> = rules.buildings.iter().map(|b| b.name.as_str()).collect();
+        eprintln!(
+            "error: --ghost: no building type '{name}' (known: {})",
+            names.join(", ")
+        );
+        return ExitCode::from(EXIT_USAGE);
+    }
+    match app::build(mode, rules).run() {
         AppExit::Success => ExitCode::SUCCESS,
         AppExit::Error(code) => ExitCode::from(code.get()),
     }
