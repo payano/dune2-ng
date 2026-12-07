@@ -90,6 +90,11 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   (frame-rate independent); pitch follows distance; zoom keeps the point under the cursor; clamped to the map;
   the focus follows an area-averaged, eased terrain height. `mod.rs` holds the Bevy side: `MapView` component,
   `spawn`, `control` (input → target) and `apply` (ease, sample terrain via `sim::ground_steps`, write `Transform`).
+- `models/`: `ModelsPlugin`, low-poly models made in code. `kit.rs` builds meshes from primitives (flat or soft
+  normals, linear vertex colours, a faction-colour slot as a separate mesh); `designs.rs` holds a `Blueprint` (named
+  parts with mounts and meshes) per `ModelKind`; `mod.rs` turns blueprints into a `ModelLibrary` of shared meshes and
+  per-faction materials, `spawn_model` builds the entity hierarchy, `aim_turrets` applies `TurretYaw`. A glTF loader
+  can later fill the same blueprints. `showcase.rs` places a temporary line-up of models until units come from the sim.
 - `terrain/`: `TerrainPlugin`. `surface.rs` computes heights and blend weights on a grid of 4 vertices per tile
   side (0.9 units per plateau level): vertices touching a walkable tile lie exactly on the sim's ground; the rest
   (cliff tiles) take the Gaussian-blurred ground pushed through a terrace curve, and mountain interiors get noise
