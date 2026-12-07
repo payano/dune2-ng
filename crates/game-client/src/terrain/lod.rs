@@ -29,6 +29,9 @@ const _: () = assert!(
 );
 /// How much closer a chunk must come before it turns finer again.
 pub const HYSTERESIS: f32 = 1.15;
+/// Ore crystals switch to their far mesh where a tile covers fewer pixels than this: single
+/// crystals are then 1–2 px wide.
+pub const ORE_FAR_TILE_PIXELS: f32 = 16.0;
 /// Viewport height assumed before the camera knows its size.
 pub const FALLBACK_VIEWPORT_HEIGHT: f32 = 1080.0;
 
@@ -55,6 +58,18 @@ pub fn choose(
         // Turn finer only if that holds even from a little farther away.
         at(1.0 / HYSTERESIS).min(current)
     }
+}
+
+/// Whether a chunk's ore, `distance` away, uses its far mesh, given [`pixels_per_unit`] and
+/// whether it does now. Turns near again only once [`HYSTERESIS`] times closer.
+pub fn ore_far(distance: f32, pixels_per_unit: f32, far_now: bool) -> bool {
+    let tile_pixels = pixels_per_unit / distance.max(1e-3);
+    let limit = if far_now {
+        ORE_FAR_TILE_PIXELS * HYSTERESIS
+    } else {
+        ORE_FAR_TILE_PIXELS
+    };
+    tile_pixels < limit
 }
 
 /// The level for a chunk drawn at `pixels` per world unit.
@@ -133,6 +148,16 @@ mod tests {
         assert_eq!(choose(far / HYSTERESIS * 0.99, ppu(), &ROUGH, 2), 1);
         // A camera jump can skip a level.
         assert_eq!(choose(1.0, ppu(), &ROUGH, 2), 0);
+    }
+
+    #[test]
+    fn ore_turns_far_where_tiles_get_small_with_a_margin_back() {
+        let edge = ppu() / ORE_FAR_TILE_PIXELS;
+        assert!(!ore_far(edge * 0.99, ppu(), false));
+        assert!(ore_far(edge * 1.01, ppu(), false));
+        // Far ore stays far until clearly closer.
+        assert!(ore_far(edge * 0.99, ppu(), true));
+        assert!(!ore_far(edge / HYSTERESIS * 0.99, ppu(), true));
     }
 
     #[test]

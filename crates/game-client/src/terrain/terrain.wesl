@@ -70,10 +70,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let ore = smoothstep(0.35, 0.65, ore_w + (macro_v - 0.5) * 0.5 + (h.x - 0.5) * 0.25);
     color = mix(color, srgb(vec3(0.36, 0.45, 0.40)) * (0.8 + 0.4 * h.x), ore * 0.7);
 
+    // Fine detail can be switched off (debug, to measure its cost).
+    let detail = params.map_size.z > 0.5;
+
     // Ramps: packed, darker ground with wheel ruts running downhill.
     let ramp = smoothstep(0.25, 0.75, in.uv.x);
     let slope_xz = length(n.xz);
-    if ramp > 0.0 && slope_xz > 0.02 {
+    if detail && ramp > 0.0 && slope_xz > 0.02 {
         let down = n.xz / slope_xz;
         let across = dot(p.xz, vec2(-down.y, down.x));
         let rut = 1.0 - 0.18 * smoothstep(0.6, 1.0, sin(across * 7.0));
@@ -99,7 +102,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let flat_ground = smoothstep(0.9, 0.97, n.y);
     let dune_amount = b.y * flat_ground;
     let warp = layer(MACRO, p.xz / 11.0).a * 9.0;
-    if dune_amount > 0.0 {
+    if detail && dune_amount > 0.0 {
         let dir = normalize(vec2(0.82, 0.57));
         let phase = dot(p.xz, dir) * 4.2 + warp;
         let slope = cos(phase) * 0.35 * dune_amount;
@@ -108,15 +111,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
 
     // Small relief from the texture height (bump mapping with screen-space derivatives).
-    let dpx = dpdx(p);
-    let dpy = dpdy(p);
-    let r1 = cross(dpy, bent);
-    let r2 = cross(bent, dpx);
-    let det = dot(dpx, r1);
-    // Off on steep faces: derivatives of the triplanar height there break into stripes.
-    let hb = height * BUMP * (1.0 - steep);
-    let grad = sign(det) * (dpdx(hb) * r1 + dpdy(hb) * r2);
-    bent = normalize(abs(det) * bent - grad);
+    // (`detail` is the same for every pixel, so the derivatives stay in uniform control flow.)
+    if detail {
+        let dpx = dpdx(p);
+        let dpy = dpdy(p);
+        let r1 = cross(dpy, bent);
+        let r2 = cross(bent, dpx);
+        let det = dot(dpx, r1);
+        // Off on steep faces: derivatives of the triplanar height there break into stripes.
+        let hb = height * BUMP * (1.0 - steep);
+        let grad = sign(det) * (dpdx(hb) * r1 + dpdy(hb) * r2);
+        bent = normalize(abs(det) * bent - grad);
+    }
 
     // Outside the map: dimmed and desaturated.
     let size = params.map_size.xy;

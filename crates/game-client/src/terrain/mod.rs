@@ -25,12 +25,14 @@ mod surface;
 
 use std::time::Instant;
 
+use bevy::light::NotShadowCaster;
 use bevy::math::IRect;
 use bevy::prelude::*;
 use game_core::{Map, Terrain};
 
 use crate::sim::Sim;
-use material::{TerrainMaterial, TerrainMaterialPlugin};
+pub use material::TerrainMaterial;
+use material::TerrainMaterialPlugin;
 use mesh::ChunkMesh;
 pub use mesh::LEVELS;
 pub use surface::STEP_HEIGHT;
@@ -51,6 +53,14 @@ impl Plugin for TerrainPlugin {
     }
 }
 
+/// Switches the terrain shader's fine detail (bump, dune ripples, ramp ruts) on or off, to
+/// measure its cost.
+pub fn set_fine_detail(materials: &mut Assets<TerrainMaterial>, on: bool) {
+    for (_, material) in materials.iter_mut() {
+        material.extension.params.map_size.z = if on { 1.0 } else { 0.0 };
+    }
+}
+
 /// Draws every chunk at one level of detail instead of choosing by distance (for comparing
 /// levels in screenshots).
 #[derive(Resource, Debug, Clone, Copy)]
@@ -67,6 +77,8 @@ pub struct TerrainStats {
     pub triangles: usize,
     /// Chunks drawn at each level.
     pub chunks_at: [usize; LEVELS],
+    /// Ore crystal triangles in the chunks drawn (before frustum culling).
+    pub ore_triangles: usize,
 }
 
 /// What is drawn, and the map state it was drawn from.
@@ -91,7 +103,49 @@ struct Chunk {
     level: usize,
     /// World-space bounds of every level.
     bounds: (Vec3, Vec3),
-    ore: Option<Entity>,
+    ore: Option<Ore>,
+}
+
+/// The crystals of a chunk: one entity, pointed at its near or far mesh.
+struct Ore {
+    entity: Entity,
+    near: Handle<Mesh>,
+    far: Handle<Mesh>,
+    /// Triangles in the near and far mesh.
+    triangles: [usize; 2],
+    /// Whether the far mesh is drawn.
+    far_now: bool,
+}
+
+/// Builds and spawns the crystals of `tiles`, near detail first; `None` without ore.
+fn spawn_ore(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    material: &Handle<StandardMaterial>,
+    map: &Map,
+    surface: &Surface,
+    tiles: IRect,
+) -> Option<Ore> {
+    let near = ore::build_chunk(map, surface, tiles, ore::Detail::Near)?;
+    let far = ore::build_chunk(map, surface, tiles, ore::Detail::Far)?;
+    let triangles = |mesh: &Mesh| mesh.indices().map_or(0, |i| i.len() / 3);
+    let triangles = [triangles(&near), triangles(&far)];
+    let near = meshes.add(near);
+    let entity = commands
+        .spawn((
+            Name::new("ore crystals"),
+            OreCrystals,
+            Mesh3d(near.clone()),
+            MeshMaterial3d(material.clone()),
+        ))
+        .id();
+    Some(Ore {
+        entity,
+        near,
+        far: meshes.add(far),
+        triangles,
+        far_now: false,
+    })
 }
 
 /// The meshes of one chunk at every level, finest first.
@@ -172,10 +226,15 @@ fn spawn(
                 MeshMaterial3d(ground_material.clone()),
             ))
             .id();
-        let ore = ore::build_chunk(map, &surface, tiles).map(|mesh| {
-            ore_triangles += mesh.indices().map_or(0, |i| i.len() / 3);
-            spawn_ore(&mut commands, meshes.add(mesh), &ore_material)
-        });
+        let ore = spawn_ore(
+            &mut commands,
+            &mut meshes,
+            &ore_material,
+            map,
+            &surface,
+            tiles,
+        );
+        ore_triangles += ore.as_ref().map_or(0, |o| o.triangles[0]);
         chunks.push(Chunk {
             tiles,
             entity,
@@ -199,21 +258,6 @@ fn spawn(
         chunks,
         ore_material,
     });
-}
-
-fn spawn_ore(
-    commands: &mut Commands,
-    mesh: Handle<Mesh>,
-    material: &Handle<StandardMaterial>,
-) -> Entity {
-    commands
-        .spawn((
-            Name::new("ore crystals"),
-            OreCrystals,
-            Mesh3d(mesh),
-            MeshMaterial3d(material.clone()),
-        ))
-        .id()
 }
 
 /// The chunks covering the map and its margin, row by row.
@@ -296,10 +340,17 @@ fn sync(
                 continue;
             }
             if let Some(old) = chunk.ore.take() {
-                commands.entity(old).despawn();
+                commands.entity(old.entity).despawn();
             }
-            chunk.ore = ore::build_chunk(map, &view.surface, chunk.tiles)
-                .map(|mesh| spawn_ore(&mut commands, meshes.add(mesh), &view.ore_material));
+            // Spawned near; the next level choice switches it to far if it should be.
+            chunk.ore = spawn_ore(
+                &mut commands,
+                &mut meshes,
+                &view.ore_material,
+                map,
+                &view.surface,
+                chunk.tiles,
+            );
         }
     }
 }
@@ -329,14 +380,27 @@ fn choose_levels(
 
     let mut now = TerrainStats::default();
     for chunk in &mut view.chunks {
+        let (lo, hi) = chunk.bounds;
+        let distance = eye.distance(eye.clamp(lo, hi));
         let level = match force.as_deref() {
             Some(&ForceLevel(level)) => level.min(LEVELS - 1),
-            None => {
-                let (lo, hi) = chunk.bounds;
-                let distance = eye.distance(eye.clamp(lo, hi));
-                lod::choose(distance, pixels, &chunk.errors, chunk.level)
-            }
+            None => lod::choose(distance, pixels, &chunk.errors, chunk.level),
         };
+        if let Some(ore) = &mut chunk.ore {
+            let far = lod::ore_far(distance, pixels, ore.far_now);
+            if far != ore.far_now {
+                ore.far_now = far;
+                let mut entity = commands.entity(ore.entity);
+                if far {
+                    // Shadows of 1–2 px crystals don't show; skip drawing them.
+                    entity.insert((Mesh3d(ore.far.clone()), NotShadowCaster));
+                } else {
+                    entity.insert(Mesh3d(ore.near.clone()));
+                    entity.remove::<NotShadowCaster>();
+                }
+            }
+            now.ore_triangles += ore.triangles[usize::from(ore.far_now)];
+        }
         if level != chunk.level {
             chunk.level = level;
             commands

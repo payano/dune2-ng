@@ -56,7 +56,9 @@ pub struct TerrainExtension {
 
 #[derive(ShaderType, Reflect, Debug, Clone, Copy)]
 pub struct TerrainParams {
-    /// Map width and height in tiles; outside it the ground is dimmed. `zw` unused.
+    /// Map width and height in tiles; outside it the ground is dimmed. `z`: 1 draws the
+    /// fine detail (bump, dune ripples, ramp ruts), 0 leaves it out (debug, to measure its
+    /// cost). `w` unused.
     pub map_size: Vec4,
 }
 
@@ -94,7 +96,7 @@ pub fn create(
         },
         extension: TerrainExtension {
             params: TerrainParams {
-                map_size: map_size.extend(0.0).extend(0.0),
+                map_size: map_size.extend(1.0).extend(0.0),
             },
             layers,
         },

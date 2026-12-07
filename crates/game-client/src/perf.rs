@@ -1,4 +1,4 @@
-//! Performance overlay: frames per second, frame times and terrain triangles in the top-left
+//! Performance overlay: frames per second, frame times and terrain and ore triangles in the top-left
 //! corner.
 //!
 //! Shows the average over the last second and the worst single frame in it: an average can
@@ -113,7 +113,7 @@ fn refresh(
     }
     times.since_refresh = 0.0;
     if let Some(stats) = times.stats() {
-        text.0 = format(stats, terrain.triangles);
+        text.0 = format(stats, terrain.triangles, terrain.ore_triangles);
         if let Ok(window) = windows.single() {
             let (w, h) = (window.physical_width(), window.physical_height());
             text.0 += &format!("\n{w}×{h} pixels");
@@ -125,13 +125,14 @@ fn refresh(
     }
 }
 
-fn format(stats: Stats, terrain_triangles: usize) -> String {
+fn format(stats: Stats, terrain_triangles: usize, ore_triangles: usize) -> String {
     format!(
-        "FPS {:.0}   frame {:.1} ms   worst {:.1} ms   terrain {}k tris",
+        "FPS {:.0}   frame {:.1} ms   worst {:.1} ms   terrain {}k tris   ore {}k tris",
         stats.fps,
         stats.avg_ms,
         stats.worst_ms,
-        terrain_triangles.div_ceil(1000)
+        terrain_triangles.div_ceil(1000),
+        ore_triangles.div_ceil(1000)
     )
 }
 
@@ -193,8 +194,8 @@ mod tests {
             worst_ms: 21.26,
         };
         assert_eq!(
-            format(stats, 301_200),
-            "FPS 143   frame 7.0 ms   worst 21.3 ms   terrain 302k tris"
+            format(stats, 301_200, 30_500),
+            "FPS 143   frame 7.0 ms   worst 21.3 ms   terrain 302k tris   ore 31k tris"
         );
     }
 }

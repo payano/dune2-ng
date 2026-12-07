@@ -99,12 +99,13 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   stops flicker. Chunk entities swap mesh handles, so shadow passes use the same level. `material.rs` +
   `terrain.wesl`: `ExtendedMaterial<StandardMaterial, _>` whose fragment shader blends code-made texture layers
   (2D array with mipmaps) and maps cliffs triplanar; outside the map it dims. `ore.rs`: crystal clusters per chunk,
-  1–3 per tile by ore amount. Each tick the plugin diffs the map layers against what it meshed and rebuilds only
+  1–3 per tile by ore amount, with a near mesh and a far one (one plain crystal per cluster, no shadow) used
+  where a tile is under 16 px on screen. Each tick the plugin diffs the map layers against what it meshed and rebuilds only
   the chunks a change reaches (all levels). `TerrainStats` (triangles drawn) feeds the F3 overlay.
-- `diag.rs`: debug keys F5–F8 that switch shadows, ore crystals, SMAA and the terrain level while the game runs,
+- `diag.rs`: debug keys F5–F10 that switch shadows, ore crystals, SMAA, the terrain level, soft shadow filtering
+  and the terrain shader's fine detail while the game runs,
   shown in the F3 overlay with the window's pixel size, to measure what costs frame time.
-- `bench.rs`: `--bench` runs the game in a window with vsync off, steps through the same settings (plus a half-size
-  window) on its own, records frame times and per-pass GPU times (Bevy's `RenderDiagnosticsPlugin`, timestamp
+- `bench.rs`: `--bench` runs the game in a window with vsync off, steps through the same settings on its own, records frame times and per-pass GPU times (Bevy's `RenderDiagnosticsPlugin`, timestamp
   queries), prints one table and exits.
 - `noise.rs`: float value noise and fBm (optionally tileable) for client visuals only.
 - `screenshot.rs`: renders into an offscreen 1600×900 image, waits until the render world has no pipelines

@@ -1,6 +1,9 @@
 //! Ore drawn as small clusters of crystals, one merged mesh per chunk. More ore on a tile
 //! means more clusters ([`ore_level`]); the layout per tile is fixed by a hash of its position,
 //! so re-meshing doesn't make crystals jump.
+//!
+//! Each chunk has two meshes: [`Detail::Near`] with every crystal, and [`Detail::Far`] with one
+//! plain crystal per cluster, for when single crystals are a pixel or two wide.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::math::{IRect, Quat, Vec3};
@@ -15,8 +18,18 @@ use crate::noise;
 const ORE_PER_CLUSTER: u16 = 300;
 /// Most clusters on one tile.
 const MAX_CLUSTERS: u16 = 3;
-/// Sides of a crystal's prism.
-const SIDES: usize = 6;
+/// Sides of a crystal's prism, near and far.
+const NEAR_SIDES: usize = 6;
+const FAR_SIDES: usize = 3;
+
+/// How much of each cluster a mesh draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Detail {
+    /// Every crystal.
+    Near,
+    /// One crystal per cluster, as tall as its tallest and as wide as the cluster's core.
+    Far,
+}
 
 /// How many crystal clusters a tile with `ore` shows: `0` without ore, up to [`MAX_CLUSTERS`].
 pub fn ore_level(ore: u16) -> u8 {
@@ -29,8 +42,11 @@ pub fn ore_level(ore: u16) -> u8 {
 
 /// The crystal mesh for the tiles in `tiles` (inclusive, clamped to the map), or `None` when
 /// they hold no ore.
-pub fn build_chunk(map: &Map, surface: &Surface, tiles: IRect) -> Option<Mesh> {
-    let mut out = Crystals::default();
+pub fn build_chunk(map: &Map, surface: &Surface, tiles: IRect, detail: Detail) -> Option<Mesh> {
+    let mut out = Crystals {
+        detail,
+        ..Crystals::default()
+    };
     let on_map = tiles.intersect(IRect::new(0, 0, map.width() - 1, map.height() - 1));
     for y in on_map.min.y..=on_map.max.y {
         for x in on_map.min.x..=on_map.max.x {
@@ -43,12 +59,24 @@ pub fn build_chunk(map: &Map, surface: &Surface, tiles: IRect) -> Option<Mesh> {
     (!out.positions.is_empty()).then(|| out.into_mesh())
 }
 
-#[derive(Default)]
 struct Crystals {
+    detail: Detail,
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
     colors: Vec<[f32; 4]>,
     indices: Vec<u32>,
+}
+
+impl Default for Crystals {
+    fn default() -> Crystals {
+        Crystals {
+            detail: Detail::Near,
+            positions: Vec::new(),
+            normals: Vec::new(),
+            colors: Vec::new(),
+            indices: Vec::new(),
+        }
+    }
 }
 
 impl Crystals {
@@ -72,23 +100,41 @@ impl Crystals {
             let tint = Color::srgb(0.25 + 0.15 * r(6), 0.78 + 0.12 * r(7), 0.72)
                 .to_linear()
                 .to_f32_array();
-            self.crystal(base, lean, height, radius, tint);
+            match self.detail {
+                Detail::Near => self.crystal(base, lean, height, radius, tint, NEAR_SIDES),
+                Detail::Far => {
+                    // The first crystal stands upright in the middle: widen it to cover the
+                    // cluster and stop.
+                    self.crystal(base, lean, height, radius + 0.06, tint, FAR_SIDES);
+                    return;
+                }
+            }
         }
     }
 
-    /// A six-sided prism with a pointed tip, flat shaded, standing on `base`.
-    fn crystal(&mut self, base: Vec3, rotation: Quat, height: f32, radius: f32, color: [f32; 4]) {
-        let ring = |y: f32, r: f32| -> [Vec3; SIDES] {
-            std::array::from_fn(|k| {
-                let a = k as f32 / SIDES as f32 * std::f32::consts::TAU;
-                base + rotation * Vec3::new(a.cos() * r, y, a.sin() * r)
-            })
+    /// A prism with `sides` sides and a pointed tip, flat shaded, standing on `base`.
+    fn crystal(
+        &mut self,
+        base: Vec3,
+        rotation: Quat,
+        height: f32,
+        radius: f32,
+        color: [f32; 4],
+        sides: usize,
+    ) {
+        let ring = |y: f32, r: f32| -> Vec<Vec3> {
+            (0..sides)
+                .map(|k| {
+                    let a = k as f32 / sides as f32 * std::f32::consts::TAU;
+                    base + rotation * Vec3::new(a.cos() * r, y, a.sin() * r)
+                })
+                .collect()
         };
         let bottom = ring(0.0, radius);
         let shoulder = ring(height * 0.72, radius * 0.9);
         let tip = base + rotation * Vec3::new(0.0, height, 0.0);
-        for k in 0..SIDES {
-            let n = (k + 1) % SIDES;
+        for k in 0..sides {
+            let n = (k + 1) % sides;
             self.face(&[bottom[k], shoulder[k], shoulder[n], bottom[n]], color);
             self.face(&[shoulder[k], tip, shoulder[n]], color);
         }
@@ -141,8 +187,8 @@ mod tests {
         let mut map = Map::new(4, 4);
         map.set_ore(2, 1, 900);
         let surface = Surface::build(&map);
-        assert!(build_chunk(&map, &surface, IRect::new(0, 0, 1, 3)).is_none());
-        let mesh = build_chunk(&map, &surface, IRect::new(0, 0, 3, 3)).expect("ore");
+        assert!(build_chunk(&map, &surface, IRect::new(0, 0, 1, 3), Detail::Near).is_none());
+        let mesh = build_chunk(&map, &surface, IRect::new(0, 0, 3, 3), Detail::Near).expect("ore");
         let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) =
             mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         else {
@@ -160,7 +206,7 @@ mod tests {
             "{centre}"
         );
         // Every face points away from the middle of its own crystal.
-        let per_crystal = SIDES * (4 + 3);
+        let per_crystal = NEAR_SIDES * (4 + 3);
         assert_eq!(positions.len() % per_crystal, 0);
         for (ps, ns) in positions
             .chunks(per_crystal)
@@ -172,5 +218,25 @@ mod tests {
                 assert!(n.dot(p - mid) > 0.0, "face at {p} points inward");
             }
         }
+    }
+
+    #[test]
+    fn far_mesh_has_one_plain_crystal_per_cluster() {
+        let mut map = Map::new(8, 8);
+        for x in 0..8 {
+            map.set_ore(x, 3, 900);
+        }
+        let surface = Surface::build(&map);
+        let all = IRect::new(0, 0, 7, 7);
+        let near = build_chunk(&map, &surface, all, Detail::Near).expect("near");
+        let far = build_chunk(&map, &surface, all, Detail::Far).expect("far");
+        let triangles = |mesh: &Mesh| mesh.indices().map_or(0, |i| i.len() / 3);
+        // 8 tiles of 3 clusters, each one crystal of 3 sides × (quad + tip) triangles.
+        assert_eq!(triangles(&far), 8 * 3 * FAR_SIDES * 3);
+        assert!(
+            triangles(&near) >= 6 * triangles(&far),
+            "{}",
+            triangles(&near)
+        );
     }
 }

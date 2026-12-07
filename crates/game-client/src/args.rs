@@ -104,8 +104,8 @@ Usage: {bin} [OPTIONS]
 
 Options:
   --windowed            Start in a window instead of fullscreen
-  --bench               Measure frame and GPU times with shadows, ore, anti-aliasing and
-                        terrain detail switched in turn (vsync off, about a minute), print a
+  --bench               Measure frame and GPU times with the F5-F10 debug settings switched
+                        in turn (vsync off if the driver allows, about a minute), print a
                         table and exit. Zoomed fully out unless --zoom is given
   --screenshot <PATH>   Render {width}x{height} offscreen (no window), save it as PNG to PATH
                         and exit
@@ -123,6 +123,7 @@ Keys:
   F3                    Show or hide frame times and terrain triangles
   F5 / F6 / F7          Debug: shadows / ore crystals / anti-aliasing on and off
   F8                    Debug: terrain detail auto, then forced to each level
+  F9 / F10              Debug: soft shadow edges / terrain shader detail on and off
   F11, Alt+Enter        Toggle fullscreen
   Esc                   Quit
 ",
