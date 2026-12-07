@@ -101,7 +101,8 @@ fn spawn_camera(
         Vec2::new(x as f32 + 0.5, y as f32 + 0.5)
     });
     let distance = start.0.distance.unwrap_or(DEFAULT_DISTANCE);
-    let view = MapView::new(map_size, focus, distance);
+    let yaw = start.0.yaw.unwrap_or(0.0).to_radians();
+    let view = MapView::new(map_size, focus, distance, yaw);
     camera::spawn(
         &mut commands,
         view,

@@ -45,6 +45,8 @@ pub struct View {
     pub distance: Option<f32>,
     /// Tile to centre on.
     pub center: Option<(i32, i32)>,
+    /// Compass direction to look in, degrees clockwise from north.
+    pub yaw: Option<f32>,
     /// Draw all terrain at this level of detail (0 finest), for comparing levels.
     pub terrain_level: Option<usize>,
 }
@@ -59,6 +61,7 @@ pub enum ArgError {
     BenchWithScreenshot,
     InvalidZoom(String),
     InvalidCenter(String),
+    InvalidYaw(String),
     InvalidTerrainLevel(String),
 }
 
@@ -81,6 +84,9 @@ impl fmt::Display for ArgError {
             }
             Self::InvalidCenter(value) => {
                 write!(f, "--center must be two integers like 40,12, got '{value}'")
+            }
+            Self::InvalidYaw(value) => {
+                write!(f, "--yaw must be an angle in degrees, got '{value}'")
             }
             Self::InvalidTerrainLevel(value) => {
                 write!(
@@ -113,13 +119,18 @@ Options:
   --zoom <DIST>         Start with the camera DIST tiles from the point it looks at,
                         {MIN_DISTANCE} to {MAX_DISTANCE} (default {DEFAULT_DISTANCE})
   --center <X,Y>        Start looking at tile X,Y (default: the map centre)
+  --yaw <DEG>           Start looking DEG degrees clockwise from north (default 0, north)
   --terrain-lod <N>     Draw all terrain at detail level N, 0 (finest) to {max_level}, instead
                         of choosing by distance
   -h, --help            Show this help
 
 Keys:
-  WASD, arrow keys      Scroll
-  Mouse wheel           Zoom
+  WASD, arrow keys      Scroll (also: cursor at the screen edge)
+  Middle drag           Grab and drag the map
+  Mouse wheel           Zoom toward the cursor
+  Q / E                 Turn the view left / right
+  Alt+drag              Turn the view (left or middle button)
+  Home                  Face north again
   F3                    Show or hide frame times and terrain triangles
   F5 / F6 / F7          Debug: shadows / ore crystals / anti-aliasing on and off
   F8                    Debug: terrain detail auto, then forced to each level
@@ -166,6 +177,11 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
                 const FLAG: &str = "--center";
                 let center = parse_center(value(&mut args, FLAG)?)?;
                 set_once(&mut view.center, center, FLAG)?;
+            }
+            Some("--yaw") => {
+                const FLAG: &str = "--yaw";
+                let yaw = parse_yaw(value(&mut args, FLAG)?)?;
+                set_once(&mut view.yaw, yaw, FLAG)?;
             }
             Some("--terrain-lod") => {
                 const FLAG: &str = "--terrain-lod";
@@ -231,6 +247,14 @@ fn parse_zoom(value: OsString) -> Result<f32, ArgError> {
         .and_then(|s| s.parse::<f32>().ok())
         .filter(|d| (MIN_DISTANCE..=MAX_DISTANCE).contains(d))
         .ok_or_else(|| ArgError::InvalidZoom(value.to_string_lossy().into_owned()))
+}
+
+fn parse_yaw(value: OsString) -> Result<f32, ArgError> {
+    value
+        .to_str()
+        .and_then(|s| s.parse::<f32>().ok())
+        .filter(|a| a.is_finite())
+        .ok_or_else(|| ArgError::InvalidYaw(value.to_string_lossy().into_owned()))
 }
 
 fn parse_terrain_level(value: OsString) -> Result<usize, ArgError> {
@@ -411,6 +435,7 @@ mod tests {
             "--frames",
             "--zoom",
             "--center",
+            "--yaw",
             "--help",
         ] {
             assert!(text.contains(option), "usage is missing {option}");
@@ -423,6 +448,7 @@ mod tests {
         let view = View {
             distance: Some(12.5),
             center: Some((40, -3)),
+            yaw: None,
             terrain_level: None,
         };
         assert_eq!(
@@ -476,6 +502,26 @@ mod tests {
                 "--center {bad}"
             );
         }
+    }
+
+    #[test]
+    fn yaw_is_parsed_and_checked() {
+        let Mode::Screenshot { view, .. } = run(&["--screenshot", "a.png", "--yaw", "-45.5"])
+        else {
+            panic!("expected Screenshot");
+        };
+        assert_eq!(view.yaw, Some(-45.5));
+        for bad in ["east", "NaN", "inf", "1,2"] {
+            assert_eq!(
+                parse_strs(&["--yaw", bad]),
+                Err(ArgError::InvalidYaw(bad.into())),
+                "--yaw {bad}"
+            );
+        }
+        assert_eq!(
+            parse_strs(&["--yaw", "1", "--yaw", "2"]),
+            Err(ArgError::Repeated("--yaw"))
+        );
     }
 
     #[test]
