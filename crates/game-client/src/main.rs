@@ -18,6 +18,7 @@ mod scenario;
 mod screenshot;
 mod selection;
 mod sim;
+mod speed;
 mod terrain;
 mod units;
 

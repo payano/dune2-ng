@@ -1,15 +1,25 @@
-//! Performance overlay: frames per second, frame times and terrain and ore triangles in the top-left
-//! corner.
+//! Debug overlay in the top-left corner (M1-15), F3 hides and shows it:
+//! - frames per second and frame times: the average over the last second and the worst single
+//!   frame in it (an average can look fine while single long frames make movement stutter);
+//!   terrain and ore triangles;
+//! - the simulation: tick, game speed, seed, checksum ([`game_core::World::checksum`]) and how
+//!   many units are selected;
+//! - window size and the rendering debug toggles (F5–F10).
 //!
-//! Shows the average over the last second and the worst single frame in it: an average can
-//! look fine while single long frames make movement stutter. F3 hides and shows it.
+//! The backlog planned F1 for it; it stays on F3, where the frame-time overlay already was.
 
 use std::collections::VecDeque;
 
 use bevy::prelude::*;
 
 use crate::diag::{self, Toggles};
+use crate::selection::Selection;
+use crate::sim::Sim;
+use crate::speed::GameSpeed;
 use crate::terrain::{ForceLevel, TerrainStats};
+
+/// Shows and hides the overlay.
+const TOGGLE_KEY: KeyCode = KeyCode::F3;
 
 /// Frames older than this drop out of the statistics.
 const WINDOW_SECS: f32 = 1.0;
@@ -100,9 +110,26 @@ fn record(time: Res<Time<Real>>, mut times: ResMut<FrameTimes>) {
     }
 }
 
+/// The simulation's state as the overlay shows it.
+#[derive(Debug, Clone, PartialEq)]
+struct SimStats {
+    tick: u64,
+    speed: String,
+    seed: u64,
+    checksum: u64,
+    selected: usize,
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a Bevy system: one parameter per resource it reads"
+)]
 fn refresh(
     mut times: ResMut<FrameTimes>,
     terrain: Res<TerrainStats>,
+    sim: Option<Res<Sim>>,
+    speed: Option<Res<GameSpeed>>,
+    selection: Option<Res<Selection>>,
     toggles: Option<Res<Toggles>>,
     force: Option<Res<ForceLevel>>,
     windows: Query<&Window>,
@@ -114,6 +141,16 @@ fn refresh(
     times.since_refresh = 0.0;
     if let Some(stats) = times.stats() {
         text.0 = format(stats, terrain.triangles, terrain.ore_triangles);
+        if let Some(sim) = sim {
+            text.0 += "\n";
+            text.0 += &format_sim(&SimStats {
+                tick: sim.world().tick(),
+                speed: speed.map_or_else(|| "1×".to_owned(), |s| s.label()),
+                seed: sim.seed(),
+                checksum: sim.world().checksum(),
+                selected: selection.map_or(0, |s| s.0.len()),
+            });
+        }
         if let Ok(window) = windows.single() {
             let (w, h) = (window.physical_width(), window.physical_height());
             text.0 += &format!("\n{w}×{h} pixels");
@@ -136,11 +173,18 @@ fn format(stats: Stats, terrain_triangles: usize, ore_triangles: usize) -> Strin
     )
 }
 
+fn format_sim(stats: &SimStats) -> String {
+    format!(
+        "tick {}   speed {}   seed {:#x}   checksum {:016x}   selected {}",
+        stats.tick, stats.speed, stats.seed, stats.checksum, stats.selected
+    )
+}
+
 fn toggle(
     keys: Res<ButtonInput<KeyCode>>,
     mut visibility: Single<&mut Visibility, With<PerfText>>,
 ) {
-    if keys.just_pressed(KeyCode::F3) {
+    if keys.just_pressed(TOGGLE_KEY) {
         visibility.toggle_visible_hidden();
     }
 }
@@ -184,6 +228,21 @@ mod tests {
     #[test]
     fn empty_has_no_stats() {
         assert_eq!(FrameTimes::default().stats(), None);
+    }
+
+    #[test]
+    fn sim_text() {
+        let stats = SimStats {
+            tick: 1234,
+            speed: "2× paused".to_owned(),
+            seed: 0xbeef,
+            checksum: 0x0123_4567_89ab_cdef,
+            selected: 3,
+        };
+        assert_eq!(
+            format_sim(&stats),
+            "tick 1234   speed 2× paused   seed 0xbeef   checksum 0123456789abcdef   selected 3"
+        );
     }
 
     #[test]

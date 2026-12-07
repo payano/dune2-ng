@@ -20,6 +20,7 @@ use crate::scenario;
 use crate::screenshot::{ScreenshotPlugin, ScreenshotTarget};
 use crate::selection::{ScreenSelect, SelectionPlugin};
 use crate::sim::{Sim, SimPlugin};
+use crate::speed::SpeedPlugin;
 use crate::terrain;
 use crate::units::UnitsPlugin;
 
@@ -83,7 +84,7 @@ pub fn build(mode: Mode) -> App {
         app.insert_resource(ScreenSelect(Rect::new(x0, y0, x1, y1)));
     }
     let (world, roster) = scenario::start(START_SEED);
-    app.add_plugins((SimPlugin, UnitsPlugin, SelectionPlugin))
+    app.add_plugins((SimPlugin, SpeedPlugin, UnitsPlugin, SelectionPlugin))
         .insert_resource(Sim::new(world, START_SEED))
         .insert_resource(roster)
         .insert_resource(StartView(view))

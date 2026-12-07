@@ -100,7 +100,7 @@ pub fn control(
     buttons: Res<ButtonInput<MouseButton>>,
     scroll: Res<AccumulatedMouseScroll>,
     sim: Res<Sim>,
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     window: Option<Single<&Window, With<PrimaryWindow>>>,
     mut drag: Local<Drag>,
     mut camera: Single<(&mut MapView, &Projection)>,
@@ -212,7 +212,12 @@ fn anchor_height(rig: &Rig, sim: &Sim, lens: Lens, ndc: Vec2) -> f32 {
 }
 
 /// Eases the camera toward its target and places the Bevy camera, resting on the terrain.
-pub fn apply(sim: Res<Sim>, time: Res<Time>, mut camera: Single<(&mut MapView, &mut Transform)>) {
+/// Real time, like [`control`]: the camera keeps working while the game is paused.
+pub fn apply(
+    sim: Res<Sim>,
+    time: Res<Time<Real>>,
+    mut camera: Single<(&mut MapView, &mut Transform)>,
+) {
     let (ref mut view, ref mut transform) = *camera;
     let world = sim.world();
     let height = |p: Vec2| sim::ground_steps(world, p.x, p.y) * STEP_HEIGHT;
