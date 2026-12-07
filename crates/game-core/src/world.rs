@@ -133,7 +133,8 @@ impl World {
     /// 4. Increments [`World::tick`].
     ///
     /// # Blocked moves
-    /// A unit never enters an impassable tile or leaves the map. Each tick's straight move is
+    /// A unit never enters an impassable tile ([`Map::is_passable`]: mountains and cliffs) or
+    /// leaves the map. Ramps are passable, so units climb plateaus only by ramps. Each tick's straight move is
     /// checked against every tile it crosses, however long it is. A move that would enter a
     /// blocked tile is cut short where it reaches that tile, rounded back into the last
     /// passable tile (so the unit stands within one raw unit of the obstacle), and the unit
@@ -161,7 +162,8 @@ impl World {
     ///
     /// 1. The tick (`u64`), then the generator state (`u64`).
     /// 2. The map: width and height (`i32`), the terrain layer row-major (one `u8` discriminant
-    ///    per tile), then the ore layer row-major (`u16` per tile).
+    ///    per tile), the ore layer row-major (`u16` per tile), then the height layer row-major
+    ///    over corners (`u8` per corner).
     /// 3. The next unit id (`u32`), then the unit count (`u64`).
     /// 4. Every unit in id order: id (`u32`), `pos` and `prev_pos` (x then y), `target` (`u8`
     ///    `0` for `None`, or `1` followed by x and y), then `speed`.
@@ -343,6 +345,7 @@ fn hash_map(hash: &mut Fnv1a, map: &Map) {
     for &ore in map.ore_layer() {
         hash.u16(ore);
     }
+    hash.bytes(map.height_layer());
 }
 
 /// Feeds `unit` into `hash` (see [`World::checksum`]).
@@ -1142,20 +1145,21 @@ mod tests {
                 },
             ]
         );
-        assert_eq!(world.checksum(), 0x5170_23c9_3879_276e);
+        assert_eq!(world.checksum(), 0x49c7_d846_6764_56ee);
     }
 
     #[test]
     fn checksum_changes_when_any_piece_of_state_changes() {
         type Mutation = (&'static str, fn(&mut World));
         let base = small_scenario();
-        let mutations: [Mutation; 16] = [
+        let mutations: [Mutation; 17] = [
             ("tick", |w| w.tick += 1),
             ("rng", |w| {
                 w.rng.next_u32();
             }),
             ("terrain", |w| w.map.set_terrain(0, 0, Terrain::Dunes)),
             ("ore", |w| w.map.set_ore(1, 1, 1)),
+            ("height", |w| w.map.set_corner_height(3, 2, 1)),
             ("next unit id", |w| w.next_unit_id += 1),
             ("unit count", |w| {
                 w.units.pop();
@@ -1206,6 +1210,75 @@ mod tests {
         let b = small_scenario();
         assert_eq!(a.checksum(), b.checksum());
         assert_eq!(a.clone().checksum(), a.checksum());
+    }
+
+    /// A 12×7 map with a plateau (level 1) east of a cliff in column 5, and a ramp three lanes
+    /// wide (rows 2..=4) climbing it eastward over columns 2..=5.
+    fn plateau_with_ramp() -> Map {
+        let mut map = Map::new(12, 7);
+        let top = Map::STEPS_PER_LEVEL;
+        for cy in 0..=7 {
+            for cx in 6..=12 {
+                map.set_corner_height(cx, cy, top);
+            }
+        }
+        for cy in 2..=5 {
+            for (cx, height) in (2..=5).zip(0..) {
+                map.set_corner_height(cx, cy, height);
+            }
+        }
+        map
+    }
+
+    #[test]
+    fn cliffs_block_and_ramps_lead_up() {
+        let map = plateau_with_ramp();
+        assert!((0..7).all(|y| (y == 2 || y == 3 || y == 4) == map.is_passable(5, y)));
+        let mut world = World::new(map, 0);
+        let speed = Fx::from_ratio(1, 3);
+        let at_cliff = world.spawn_unit(centre(1, 0), speed);
+        let on_ramp = world.spawn_unit(centre(1, 3), speed);
+        let down = world.spawn_unit(centre(9, 6), speed);
+        world.step(&[
+            move_to(&[at_cliff], centre(9, 0)),
+            move_to(&[on_ramp], centre(9, 3)),
+            move_to(&[down], centre(1, 6)),
+        ]);
+        for _ in 0..60 {
+            world.step(&[]);
+        }
+        let unit = |id| world.unit(id).expect("spawned");
+
+        // Stopped against the cliff: within one raw unit of column 5, idle.
+        let stopped = unit(at_cliff);
+        assert_eq!(stopped.target, None);
+        assert_eq!(stopped.pos.x, Fx::from_int(5) - Fx::EPSILON);
+        // Same for the way down the cliff on the far side.
+        let stopped = unit(down);
+        assert_eq!(stopped.target, None);
+        assert_eq!(stopped.pos.x, Fx::from_int(6));
+
+        // The ramp carries the other unit to the top.
+        let climber = unit(on_ramp);
+        assert_eq!((climber.pos, climber.target), (centre(9, 3), None));
+        assert_eq!(world.map().height_at(climber.pos), Fx::from_int(4));
+        // Halfway up the ramp the ground is halfway up the cliff.
+        assert_eq!(
+            world
+                .map()
+                .height_at(FxVec::new(Fx::from_int(4), Fx::from_ratio(7, 2))),
+            Fx::from_int(2)
+        );
+    }
+
+    #[test]
+    fn orders_onto_a_cliff_are_ignored() {
+        let mut world = World::new(plateau_with_ramp(), 0);
+        let id = world.spawn_unit(centre(1, 1), Fx::ONE);
+        world.step(&[move_to(&[id], centre(5, 0))]);
+        assert_eq!(world.unit(id).expect("spawned").target, None);
+        world.step(&[move_to(&[id], centre(5, 2))]);
+        assert_eq!(world.unit(id).expect("spawned").target, Some(centre(5, 2)));
     }
 
     // ---------------------------------------------------------------------------------------

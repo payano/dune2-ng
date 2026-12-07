@@ -248,8 +248,8 @@ fn checksum_trace_matches_frozen_value() {
     assert_eq!(trace.len(), TICKS);
     assert_eq!(
         trace.last().copied(),
-        Some(0x98c1_1416_fb37_2018),
+        Some(0xccd1_338d_513a_dd18),
         "final checksum"
     );
-    assert_eq!(fold(&trace), 0x3cb4_94d3_f0b9_ed01, "trace");
+    assert_eq!(fold(&trace), 0x45e8_f082_e336_065f, "trace");
 }

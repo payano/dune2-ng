@@ -1,12 +1,26 @@
-//! The tile map: a terrain layer and an ore layer, both stored row-major.
+//! The tile map: a terrain layer and an ore layer per tile, and a height layer per tile corner,
+//! all stored row-major.
 //!
 //! Coordinates are `i32` tile coordinates with `(0, 0)` at the top-left (north-west) corner;
 //! `x` grows east, `y` grows south. Queries take any coordinate and treat out-of-bounds tiles
 //! as impassable and unbuildable, so callers don't need to bounds-check first.
+//!
+//! # Heights
+//! Heights are integer *steps* stored at tile corners: corner `(cx, cy)` is the north-west
+//! corner of tile `(cx, cy)`, for `0..=width` by `0..=height`. A tile's surface spans its four
+//! corners, so neighbouring tiles always meet without a gap and every slope is exact. One
+//! plateau *level* is [`Map::STEPS_PER_LEVEL`] steps.
+//!
+//! A tile's *slope* is the difference between its highest and lowest corner. Ground units can
+//! cross tiles up to [`Map::MAX_WALK_SLOPE`]: flat ground and ramps. Steeper tiles are cliffs and
+//! block like mountains. A ramp climbs one level over [`Map::STEPS_PER_LEVEL`] tiles; a cliff
+//! does it within one tile. Buildings need flat tiles.
 
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
+
+use crate::fx::{Fx, FxVec};
 
 /// The kind of ground on a tile.
 ///
@@ -65,6 +79,8 @@ pub struct Map {
     height: i32,
     terrain: Vec<Terrain>,
     ore: Vec<u16>,
+    /// Corner heights in steps, `(width + 1) * (height + 1)`, row-major.
+    heights: Vec<u8>,
 }
 
 impl Map {
@@ -72,7 +88,15 @@ impl Map {
     /// enough that any position or offset on the map fits comfortably in an [`Fx`](crate::Fx).
     pub const MAX_SIDE: i32 = 1024;
 
-    /// Creates a map of all [`Terrain::Sand`] without ore.
+    /// Height steps per plateau level: the height of one cliff, and the length in tiles of a
+    /// ramp that climbs it.
+    pub const STEPS_PER_LEVEL: u8 = 4;
+
+    /// The steepest tile slope ground units can cross, in steps between a tile's highest and
+    /// lowest corner. Steeper tiles are cliffs.
+    pub const MAX_WALK_SLOPE: u8 = 1;
+
+    /// Creates a flat map at height 0, all [`Terrain::Sand`], without ore.
     ///
     /// # Panics
     /// If `width` or `height` is outside `1..=Map::MAX_SIDE`.
@@ -89,6 +113,10 @@ impl Map {
             height,
             terrain: vec![Terrain::Sand; len],
             ore: vec![0; len],
+            heights: vec![
+                0;
+                (width.unsigned_abs() as usize + 1) * (height.unsigned_abs() as usize + 1)
+            ],
         }
     }
 
@@ -119,19 +147,74 @@ impl Map {
         })
     }
 
-    /// Whether ground units may enter `(x, y)`. `false` out of bounds.
+    /// Whether ground units may enter `(x, y)`: its terrain is passable and it is no steeper
+    /// than [`Map::MAX_WALK_SLOPE`]. `false` out of bounds.
+    ///
+    /// Two passable tiles that share an edge also share that edge's corner heights, so units
+    /// may always cross between them: cliffs block because their tiles are impassable.
     #[must_use]
     pub fn is_passable(&self, x: i32, y: i32) -> bool {
-        self.index(x, y)
-            .is_some_and(|i| self.terrain[i].is_passable())
+        self.index(x, y).is_some_and(|i| {
+            self.terrain[i].is_passable() && self.slope_unchecked(x, y) <= Self::MAX_WALK_SLOPE
+        })
     }
 
-    /// Whether the terrain at `(x, y)` allows building. `false` out of bounds. Occupancy by
-    /// units and buildings is the world's concern, not the map's.
+    /// Whether `(x, y)` allows building: buildable terrain and flat (slope 0). `false` out of
+    /// bounds. Occupancy by units and buildings is the world's concern, not the map's.
     #[must_use]
     pub fn is_buildable(&self, x: i32, y: i32) -> bool {
         self.index(x, y)
-            .is_some_and(|i| self.terrain[i].is_buildable())
+            .is_some_and(|i| self.terrain[i].is_buildable() && self.slope_unchecked(x, y) == 0)
+    }
+
+    /// The height in steps of corner `(cx, cy)`, the north-west corner of tile `(cx, cy)`, or
+    /// `None` outside `0..=width` by `0..=height`.
+    #[must_use]
+    pub fn corner_height(&self, cx: i32, cy: i32) -> Option<u8> {
+        self.corner_index(cx, cy).map(|i| self.heights[i])
+    }
+
+    /// The corner heights of tile `(x, y)` as `[north-west, north-east, south-west,
+    /// south-east]`, or `None` out of bounds.
+    #[must_use]
+    pub fn tile_corners(&self, x: i32, y: i32) -> Option<[u8; 4]> {
+        self.in_bounds(x, y).then(|| self.corners_unchecked(x, y))
+    }
+
+    /// The slope of tile `(x, y)`: its highest corner minus its lowest, in steps. `None` out of
+    /// bounds.
+    #[must_use]
+    pub fn slope(&self, x: i32, y: i32) -> Option<u8> {
+        self.in_bounds(x, y).then(|| self.slope_unchecked(x, y))
+    }
+
+    /// The ground height under `pos`, in steps, interpolated bilinearly from the corners of
+    /// the tile it lies on. Positions off the map take the height of the nearest map point.
+    ///
+    /// Exact for flat tiles and ramps, which are planar; the client builds its terrain mesh
+    /// from the same corners, so units sit on the drawn ground. The result is rounded down to
+    /// a raw [`Fx`] unit.
+    #[must_use]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "heights are at most 255 steps, far inside the Fx range"
+    )]
+    pub fn height_at(&self, pos: FxVec) -> Fx {
+        let one = Fx::ONE.raw();
+        let clamp = |v: Fx, side: i32| v.raw().clamp(0, side * one);
+        let (rx, ry) = (clamp(pos.x, self.width), clamp(pos.y, self.height));
+        // The far edge belongs to the last tile.
+        let tx = (rx >> Fx::FRAC_BITS).min(self.width - 1);
+        let ty = (ry >> Fx::FRAC_BITS).min(self.height - 1);
+        let (fx, fy) = (i64::from(rx - tx * one), i64::from(ry - ty * one));
+        let [nw, ne, sw, se] = self.corners_unchecked(tx, ty).map(i64::from);
+        let one = i64::from(one);
+        let north = nw * (one - fx) + ne * fx;
+        let south = sw * (one - fx) + se * fx;
+        // (north * (1 - fy) + south * fy) carries two factors of `one`; one stays as the
+        // fixed-point scale. Heights are at most 255 steps, so this fits an i32.
+        let raw = (north * (one - fy) + south * fy) >> Fx::FRAC_BITS;
+        Fx::from_raw(raw as i32)
     }
 
     /// Sets the terrain at `(x, y)`. Leaves the ore amount unchanged.
@@ -152,6 +235,27 @@ impl Map {
         self.ore[i] = ore;
     }
 
+    /// Sets the height in steps of corner `(cx, cy)`.
+    ///
+    /// # Panics
+    /// If `(cx, cy)` is outside `0..=width` by `0..=height`.
+    pub fn set_corner_height(&mut self, cx: i32, cy: i32, height: u8) {
+        let i = self.corner_index(cx, cy).unwrap_or_else(|| {
+            panic!(
+                "corner ({cx}, {cy}) outside {}x{} map",
+                self.width, self.height
+            )
+        });
+        self.heights[i] = height;
+    }
+
+    /// The height layer in steps, row-major over corners: corner `(cx, cy)` is at index
+    /// `cy * (width + 1) + cx`.
+    #[must_use]
+    pub fn height_layer(&self) -> &[u8] {
+        &self.heights
+    }
+
     /// The terrain layer, row-major: tile `(x, y)` is at index `y * width + x`.
     #[must_use]
     pub fn terrain_layer(&self) -> &[Terrain] {
@@ -170,6 +274,41 @@ impl Map {
     )]
     fn index(&self, x: i32, y: i32) -> Option<usize> {
         self.in_bounds(x, y).then(|| (y * self.width + x) as usize)
+    }
+
+    #[expect(
+        clippy::cast_sign_loss,
+        reason = "the bounds check guarantees a non-negative index"
+    )]
+    fn corner_index(&self, cx: i32, cy: i32) -> Option<usize> {
+        (cx >= 0 && cy >= 0 && cx <= self.width && cy <= self.height)
+            .then(|| (cy * (self.width + 1) + cx) as usize)
+    }
+
+    /// [`Map::tile_corners`] for an in-bounds tile.
+    #[expect(
+        clippy::cast_sign_loss,
+        reason = "callers pass in-bounds tiles, so the index is non-negative"
+    )]
+    fn corners_unchecked(&self, x: i32, y: i32) -> [u8; 4] {
+        let stride = self.width + 1;
+        let nw = (y * stride + x) as usize;
+        let sw = nw + stride as usize;
+        [
+            self.heights[nw],
+            self.heights[nw + 1],
+            self.heights[sw],
+            self.heights[sw + 1],
+        ]
+    }
+
+    /// [`Map::slope`] for an in-bounds tile.
+    fn slope_unchecked(&self, x: i32, y: i32) -> u8 {
+        let corners = self.corners_unchecked(x, y);
+        let (lo, hi) = corners
+            .iter()
+            .fold((u8::MAX, 0), |(lo, hi), &h| (lo.min(h), hi.max(h)));
+        hi - lo
     }
 
     fn expect_index(&self, x: i32, y: i32) -> usize {
@@ -438,6 +577,147 @@ mod tests {
         // Undoing a change restores equality.
         ore.set_ore(2, 1, 0);
         assert_eq!(base, ore);
+    }
+
+    #[test]
+    fn new_map_is_flat_at_zero() {
+        let map = Map::new(5, 3);
+        assert_eq!(map.height_layer().len(), 6 * 4);
+        assert!(map.height_layer().iter().all(|&h| h == 0));
+        for (cx, cy) in [(0, 0), (5, 0), (0, 3), (5, 3)] {
+            assert_eq!(map.corner_height(cx, cy), Some(0), "({cx}, {cy})");
+        }
+        for (cx, cy) in [(-1, 0), (6, 0), (0, 4), (0, -1), (i32::MIN, i32::MAX)] {
+            assert_eq!(map.corner_height(cx, cy), None, "({cx}, {cy})");
+        }
+        assert_eq!(map.slope(4, 2), Some(0));
+        assert_eq!(map.tile_corners(4, 2), Some([0; 4]));
+        for (x, y) in outside(5, 3) {
+            assert_eq!(map.slope(x, y), None, "({x}, {y})");
+            assert_eq!(map.tile_corners(x, y), None, "({x}, {y})");
+        }
+    }
+
+    #[test]
+    fn height_layer_is_row_major_over_corners() {
+        let mut map = Map::new(3, 2);
+        map.set_corner_height(3, 2, 9);
+        map.set_corner_height(1, 0, 5);
+        map.set_corner_height(0, 1, 7);
+        // 4 corners per row.
+        assert_eq!(map.height_layer(), [0, 5, 0, 0, 7, 0, 0, 0, 0, 0, 0, 9]);
+        assert_eq!(map.corner_height(3, 2), Some(9));
+    }
+
+    #[test]
+    fn tile_corners_are_nw_ne_sw_se() {
+        let mut map = Map::new(3, 3);
+        map.set_corner_height(1, 1, 1);
+        map.set_corner_height(2, 1, 2);
+        map.set_corner_height(1, 2, 3);
+        map.set_corner_height(2, 2, 4);
+        assert_eq!(map.tile_corners(1, 1), Some([1, 2, 3, 4]));
+        assert_eq!(map.slope(1, 1), Some(3));
+        // Neighbours share the corners on their common edge.
+        assert_eq!(map.tile_corners(0, 1), Some([0, 1, 0, 3]));
+        assert_eq!(map.tile_corners(2, 2), Some([4, 0, 0, 0]));
+    }
+
+    #[test]
+    fn steep_tiles_are_cliffs() {
+        let mut map = Map::new(3, 1);
+        for x in 0..3 {
+            map.set_terrain(x, 0, Terrain::Rock);
+        }
+        // Tile 0 rises one step (a ramp), tile 1 is level, tile 2 drops two (a cliff).
+        for cy in 0..=1 {
+            map.set_corner_height(0, cy, 4);
+            map.set_corner_height(1, cy, 5);
+            map.set_corner_height(2, cy, 5);
+            map.set_corner_height(3, cy, 3);
+        }
+        assert_eq!(map.slope(0, 0), Some(Map::MAX_WALK_SLOPE));
+        assert!(map.is_passable(0, 0));
+        assert!(!map.is_buildable(0, 0), "buildings need flat ground");
+        assert!(map.is_passable(1, 0) && map.is_buildable(1, 0));
+        assert_eq!(map.slope(2, 0), Some(2));
+        assert!(!map.is_passable(2, 0) && !map.is_buildable(2, 0));
+
+        // One raised corner is enough to make a tile steep.
+        let mut map = Map::new(1, 1);
+        map.set_corner_height(1, 1, Map::MAX_WALK_SLOPE + 1);
+        assert!(!map.is_passable(0, 0));
+        // Gentle slopes are walkable whatever terrain says about building.
+        map.set_corner_height(1, 1, Map::MAX_WALK_SLOPE);
+        assert!(map.is_passable(0, 0));
+        // Flat but impassable terrain stays impassable.
+        map.set_corner_height(1, 1, 0);
+        map.set_terrain(0, 0, Terrain::Mountain);
+        assert!(!map.is_passable(0, 0));
+    }
+
+    #[test]
+    fn a_ramp_climbs_one_level_over_its_length() {
+        // Corner columns 0..=4 at 0, 1, 2, 3, 4 steps: every tile has the walkable slope.
+        let len = i32::from(Map::STEPS_PER_LEVEL);
+        let mut map = Map::new(len, 1);
+        for cx in 0..=len {
+            for cy in 0..=1 {
+                map.set_corner_height(cx, cy, u8::try_from(cx).unwrap());
+            }
+        }
+        assert!((0..len).all(|x| map.is_passable(x, 0)));
+        assert_eq!(map.corner_height(len, 0), Some(Map::STEPS_PER_LEVEL));
+    }
+
+    #[test]
+    fn height_at_interpolates_the_tile_corners() {
+        let mut map = Map::new(2, 2);
+        // Tile (1, 1): nw 0, ne 4, sw 8, se 12.
+        map.set_corner_height(2, 1, 4);
+        map.set_corner_height(1, 2, 8);
+        map.set_corner_height(2, 2, 12);
+        let at = |map: &Map, x: Fx, y: Fx| map.height_at(FxVec::new(x, y));
+        let n = Fx::from_int;
+        assert_eq!(at(&map, n(1), n(1)), n(0));
+        assert_eq!(at(&map, n(2), n(1)), n(4));
+        assert_eq!(at(&map, n(1), n(2)), n(8));
+        assert_eq!(at(&map, n(2), n(2)), n(12));
+        assert_eq!(at(&map, Fx::from_ratio(3, 2), Fx::from_ratio(3, 2)), n(6));
+        assert_eq!(at(&map, Fx::from_ratio(7, 4), n(1)), n(3));
+        // Tile (0, 0) has no raised corner, so it is flat.
+        assert_eq!(at(&map, Fx::HALF, Fx::HALF), n(0));
+        // Off the map: the nearest map point.
+        assert_eq!(at(&map, n(5), n(9)), n(12));
+        assert_eq!(at(&map, n(-3), n(-3)), n(0));
+        assert_eq!(at(&map, Fx::MAX, Fx::MIN), n(0));
+        assert_eq!(at(&map, Fx::MAX, n(1)), n(4));
+        // Rounds down to a raw unit: a third of the way along a one-step rise.
+        map.set_corner_height(1, 0, 1);
+        map.set_corner_height(1, 1, 1);
+        assert_eq!(
+            at(&map, Fx::from_ratio(1, 3), Fx::HALF),
+            Fx::from_raw(21845)
+        );
+        // The highest corner value stays exact.
+        map.set_corner_height(0, 0, u8::MAX);
+        assert_eq!(at(&map, n(0), n(0)), n(255));
+    }
+
+    #[test]
+    #[should_panic(expected = "corner (4, 0) outside 3x2 map")]
+    fn set_corner_height_panics_out_of_bounds() {
+        Map::new(3, 2).set_corner_height(4, 0, 1);
+    }
+
+    #[test]
+    fn equality_compares_heights() {
+        let base = Map::new(3, 2);
+        let mut raised = base.clone();
+        raised.set_corner_height(3, 2, 1);
+        assert_ne!(base, raised);
+        raised.set_corner_height(3, 2, 0);
+        assert_eq!(base, raised);
     }
 
     #[test]

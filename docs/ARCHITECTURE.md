@@ -174,10 +174,18 @@ camera, actors that exist only for show, effects and text are client-only.
 - Local avoidance: simple deterministic separation and yielding, no physics engine.
 
 ## Terrain height (core)
-- `Map` carries an integer height per tile corner. Slopes are exact and identical on every machine; the client
-  builds its mesh from the same numbers.
-- Neighbouring tiles connect when their shared edge is not a cliff. Ramps are generated (and painted in the
-  editor) where plateaus meet lower ground.
+- `Map` carries an integer height per tile corner (`u8` steps; one plateau level = `Map::STEPS_PER_LEVEL` = 4
+  steps). Slopes are exact and identical on every machine; the client builds its mesh from the same numbers.
+- A tile's slope is its highest corner minus its lowest. Tiles up to `Map::MAX_WALK_SLOPE` (1 step) are
+  walkable; steeper tiles are cliffs and block like mountains. Neighbouring walkable tiles share their edge's
+  corners, so they always connect. Buildings need flat tiles (slope 0).
+- The generator (`mapgen::elevation`) raises solid highland to level 1 and mountains to level 2. A corner
+  takes the lowest level of its tiles, so the plateau's outer ring of tiles is the cliff. Ramps are straight
+  wedges 3 lanes wide and 4 tiles long, placed as a spanning tree over the walkable regions. A ramp that
+  would cut a region apart is refused by a local check. `generate_with_report` lists the ramps and the
+  regions left closed (tiny plateaus, ground walled in by mountains and the map edge).
+- `Map::height_at(FxVec)` gives the ground height under a point (bilinear over the tile's corners, exact on
+  flat ground and ramps).
 - Units move on the 2D grid (`FxVec`); their height comes from the map. Only projectiles and aircraft carry a
   fixed-point height of their own.
 - Line of sight (fog of war, direct fire) samples terrain height along the line with integer maths.

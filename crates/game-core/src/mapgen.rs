@@ -17,6 +17,8 @@
 //!    a map diagonal, which draws elongated belts.
 //! 4. **Ore** lies on the lowland (sand and dune) tiles highest on a finer *ore* field, which
 //!    makes compact fields. Tiles deep inside a field carry more ore than its rim.
+//! 5. **Heights**: solid highland becomes plateaus with cliff edges, mountains rise above them,
+//!    and ramps join the walkable regions (see [`elevation`](self::elevation) for the rules).
 //!
 //! Each field is fractal value noise (fBm): octaves of hashed lattice values, interpolated with
 //! smoothstep weights in 16.16 fixed point, each octave half the period and half the weight of
@@ -32,7 +34,11 @@
 //! tiles clears a cut-off, and equal scores are ordered pseudo-randomly: no stripes or other
 //! index-order patterns appear where a field is flat.
 
+mod elevation;
+
 use alloc::vec::Vec;
+
+pub use elevation::{ElevationReport, RAMP_WIDTH, Ramp};
 
 use crate::map::{Map, Terrain};
 
@@ -118,11 +124,23 @@ const ORE_RAMP: u32 = 4096;
 ///   fixed cut-offs.
 /// - Every ore tile is [`Terrain::Sand`](crate::Terrain::Sand) or
 ///   [`Terrain::Dunes`](crate::Terrain::Dunes) with a non-zero amount; all other tiles have none.
+/// - Heights: lowland lies at level 0, solid highland at level 1 with a ring of cliff tiles,
+///   mountains at level 2. Ramps join every walkable region to the largest one, except the
+///   regions [`generate_with_report`] lists as closed.
 ///
 /// # Panics
 /// If `!params.is_valid()`.
 #[must_use]
 pub fn generate(params: &MapGenParams) -> Map {
+    generate_with_report(params).0
+}
+
+/// [`generate`], also returning the ramps it placed and the walkable regions it could not join.
+///
+/// # Panics
+/// If `!params.is_valid()`.
+#[must_use]
+pub fn generate_with_report(params: &MapGenParams) -> (Map, ElevationReport) {
     assert!(
         params.is_valid(),
         "invalid map generation parameters: {params:?}"
@@ -181,7 +199,8 @@ pub fn generate(params: &MapGenParams) -> Map {
             map.set_ore(x, y, ore_amount(ore_field[i] - score_of(cut)));
         }
     }
-    map
+    let report = elevation::elevate(&mut map, grid, &highland, fields.ramp_seed);
+    (map, report)
 }
 
 /// The number of tiles that make up `pct` percent of `tiles`, rounded half up.
@@ -391,6 +410,33 @@ impl Grid {
         distance
     }
 
+    /// `mask` opened by one tile: a tile stays set if it lies in some fully set 3×3 block.
+    /// Removes specks and strips under three tiles wide, keeps everything else. Tiles beyond
+    /// the map edge count as set, so regions running off the map keep their edge tiles.
+    fn open(self, mask: &[bool]) -> Vec<bool> {
+        let (width, height) = (self.width.cast_signed(), self.height.cast_signed());
+        let at = |m: &[bool], x: i32, y: i32| {
+            #[expect(clippy::cast_sign_loss, reason = "checked to be on the map")]
+            let inside =
+                (x >= 0 && y >= 0 && x < width && y < height).then(|| m[(y * width + x) as usize]);
+            inside.unwrap_or(true)
+        };
+        let block =
+            |x: i32, y: i32| (-1..=1).flat_map(move |dy| (-1..=1).map(move |dx| (x + dx, y + dy)));
+        let eroded: Vec<bool> = self
+            .coords()
+            .map(|(x, y)| block(x, y).all(|(nx, ny)| at(mask, nx, ny)))
+            .collect();
+        // Off-map tiles count as not eroded here: only real blocks spread.
+        self.coords()
+            .map(|(x, y)| {
+                block(x, y).any(|(nx, ny)| {
+                    nx >= 0 && ny >= 0 && nx < width && ny < height && at(&eroded, nx, ny)
+                })
+            })
+            .collect()
+    }
+
     /// The centre of tile `(x, y)` along the axes of a field lying in `orientation`, in half
     /// tiles so it stays an integer. Below `2^13` on every axis.
     fn half_position(self, orientation: Orientation, x: u32, y: u32) -> [u32; 2] {
@@ -430,6 +476,8 @@ struct Fields {
     dunes: Fbm,
     ore: Fbm,
     salt: u32,
+    /// Orders the ramp sites.
+    ramp_seed: u64,
 }
 
 impl Fields {
@@ -448,6 +496,7 @@ impl Fields {
             dunes: field(3, [period, period / 2], 3, Orientation::Diagonal),
             ore: field(4, [period / 2; 2], 2, Orientation::Axes),
             salt: (layer_seed(5) >> 32) as u32,
+            ramp_seed: layer_seed(6),
         }
     }
 }
@@ -682,7 +731,8 @@ mod tests {
 
     /// Generates a map and checks every guarantee [`generate`] documents.
     fn generate_checked(params: &MapGenParams) -> Map {
-        let map = generate(params);
+        let (map, report) = generate_with_report(params);
+        check_elevation(&map, &report, params);
         assert_eq!((map.width(), map.height()), (params.width, params.height));
 
         let tiles = map.terrain_layer().len();
@@ -716,7 +766,102 @@ mod tests {
         map
     }
 
-    /// 64-bit FNV-1a over the map's size and both layers.
+    /// Checks the height guarantees [`generate`] documents.
+    fn check_elevation(map: &Map, report: &ElevationReport, params: &MapGenParams) {
+        let step = Map::STEPS_PER_LEVEL;
+        // Levels: each flat tile sits at a level its terrain allows.
+        for (x, y) in tiles_of(map) {
+            let corners = map.tile_corners(x, y).expect("on the map");
+            assert!(
+                corners.iter().all(|&h| h <= 2 * step),
+                "({x}, {y}) {params:?}"
+            );
+            if map.slope(x, y) == Some(0) {
+                let levels: &[u8] = match terrain_at(map, x, y).expect("on the map") {
+                    Terrain::Sand | Terrain::Dunes => &[0],
+                    Terrain::Rock => &[0, 1],
+                    // Specks too thin to raise stay low.
+                    Terrain::Mountain => &[0, 1, 2],
+                };
+                assert!(
+                    levels.contains(&(corners[0] / step)) && corners[0].is_multiple_of(step),
+                    "({x}, {y}) at {} {params:?}",
+                    corners[0]
+                );
+            }
+        }
+
+        // Ramps: straight wedges falling one step per tile between flat ground.
+        for ramp in &report.ramps {
+            let (dx, dy) = ramp.down;
+            let tile =
+                |u: i32, v: i32| (ramp.top.0 + u * dx - v * dy, ramp.top.1 + u * dy + v * dx);
+            let top = ramp.level * step;
+            let flat_at = |(x, y): (i32, i32), h: u8| {
+                map.is_passable(x, y) && map.tile_corners(x, y) == Some([h; 4])
+            };
+            for v in 0..RAMP_WIDTH {
+                assert!(flat_at(tile(-1, v), top), "{ramp:?} {params:?}");
+                assert!(flat_at(tile(i32::from(step), v), top - step), "{ramp:?}");
+                for u in 0..i32::from(step) {
+                    let (x, y) = tile(u, v);
+                    assert!(map.is_passable(x, y), "{ramp:?} lane {v} row {u}");
+                    assert_eq!(map.slope(x, y), Some(1), "{ramp:?} lane {v} row {u}");
+                    let uphill = top - u8::try_from(u).expect("short");
+                    let corners = map.tile_corners(x, y).expect("on the map");
+                    assert_eq!(corners.iter().filter(|&&h| h == uphill).count(), 2);
+                    assert_eq!(corners.iter().filter(|&&h| h == uphill - 1).count(), 2);
+                }
+            }
+        }
+
+        // Regions: every walkable tile lies in one region, apart from the closed ones.
+        let regions = walkable_regions(map);
+        let main = regions.iter().map(|region| region.len()).max().unwrap_or(0);
+        let mut open = 0;
+        for region in &regions {
+            let first = region
+                .iter()
+                .min_by_key(|&&(x, y)| (y, x))
+                .expect("non-empty");
+            if !report.closed.contains(first) {
+                open += 1;
+                assert_eq!(region.len(), main, "only the largest region is open");
+            }
+        }
+        assert_eq!(open, usize::from(!regions.is_empty()), "{params:?}");
+        assert_eq!(regions.len(), report.closed.len() + open, "{params:?}");
+        assert!(report.closed.is_sorted_by_key(|&(x, y)| (y, x)));
+    }
+
+    /// The 4-connected regions of passable tiles, found by flood fill.
+    fn walkable_regions(map: &Map) -> Vec<Vec<(i32, i32)>> {
+        let width = map.width();
+        let index = |x: i32, y: i32| usize::try_from(y * width + x).expect("on the map");
+        let mut seen = vec![false; map.terrain_layer().len()];
+        let mut regions = Vec::new();
+        for (x, y) in tiles_of(map) {
+            if seen[index(x, y)] || !map.is_passable(x, y) {
+                continue;
+            }
+            seen[index(x, y)] = true;
+            let mut region = vec![(x, y)];
+            let mut next = 0;
+            while let Some(&(x, y)) = region.get(next) {
+                next += 1;
+                for (nx, ny) in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
+                    if map.is_passable(nx, ny) && !seen[index(nx, ny)] {
+                        seen[index(nx, ny)] = true;
+                        region.push((nx, ny));
+                    }
+                }
+            }
+            regions.push(region);
+        }
+        regions
+    }
+
+    /// 64-bit FNV-1a over the map's size and all three layers.
     fn fingerprint(map: &Map) -> u64 {
         let size = [map.width(), map.height()].map(i32::to_le_bytes);
         let terrain = map.terrain_layer().iter().map(|&t| t as u8);
@@ -725,6 +870,7 @@ mod tests {
             .flatten()
             .chain(terrain)
             .chain(ore)
+            .chain(map.height_layer().iter().copied())
             .fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
                 (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
             })
@@ -1170,11 +1316,95 @@ mod tests {
     fn generated_maps_match_frozen_fingerprints() {
         let mixed = with_mix(params(77, 31, 0xdead_beef), (12, 6, 30, 20));
         for (params, expected) in [
-            (MapGenParams::default(), 1_508_679_475_215_226_509),
-            (mixed, 15_632_581_141_680_142_117),
+            (MapGenParams::default(), 13_141_730_537_267_684_879),
+            (mixed, 6_726_694_778_382_111_589),
         ] {
             assert_eq!(fingerprint(&generate(&params)), expected, "{params:?}");
         }
+    }
+
+    #[test]
+    fn plateaus_have_cliffs_and_ramps() {
+        for seed in 0..8 {
+            let params = params(128, 128, seed);
+            let (map, report) = generate_with_report(&params);
+            let regions = walkable_regions(&map);
+            let walkable: usize = regions.iter().map(Vec::len).sum();
+            let mut cliffs = 0;
+            let mut plateau = 0;
+            for (x, y) in tiles_of(&map) {
+                let corners = map.tile_corners(x, y).expect("on the map");
+                if map.slope(x, y) > Some(Map::MAX_WALK_SLOPE) {
+                    cliffs += 1;
+                }
+                if map.is_buildable(x, y) && corners[0] == Map::STEPS_PER_LEVEL {
+                    plateau += 1;
+                }
+            }
+            // Raised rock: most of it is flat plateau top, with a cliff ring around.
+            assert!(plateau > 1500, "{plateau} {params:?}");
+            assert!((500..2000).contains(&cliffs), "{cliffs} {params:?}");
+            assert!(report.ramps.len() >= 3, "{report:?}");
+            // Closed regions are scraps, or ground walled in by mountains and the map edge:
+            // together a few percent of the walkable ground at most.
+            let closed: usize = regions
+                .iter()
+                .filter(|region| region.iter().any(|tile| report.closed.contains(tile)))
+                .map(Vec::len)
+                .sum();
+            assert!(
+                closed * 100 < 3 * walkable,
+                "{closed} of {walkable} {params:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn open_removes_specks_and_thin_strips() {
+        let grid = Grid {
+            width: 8,
+            height: 5,
+        };
+        let rows = [
+            "#.....##", //
+            "...###.#", //
+            "##.###..", //
+            "...###.#", //
+            ".......#",
+        ];
+        let mask: Vec<bool> = rows
+            .iter()
+            .flat_map(|row| row.bytes().map(|b| b == b'#'))
+            .collect();
+        let opened: Vec<String> = grid
+            .open(&mask)
+            .chunks(8)
+            .map(|row| row.iter().map(|&set| if set { '#' } else { '.' }).collect())
+            .collect();
+        // The 3×3 block survives; the speck, the 2-wide strip and the 1-wide column at the
+        // east edge go, although tiles beyond the edge count as set.
+        assert_eq!(
+            opened,
+            ["........", "...###..", "...###..", "...###..", "........"]
+        );
+
+        // A full map stays full: off-map tiles count as set while eroding.
+        let full = Grid {
+            width: 2,
+            height: 2,
+        };
+        assert_eq!(full.open(&[true; 4]), [true; 4]);
+    }
+
+    #[test]
+    fn heights_follow_the_seed() {
+        let a = generate(&params(64, 64, 7));
+        let b = generate(&params(64, 64, 8));
+        assert_ne!(a.height_layer(), b.height_layer());
+        assert_eq!(
+            a.height_layer(),
+            generate(&params(64, 64, 7)).height_layer()
+        );
     }
 
     /// Prints a few maps for eyeballing:
