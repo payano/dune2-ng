@@ -9,6 +9,7 @@ mod args;
 mod camera;
 mod display;
 mod noise;
+mod perf;
 mod screenshot;
 mod sim;
 mod terrain;

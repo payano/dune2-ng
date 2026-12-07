@@ -7,6 +7,7 @@
 use bevy::camera::RenderTarget;
 use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
+use bevy::render::view::NoIndirectDrawing;
 
 use crate::sim::{self, Sim};
 use crate::terrain::STEP_HEIGHT;
@@ -95,6 +96,10 @@ pub fn spawn(commands: &mut Commands, view: MapView, target: Option<RenderTarget
         }),
         view,
         view.transform(0.0),
+        // Bevy's GPU culling with indirect draws makes whole terrain chunks flicker on Mesa's
+        // Intel Vulkan driver (seen on Iris Xe under sway); culling on the CPU is reliable
+        // and costs nothing measurable with a few dozen large meshes.
+        NoIndirectDrawing,
     ));
     if let Some(target) = target {
         camera.insert(target);

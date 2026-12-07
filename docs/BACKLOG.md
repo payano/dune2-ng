@@ -31,7 +31,7 @@ strong sun shadows carry most of the look; units need larger faction-colour area
 | M1-12 | Fixed-timestep loop with accumulator and interpolated rendering | Motion smooth at 60/144 Hz | todo |
 | M1-13 | Selection: click, drag box, Shift adds; right-click → `Move` command with formation offsets. Uses the 3D picking of M1-25 | Units obey; selection visible (ring on the ground) | todo |
 | M1-14 | Game speed: pause (P), slower/faster (−/+) from 0.5× to 8× | Overlay shows speed; sim stays deterministic | todo |
-| M1-15 | Debug overlay (F1): FPS, tick, speed, seed, checksum, selection count; R = new random map | Visible and correct | todo |
+| M1-15 | Debug overlay (F1): FPS, tick, speed, seed, checksum, selection count; R = new random map | Visible and correct | in progress (FPS, average and worst frame time over the last second, top left, F3 toggles: `perf.rs`; the rest todo) |
 | M1-16 | Screenshot mode `--screenshot <path>` (renders N frames, saves PNG, exits) | Claude can verify visuals | done (ported to Bevy in M1-20: offscreen, no window) |
 | M1-17 | README: how to build, run and control the game | Present | todo |
 | M1-18 | **Look prototype** (Bevy, separate branch, throwaway code): a patch of generated map as 3D terrain with height, 2–3 low-poly units and a building made in code, sun with shadows, ambient occlusion, one explosion effect, RTS camera; screenshots from overview and close up | The owner has seen the screenshots and confirmed or changed art style, height in play and camera rotation; PLAN.md open decisions updated | done (branch `look-prototype`; all three confirmed) |
