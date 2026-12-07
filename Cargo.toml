@@ -9,10 +9,11 @@ publish = false
 
 [workspace.dependencies]
 game-core = { path = "crates/game-core" }
-macroquad = "0.4.16"
-# PNG encoding for screenshots. Same version and features macroquad already pulls in,
-# so this adds no crates to the build.
-image = { version = "0.24", default-features = false, features = ["png"] }
+# Pinned exactly: Bevy changes its API every release, so upgrades are a deliberate backlog item.
+# Only the 3D renderer and UI: no bevy_audio (audio will use kira), no 2D sprites.
+bevy = { version = "=0.20.1", default-features = false, features = ["3d", "ui"] }
+# PNG encoding for screenshots: the version and feature Bevy already uses, so no extra crates.
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -23,7 +24,7 @@ unused_qualifications = "warn"
 [workspace.lints.clippy]
 dbg_macro = "warn"
 
-# Own code stays debuggable; dependencies (macroquad, image decoding, ...) are optimised
+# Own code stays debuggable; dependencies (Bevy, wgpu, image decoding, ...) are optimised
 # so debug builds still run at a playable frame rate. Dependencies build once and are cached.
 [profile.dev]
 opt-level = 1

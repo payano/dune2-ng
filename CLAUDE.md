@@ -18,7 +18,7 @@ Prefer solutions Claude can verify itself (tests, headless runs, screenshots) ov
 crates/game-core/    deterministic simulation (NO engine, NO floats, NO I/O)
 crates/game-data/    data formats + loading (units, maps, missions; serde/RON)
 crates/game-net/     lockstep networking (later)
-crates/game-client/  Bevy 3D frontend (Macroquad 2D until M1-20): render, input, UI, audio, editor → the executable
+crates/game-client/  Bevy 3D frontend: render, input, UI, audio, editor → the executable
 assets/              models (glTF, later), textures, audio, maps, missions, data files
 docs/
 ```
@@ -27,7 +27,9 @@ docs/
 - Run: `cargo run --release -p game-client` (fullscreen; `-- --windowed` for a window)
 - Test: `cargo test --workspace`
 - Lint: `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all`
-- Screenshot for verification: `cargo run -p game-client -- --windowed --screenshot <path>`, then view the PNG
+- Screenshot for verification: `cargo run -p game-client -- --screenshot <path> [--zoom <dist>] [--center <x,y>]`,
+  then view the PNG. Renders offscreen (no window); in a shell without GPU access it falls back to llvmpipe
+  (slow start, ~30 s, but correct)
 
 ## Hard rules: determinism (lockstep multiplayer depends on this)
 Everything in `game-core` must produce bit-identical results on every machine, OS and build.

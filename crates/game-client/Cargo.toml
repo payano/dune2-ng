@@ -1,13 +1,13 @@
 [package]
 name = "game-client"
-description = "Macroquad frontend and game executable."
+description = "Bevy frontend and game executable."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
 [dependencies]
 game-core.workspace = true
-macroquad.workspace = true
+bevy.workspace = true
 image.workspace = true
 
 [lints]

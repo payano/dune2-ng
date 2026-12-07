@@ -94,7 +94,7 @@ voices; polish the interface; balance; packaging for Linux, Windows, macOS.
 | Art style | Look prototype (M1-18) | **Decided:** stylized low-poly made in code as the proof of concept; load higher-poly models later |
 | How much height matters in play | Look prototype (M1-18) | **Decided:** level B (see the table above) |
 | Camera rotation | Look prototype (M1-18) | **Decided:** free rotation, with a key to reset to north |
-| Bevy version | M1-20 | Latest stable at port time; pinned, upgraded deliberately |
+| Bevy version | M1-20 | **Decided:** 0.20.1, pinned (`=0.20.1`); upgraded deliberately |
 | Map size limits | M2 (pathfinding design) | Default 128×128, max ~256×256 |
 | Data triggers vs. Rhai scripting | M6 | Start with data triggers |
 | How characters appear in cutscenes | M6 (format), M8 (art) | Proposed: portraits in dialogue boxes; no animated human figures at first |

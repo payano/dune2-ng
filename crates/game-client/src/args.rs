@@ -8,25 +8,25 @@ use std::ffi::OsString;
 use std::fmt;
 use std::path::PathBuf;
 
-use crate::camera::Zoom;
+use crate::camera::{DEFAULT_DISTANCE, MAX_DISTANCE, MIN_DISTANCE};
 
 /// Frames rendered before a screenshot is captured, unless `--frames` says otherwise.
-/// More than one so the window manager has mapped and sized the window before the capture.
+/// More than one so shadows and other effects that build up over frames have settled.
 pub const DEFAULT_SCREENSHOT_FRAMES: u32 = 10;
 
 /// What the command line asks for.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     Run(Mode),
     Help,
 }
 
 /// How the client runs.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Mode {
     /// Normal interactive play.
     Play { fullscreen: bool, view: View },
-    /// Render `frames` frames in a fixed-size window, save the last one as a PNG and exit.
+    /// Render `frames` frames offscreen at a fixed size, save the last one as a PNG and exit.
     Screenshot {
         path: PathBuf,
         frames: u32,
@@ -34,11 +34,11 @@ pub enum Mode {
     },
 }
 
-/// Where the camera starts. `None` means the default: the zoom for the screen's dpi, and the
-/// map centre.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// Where the camera starts. `None` means the default: [`DEFAULT_DISTANCE`] from the map centre.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct View {
-    pub zoom: Option<Zoom>,
+    /// Camera distance from its focus, in tiles.
+    pub distance: Option<f32>,
     /// Tile to centre on.
     pub center: Option<(i32, i32)>,
 }
@@ -65,7 +65,10 @@ impl fmt::Display for ArgError {
             }
             Self::FramesWithoutScreenshot => write!(f, "--frames only applies to --screenshot"),
             Self::InvalidZoom(value) => {
-                write!(f, "--zoom must be one of {}, got '{value}'", zoom_choices())
+                write!(
+                    f,
+                    "--zoom must be a distance from {MIN_DISTANCE} to {MAX_DISTANCE} tiles, got '{value}'"
+                )
             }
             Self::InvalidCenter(value) => {
                 write!(f, "--center must be two integers like 40,12, got '{value}'")
@@ -85,31 +88,23 @@ Usage: {bin} [OPTIONS]
 
 Options:
   --windowed            Start in a window instead of fullscreen
-  --screenshot <PATH>   Render a fixed-size window, save the frame as PNG to PATH and exit
-                        (implies --windowed)
+  --screenshot <PATH>   Render {width}x{height} offscreen (no window), save it as PNG to PATH
+                        and exit
   --frames <N>          Frames to render before the screenshot (default {DEFAULT_SCREENSHOT_FRAMES})
-  --zoom <SCALE>        Start at SCALE screen pixels per art pixel, one of {zooms}
-                        (default: 2 on normal-dpi screens)
-  --center <X,Y>        Start centred on tile X,Y (default: the map centre)
+  --zoom <DIST>         Start with the camera DIST tiles from the point it looks at,
+                        {MIN_DISTANCE} to {MAX_DISTANCE} (default {DEFAULT_DISTANCE})
+  --center <X,Y>        Start looking at tile X,Y (default: the map centre)
   -h, --help            Show this help
 
 Keys:
-  WASD, arrow keys      Scroll (in fullscreen also: cursor at a screen edge)
-  Middle mouse drag     Move the map
-  Mouse wheel           Zoom toward the cursor
+  WASD, arrow keys      Scroll
+  Mouse wheel           Zoom
   F11, Alt+Enter        Toggle fullscreen
   Esc                   Quit
 ",
-        zooms = zoom_choices(),
+        width = crate::screenshot::WIDTH,
+        height = crate::screenshot::HEIGHT,
     )
-}
-
-/// The `--zoom` values, comma-separated.
-fn zoom_choices() -> String {
-    Zoom::all()
-        .map(|zoom| zoom.art_scale().to_string())
-        .collect::<Vec<_>>()
-        .join(", ")
 }
 
 /// Parses the arguments that follow the program name.
@@ -137,7 +132,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
             Some("--zoom") => {
                 const FLAG: &str = "--zoom";
                 let zoom = parse_zoom(value(&mut args, FLAG)?)?;
-                set_once(&mut view.zoom, zoom, FLAG)?;
+                set_once(&mut view.distance, zoom, FLAG)?;
             }
             Some("--center") => {
                 const FLAG: &str = "--center";
@@ -190,11 +185,11 @@ fn parse_frames(value: OsString) -> Result<u32, ArgError> {
         .ok_or_else(|| ArgError::InvalidFrames(value.to_string_lossy().into_owned()))
 }
 
-fn parse_zoom(value: OsString) -> Result<Zoom, ArgError> {
+fn parse_zoom(value: OsString) -> Result<f32, ArgError> {
     value
         .to_str()
         .and_then(|s| s.parse::<f32>().ok())
-        .and_then(Zoom::from_art_scale)
+        .filter(|d| (MIN_DISTANCE..=MAX_DISTANCE).contains(d))
         .ok_or_else(|| ArgError::InvalidZoom(value.to_string_lossy().into_owned()))
 }
 
@@ -371,17 +366,17 @@ mod tests {
         ] {
             assert!(text.contains(option), "usage is missing {option}");
         }
-        assert!(text.contains("0.25, 0.5, 1, 2, 3, 4, 6"), "{text}");
+        assert!(text.contains("5 to 150 (default 40)"), "{text}");
     }
 
     #[test]
     fn view_options_apply_to_both_modes() {
         let view = View {
-            zoom: Zoom::from_art_scale(0.25),
+            distance: Some(12.5),
             center: Some((40, -3)),
         };
         assert_eq!(
-            run(&["--zoom", "0.25", "--center", "40,-3"]),
+            run(&["--zoom", "12.5", "--center", "40,-3"]),
             Mode::Play {
                 fullscreen: true,
                 view
@@ -394,7 +389,7 @@ mod tests {
                 "--screenshot",
                 "a.png",
                 "--zoom",
-                "0.25"
+                "12.5"
             ]),
             Mode::Screenshot {
                 path: PathBuf::from("a.png"),
@@ -402,16 +397,16 @@ mod tests {
                 view
             }
         );
-        let Mode::Play { view, .. } = run(&["--zoom", "6"]) else {
+        let Mode::Play { view, .. } = run(&["--zoom", "150"]) else {
             panic!("expected Play");
         };
-        assert_eq!(view.zoom.map(Zoom::px_per_tile), Some(96));
+        assert_eq!(view.distance, Some(150.0));
         assert_eq!(view.center, None);
     }
 
     #[test]
-    fn zoom_must_be_a_zoom_step() {
-        for bad in ["1.5", "0", "8", "two", "NaN"] {
+    fn zoom_must_be_a_distance_in_range() {
+        for bad in ["4.9", "0", "-10", "150.5", "two", "NaN", "inf"] {
             assert_eq!(
                 parse_strs(&["--zoom", bad]),
                 Err(ArgError::InvalidZoom(bad.into())),
@@ -419,7 +414,7 @@ mod tests {
             );
         }
         let message = ArgError::InvalidZoom("8".into()).to_string();
-        assert!(message.contains("0.25, 0.5, 1, 2, 3, 4, 6"), "{message}");
+        assert!(message.contains("from 5 to 150 tiles"), "{message}");
     }
 
     #[test]
@@ -436,7 +431,7 @@ mod tests {
     #[test]
     fn repeated_view_options_are_rejected() {
         assert_eq!(
-            parse_strs(&["--zoom", "1", "--zoom", "2"]),
+            parse_strs(&["--zoom", "10", "--zoom", "20"]),
             Err(ArgError::Repeated("--zoom"))
         );
         assert_eq!(

@@ -61,7 +61,7 @@ world.checksum()       // u64 over all state, for desync detection and tests
 - AI players produce `Command`s through the same path as humans.
 - Mission triggers run inside `step`, so they stay deterministic.
 
-## Client (`crates/game-client`) after the switch to Bevy (target)
+## Client (`crates/game-client`) on Bevy (target)
 Bevy's ECS is a **client-side view** of the simulation. It never holds game state:
 - The sim `World` lives in a Bevy resource. A fixed-tick system feeds it the queued `Command`s and calls `step`.
 - Sync systems mirror sim units and buildings into render entities (spawned, moved, despawned by sim id), with
@@ -74,24 +74,23 @@ works headless), `camera` (pure RTS camera maths, tested) + `camera_control` (in
 mesh and terrain material), `models` (low-poly model kit made in code), `picking` (mouse ray → terrain and units),
 `sim_sync`, `selection`, `hud`, `effects`, `audio`, `debug`.
 
-## Client modules today (Macroquad, 2D; replaced in M1-20) (`crates/game-client/src`)
-- `main.rs`: parses arguments once, builds the window config, hands control to `app`.
-- `args.rs`: CLI (`--windowed`, `--screenshot <path> [--frames <n>]`, `--zoom <scale>`, `--center <x,y>`,
-  `--help`); exit 64 on bad usage. `--zoom`/`--center` set the starting view, so screenshots can show any spot.
-- `display.rs`: window config per mode; fullscreen toggle (F11 / Alt+Enter).
-- `app.rs`: play loop and screenshot loop; builds the map, its `MapView` and the camera; `draw_frame()` is where
-  rendering plugs in.
-- `screenshot.rs`: framebuffer → upright opaque PNG, with real errors instead of panics.
-- `camera.rs`: pure camera maths (no macroquad calls): zoom steps, world↔screen transforms, zoom toward a point,
-  drag, scroll, clamping/centring, resize. Screen units are physical pixels; every zoom step is a whole number of
-  pixels per tile and the map offset is rounded to whole pixels, so pixel art does not shimmer.
-- `camera_control.rs`: thin input layer onto the camera: WASD/arrows and edge scroll (fullscreen, focused only)
-  at a fixed screen speed, middle-drag, wheel zoom toward the cursor with platform-independent wheel stepping.
-- `terrain_art.rs`: pure, deterministic placeholder pixel art (16 px per tile): per-terrain textures, organic
-  borders, raised-terrain relief, ore crystals; bakes any tile rectangle plus half/quarter-size copies, in parallel.
-- `noise.rs`: coordinate hash, value noise and Voronoi cells used by the art.
-- `map_view.rs`: the map baked into 64×64-tile chunks (1024² textures, nearest filtering), re-bake of changed
-  areas, drawing of visible chunks at the level that matches the zoom.
+## Client modules today (`crates/game-client/src`)
+- `main.rs`: parses arguments before Bevy starts, builds the app, maps `AppExit` to the process exit code.
+- `args.rs`: CLI (`--windowed`, `--screenshot <path> [--frames <n>]`, `--zoom <distance>`, `--center <x,y>`,
+  `--help`); exit 64 on bad usage. `--zoom`/`--center` set the camera's starting distance (tiles) and focus tile.
+- `app.rs`: builds the Bevy app per mode (play: winit window; screenshot: no window, `WinitPlugin` disabled,
+  schedule runner); generates the map, inserts the `Sim`, spawns terrain, camera and a basic sun.
+- `sim.rs`: `Sim` resource holding the `game-core` `World` (read-only to everyone else), `PendingCommands`, and
+  the `FixedUpdate` system that calls `step` at 20 Hz. `ground_steps` asks the sim for the ground height under a
+  float point (input-side float → fixed conversion).
+- `display.rs`: window plugin per mode (borderless fullscreen or 1600×900 logical), F11 / Alt+Enter toggle, Esc.
+- `camera.rs`: basic map camera (focus, distance, pitch that steepens with distance) with pure tested maths;
+  WASD/arrows pan and wheel zoom. The starting point for M1-22.
+- `terrain.rs`: placeholder terrain: one flat-shaded mesh, a quad per tile on its corner heights, vertex colours
+  by terrain (0.9 units per plateau level, as in the look prototype). Replaced by M1-21.
+- `screenshot.rs`: renders into an offscreen 1600×900 image, waits until the render world has no pipelines
+  compiling, then `--frames` more frames, captures with Bevy's `Screenshot`, writes an opaque PNG and exits
+  (code 1 with a message on failure or after a 300 s timeout). Works without a display server.
 
 ## Game loop (client)
 ```
@@ -213,7 +212,7 @@ camera, actors that exist only for show, effects and text are client-only.
 | Area | Choice | Notes |
 |---|---|---|
 | Language | **Rust** (stable, 2024 edition) | Cargo workspace |
-| Window, rendering, input | **Bevy** (latest stable at port time, pinned) | 3D renderer on wgpu (Vulkan/Metal/DX12); replaces Macroquad 0.4 in M1-20 |
+| Window, rendering, input | **Bevy 0.20.1** (pinned; features `3d` + `ui`) | 3D renderer on wgpu (Vulkan/Metal/DX12); replaced Macroquad 0.4 in M1-20 |
 | Particles | **bevy_hanabi** (GPU particles) | Check it matches the pinned Bevy version |
 | Editor, debug and tweak panels | **egui** via **bevy_egui** | Version must match Bevy |
 | Game UI (heads-up interface, menus) | Bevy UI | Minimal modern RTS interface |

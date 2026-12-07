@@ -1,89 +1,106 @@
-//! The frame loop for each run mode.
+//! Builds the Bevy app for each run mode.
 
-use std::path::Path;
+use std::time::Duration;
 
-use game_core::Map;
+use bevy::app::ScheduleRunnerPlugin;
+use bevy::light::CascadeShadowConfigBuilder;
+use bevy::prelude::*;
+use bevy::winit::WinitPlugin;
+use game_core::World;
 use game_core::mapgen::{self, MapGenParams};
-use macroquad::prelude::*;
 
 use crate::args::{Mode, View};
-use crate::camera::{Camera, Zoom};
-use crate::camera_control::{self, CameraControl};
-use crate::display::Display;
-use crate::map_view::MapView;
-use crate::screenshot;
+use crate::camera::{self, DEFAULT_DISTANCE, MapView};
+use crate::display;
+use crate::screenshot::{ScreenshotPlugin, ScreenshotTarget};
+use crate::sim::{Sim, SimPlugin};
+use crate::terrain;
 
-/// Shown around the map where it does not fill the screen.
-const BACKGROUND: Color = Color::new(0.06, 0.05, 0.05, 1.0);
+/// Seed of the simulation's random generator until scenarios choose one.
+const WORLD_SEED: u64 = 0;
 
-pub async fn run(mode: Mode) {
-    let map = mapgen::generate(&MapGenParams::default());
-    match mode {
-        Mode::Play { fullscreen, view } => play(&map, fullscreen, view).await,
+/// Sky colour behind the map until M1-23 brings a real sky.
+const SKY: Color = Color::srgb(0.72, 0.62, 0.50);
+
+pub fn build(mode: Mode) -> App {
+    let mut app = App::new();
+    let view = match mode {
+        Mode::Play { fullscreen, view } => {
+            app.add_plugins(DefaultPlugins.set(display::window_plugin(fullscreen)))
+                .add_systems(
+                    Update,
+                    (display::toggle_fullscreen, display::quit_on_escape),
+                )
+                .add_systems(Update, camera::control.before(camera::apply));
+            view
+        }
         Mode::Screenshot { path, frames, view } => {
-            take_screenshot(&map, &path, frames, view).await;
+            app.add_plugins((
+                DefaultPlugins
+                    .set(display::headless_window_plugin())
+                    // Needs a display server; the schedule runner drives the app instead.
+                    .disable::<WinitPlugin>(),
+                ScheduleRunnerPlugin::run_loop(Duration::ZERO),
+            ))
+            .add_plugins(ScreenshotPlugin { path, frames });
+            view
         }
-    }
+    };
+
+    let map = mapgen::generate(&MapGenParams::default());
+    app.add_plugins(SimPlugin)
+        .insert_resource(Sim::new(World::new(map, WORLD_SEED)))
+        .insert_resource(StartView(view))
+        .insert_resource(ClearColor(SKY))
+        .insert_resource(GlobalAmbientLight {
+            color: Color::srgb(0.85, 0.9, 1.0),
+            brightness: 380.0,
+            ..default()
+        })
+        .add_systems(Startup, (terrain::spawn, spawn_camera, spawn_sun))
+        .add_systems(Update, camera::apply);
+    app
 }
 
-async fn play(map: &Map, fullscreen: bool, view: View) {
-    let mut display = Display::new(fullscreen);
-    let map_view = MapView::new(map);
-    let mut camera = initial_camera(map, view);
-    let mut control = CameraControl::new();
-    loop {
-        if is_key_pressed(KeyCode::Escape) {
-            return;
-        }
-        display.handle_input();
-        control.update(&mut camera, display.is_fullscreen());
-        draw_frame(&map_view, &camera);
-        next_frame().await;
-    }
-}
+#[derive(Resource)]
+struct StartView(View);
 
-/// Renders `frames` frames (at least 1) and saves the last one.
-async fn take_screenshot(map: &Map, path: &Path, frames: u32, view: View) {
-    let map_view = MapView::new(map);
-    let mut camera = initial_camera(map, view);
-    for _ in 1..frames {
-        camera_control::sync_viewport(&mut camera);
-        draw_frame(&map_view, &camera);
-        next_frame().await;
-    }
-    camera_control::sync_viewport(&mut camera);
-    draw_frame(&map_view, &camera);
-    match screenshot::capture(path) {
-        Ok((width, height)) => {
-            println!("saved {width}x{height} screenshot to {}", path.display());
-        }
-        Err(err) => {
-            eprintln!("error: {err}");
-            // Exiting here is the only portable way to report failure: on macOS the event
-            // loop never hands control back to `main`.
-            std::process::exit(1);
-        }
-    }
-}
-
-fn initial_camera(map: &Map, view: View) -> Camera {
-    let map_size = vec2(map.width() as f32, map.height() as f32);
-    let zoom = view
-        .zoom
-        .unwrap_or_else(|| Zoom::default_for(screen_dpi_scale()));
-    let focus = view.center.map_or(map_size / 2.0, |(x, y)| {
-        vec2(x as f32 + 0.5, y as f32 + 0.5)
+fn spawn_camera(
+    mut commands: Commands,
+    sim: Res<Sim>,
+    start: Res<StartView>,
+    offscreen: Option<Res<ScreenshotTarget>>,
+) {
+    let map = sim.world().map();
+    let map_size = Vec2::new(map.width() as f32, map.height() as f32);
+    let focus = start.0.center.map_or(map_size / 2.0, |(x, y)| {
+        Vec2::new(x as f32 + 0.5, y as f32 + 0.5)
     });
-    Camera::new(
-        map_size,
-        camera_control::physical_screen_size(),
-        zoom,
-        focus,
-    )
+    let distance = start.0.distance.unwrap_or(DEFAULT_DISTANCE);
+    let view = MapView::new(map_size, focus, distance);
+    camera::spawn(
+        &mut commands,
+        view,
+        offscreen.map(|target| target.render_target()),
+    );
 }
 
-/// Draws one frame of whatever the client currently shows.
-fn draw_frame(map_view: &MapView, camera: &Camera) {
-    clear_background(BACKGROUND);
-    map_view.draw(camera);
+/// Low-ish sun from the south-west so cliffs cast readable shadows (refined in M1-23).
+fn spawn_sun(mut commands: Commands) {
+    commands.spawn((
+        DirectionalLight {
+            color: Color::srgb(1.0, 0.94, 0.84),
+            illuminance: 11_000.0,
+            shadow_maps_enabled: true,
+            ..default()
+        },
+        Transform::default().looking_at(Vec3::new(0.55, -0.62, -0.55), Vec3::Y),
+        CascadeShadowConfigBuilder {
+            num_cascades: 4,
+            first_cascade_far_bound: 15.0,
+            maximum_distance: 250.0,
+            ..default()
+        }
+        .build(),
+    ));
 }

@@ -1,22 +1,25 @@
 //! The game executable: window, input, rendering and audio around the `game-core` simulation.
 
+// Bevy system parameters (`Res<T>`, `Query<..>`, `Commands`) are written without their
+// lifetimes everywhere in Bevy code; spelling out `'_` on each would only add noise.
+#![allow(elided_lifetimes_in_paths)]
+
 mod app;
 mod args;
 mod camera;
-mod camera_control;
 mod display;
-mod map_view;
-mod noise;
 mod screenshot;
-mod terrain_art;
+mod sim;
+mod terrain;
 
 use std::process::ExitCode;
+
+use bevy::app::AppExit;
 
 /// Exit code for invalid command-line arguments (BSD `EX_USAGE`).
 const EXIT_USAGE: u8 = 64;
 
-/// What `#[macroquad::main]` would generate, plus argument handling: the arguments decide
-/// how the window is created, so they are parsed before it exists.
+/// Arguments are parsed before Bevy starts: they decide which plugins and window it gets.
 fn main() -> ExitCode {
     let mode = match args::parse(std::env::args_os().skip(1)) {
         Ok(args::Command::Run(mode)) => mode,
@@ -29,6 +32,8 @@ fn main() -> ExitCode {
             return ExitCode::from(EXIT_USAGE);
         }
     };
-    macroquad::Window::from_config(display::conf(&mode), app::run(mode));
-    ExitCode::SUCCESS
+    match app::build(mode).run() {
+        AppExit::Success => ExitCode::SUCCESS,
+        AppExit::Error(code) => ExitCode::from(code.get()),
+    }
 }
