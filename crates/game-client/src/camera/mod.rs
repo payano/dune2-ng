@@ -77,7 +77,8 @@ pub fn spawn(commands: &mut Commands, view: MapView, target: Option<RenderTarget
         Smaa::default(),
     ));
     if let Some(target) = target {
-        camera.insert(target);
+        // UI goes to a window's camera by default; an offscreen camera must ask for it.
+        camera.insert((target, IsDefaultUiCamera));
     }
 }
 

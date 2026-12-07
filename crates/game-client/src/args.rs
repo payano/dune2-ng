@@ -52,6 +52,9 @@ pub struct View {
     /// Screenshot mode only: pick at this pixel (x, y from the top left) as if the cursor
     /// were there, mark the pick in the image and log it.
     pub pick: Option<(f32, f32)>,
+    /// Screenshot mode only: select the units inside this box (pixels: x0, y0, x1, y1) as
+    /// if it had been dragged, and draw the box.
+    pub select: Option<[f32; 4]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +71,8 @@ pub enum ArgError {
     InvalidTerrainLevel(String),
     InvalidPick(String),
     PickWithoutScreenshot,
+    InvalidSelect(String),
+    SelectWithoutScreenshot,
 }
 
 impl fmt::Display for ArgError {
@@ -109,6 +114,17 @@ impl fmt::Display for ArgError {
                 )
             }
             Self::PickWithoutScreenshot => write!(f, "--pick only applies to --screenshot"),
+            Self::InvalidSelect(value) => {
+                write!(
+                    f,
+                    "--select must be two pixels like 600,300,1000,600 inside the {}x{} screenshot, got '{value}'",
+                    crate::screenshot::WIDTH,
+                    crate::screenshot::HEIGHT
+                )
+            }
+            Self::SelectWithoutScreenshot => {
+                write!(f, "--select only applies to --screenshot")
+            }
         }
     }
 }
@@ -138,16 +154,26 @@ Options:
                         of choosing by distance
   --pick <X,Y>          With --screenshot: pick at pixel X,Y as if the cursor were there,
                         mark the terrain point (yellow) or unit (magenta) hit and log it
+  --select <X0,Y0,X1,Y1>
+                        With --screenshot: select the units inside this pixel box as if it
+                        had been dragged, and draw the box
   -h, --help            Show this help
 
 Keys:
+  Left click            Select a unit (Shift: add or remove it); on the ground: select none
+  Left drag             Select the units in the box (Shift: add them)
+  Right click           Move the selected units there, in formation
+  P                     Pause and resume
+  - / +                 Game speed slower / faster, 0.5x to 8x (also on the keypad)
+  R                     Start over on a new random map
   WASD, arrow keys      Scroll (also: cursor at the screen edge)
   Middle drag           Grab and drag the map
   Mouse wheel           Zoom toward the cursor
   Q / E                 Turn the view left / right
   Alt+drag              Turn the view (left or middle button)
   Home                  Face north again
-  F3                    Show or hide frame times and terrain triangles
+  F3                    Show or hide the debug overlay: frame times, tick, speed, seed,
+                        checksum, selection, terrain triangles
   F4                    Debug: mark the terrain point or unit under the cursor
   F5 / F6 / F7          Debug: shadows / ore crystals / anti-aliasing on and off
   F8                    Debug: terrain detail auto, then forced to each level
@@ -210,6 +236,11 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
                 let pixel = parse_pick(value(&mut args, FLAG)?)?;
                 set_once(&mut view.pick, pixel, FLAG)?;
             }
+            Some("--select") => {
+                const FLAG: &str = "--select";
+                let rect = parse_select(value(&mut args, FLAG)?)?;
+                set_once(&mut view.select, rect, FLAG)?;
+            }
             _ => return Err(ArgError::Unknown(arg.to_string_lossy().into_owned())),
         }
     }
@@ -219,6 +250,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
     }
     if view.pick.is_some() && screenshot.is_none() {
         return Err(ArgError::PickWithoutScreenshot);
+    }
+    if view.select.is_some() && screenshot.is_none() {
+        return Err(ArgError::SelectWithoutScreenshot);
     }
     let mode = match (screenshot, frames) {
         (None, None) if bench => Mode::Bench {
@@ -303,6 +337,30 @@ fn parse_pick(value: OsString) -> Result<(f32, f32), ArgError> {
         .and_then(|(x, y)| Some((x.parse::<f32>().ok()?, y.parse::<f32>().ok()?)))
         .filter(|&(x, y)| (0.0..=size.0).contains(&x) && (0.0..=size.1).contains(&y))
         .ok_or_else(|| ArgError::InvalidPick(value.to_string_lossy().into_owned()))
+}
+
+/// Parses an `X0,Y0,X1,Y1` box of pixels inside the screenshot.
+#[expect(clippy::cast_precision_loss, reason = "screenshot sizes are small")]
+fn parse_select(value: OsString) -> Result<[f32; 4], ArgError> {
+    let size = [
+        crate::screenshot::WIDTH as f32,
+        crate::screenshot::HEIGHT as f32,
+    ];
+    value
+        .to_str()
+        .and_then(|s| {
+            let v: Vec<f32> = s
+                .split(',')
+                .map(|p| p.parse().ok())
+                .collect::<Option<_>>()?;
+            <[f32; 4]>::try_from(v).ok()
+        })
+        .filter(|r| {
+            r.iter()
+                .enumerate()
+                .all(|(i, &v)| (0.0..=size[i % 2]).contains(&v))
+        })
+        .ok_or_else(|| ArgError::InvalidSelect(value.to_string_lossy().into_owned()))
 }
 
 /// Parses `X,Y` tile coordinates. Any integers are accepted; the camera clamps to the map.
@@ -492,6 +550,7 @@ mod tests {
             yaw: None,
             terrain_level: None,
             pick: None,
+            select: None,
         };
         assert_eq!(
             run(&["--zoom", "12.5", "--center", "40,-3"]),
@@ -608,6 +667,27 @@ mod tests {
         assert_eq!(
             parse_strs(&["--bench", "--frames", "3"]),
             Err(ArgError::FramesWithoutScreenshot)
+        );
+    }
+
+    #[test]
+    fn select_is_a_box_inside_the_screenshot() {
+        let Mode::Screenshot { view, .. } =
+            run(&["--screenshot", "a.png", "--select", "700,300.5,900,500"])
+        else {
+            panic!("screenshot mode");
+        };
+        assert_eq!(view.select, Some([700.0, 300.5, 900.0, 500.0]));
+        for bad in ["1,2,3", "1,2,3,4,5", "0,0,1700,10", "a,b,c,d", "-1,0,1,1"] {
+            assert_eq!(
+                parse_strs(&["--screenshot", "a.png", "--select", bad]),
+                Err(ArgError::InvalidSelect(bad.into())),
+                "--select {bad}"
+            );
+        }
+        assert_eq!(
+            parse_strs(&["--select", "1,1,2,2"]),
+            Err(ArgError::SelectWithoutScreenshot)
         );
     }
 

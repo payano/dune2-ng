@@ -56,10 +56,15 @@ impl Plugin for PickingPlugin {
                 Update,
                 (update_pointer, (toggle_marker, place_marker, log_pick))
                     .chain()
+                    .in_set(PickingSet)
                     .after(camera::apply),
             );
     }
 }
+
+/// Updates [`Pointer`]; systems that read it run after this set.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PickingSet;
 
 /// The ground the simulation stands on, for [`Ground::hit`]: heights in world units.
 pub fn ground(world: &World) -> Ground<impl Fn(Vec2) -> f32 + '_> {
@@ -157,7 +162,6 @@ impl Picker<'_, '_> {
 
     /// The units whose bounds' centres show inside the screen rectangle with corners `a` and
     /// `b` (logical pixels, in any order), in no particular order. For the selection box.
-    #[expect(dead_code, reason = "for the selection box, which comes with M1-13")]
     pub fn box_select(&self, a: Vec2, b: Vec2) -> Vec<Entity> {
         let Some((eye, viewport)) = self.eye() else {
             return Vec::new();

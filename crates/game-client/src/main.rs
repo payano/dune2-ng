@@ -16,6 +16,7 @@ mod perf;
 mod picking;
 mod scenario;
 mod screenshot;
+mod selection;
 mod sim;
 mod terrain;
 mod units;
