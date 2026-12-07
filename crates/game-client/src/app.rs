@@ -15,6 +15,7 @@ use crate::bench::BenchPlugin;
 use crate::camera::{self, DEFAULT_DISTANCE, MAX_DISTANCE, MapView};
 use crate::diag::DiagPlugin;
 use crate::display;
+use crate::models::ModelsPlugin;
 use crate::perf::PerfOverlayPlugin;
 use crate::screenshot::{ScreenshotPlugin, ScreenshotTarget};
 use crate::sim::{Sim, SimPlugin};
@@ -79,7 +80,7 @@ pub fn build(mode: Mode) -> App {
             brightness: 380.0,
             ..default()
         })
-        .add_plugins(terrain::TerrainPlugin)
+        .add_plugins((terrain::TerrainPlugin, ModelsPlugin))
         .add_systems(Startup, (spawn_camera, spawn_sun))
         .add_systems(Update, camera::apply);
     app

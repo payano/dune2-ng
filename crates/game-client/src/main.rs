@@ -10,6 +10,7 @@ mod bench;
 mod camera;
 mod diag;
 mod display;
+mod models;
 mod noise;
 mod perf;
 mod screenshot;
