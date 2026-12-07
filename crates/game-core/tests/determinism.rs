@@ -160,9 +160,9 @@ fn the_script_exercises_the_rules() {
     assert!(unknown_ids > 10, "{unknown_ids}");
     assert!(busy_ticks > 100, "{busy_ticks}");
 
-    // Units keep moving through the whole run; some arrive, others stop against an obstacle.
+    // Units keep moving through the whole run; most arrive, others stop short in a crowd.
     let (mut world, _) = scenario.build();
-    let (mut moving_ticks, mut arrived, mut _short) = (0, 0, 0);
+    let (mut moving_ticks, mut arrived, mut short) = (0, 0, 0);
     let (mut climbs, mut detours, mut carried_over, mut path_nodes) = (0, 0, 0, 0);
     let mut order_height = vec![None; world.units().len()];
     for commands in &log {
@@ -186,8 +186,8 @@ fn the_script_exercises_the_rules() {
                 if unit.pos == target {
                     arrived += 1;
                 } else {
-                    // Unreachable target: stopped on the nearest reachable tile.
-                    _short += 1;
+                    // Unreachable target, or stopped short in a crowd.
+                    short += 1;
                 }
                 // Arrived on another plateau level than the order was given on.
                 let level = Fx::from_int(i32::from(Map::STEPS_PER_LEVEL));
@@ -201,6 +201,7 @@ fn the_script_exercises_the_rules() {
     }
     assert!(moving_ticks > TICKS * 9 / 10, "{moving_ticks}");
     assert!(arrived > 20, "{arrived}");
+    assert!(short > 20, "{short}");
     // Paths lead up and down ramps and around obstacles.
     assert!(climbs > 10, "{climbs}");
     assert!(
@@ -276,8 +277,8 @@ fn checksum_trace_matches_frozen_value() {
     assert_eq!(trace.len(), TICKS);
     assert_eq!(
         trace.last().copied(),
-        Some(0x949c_bde7_e946_8e82),
+        Some(0x011a_496c_27d3_31fd),
         "final checksum"
     );
-    assert_eq!(fold(&trace), 0x90ad_8c8c_4172_b08d, "trace");
+    assert_eq!(fold(&trace), 0x246d_f55c_0330_76b3, "trace");
 }

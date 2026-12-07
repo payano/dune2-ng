@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 
 use crate::command::Command;
+use crate::crowd::{self, Grid};
 use crate::fx::{Fx, FxVec};
 use crate::map::Map;
 use crate::path::{self, Pathfinder};
@@ -41,7 +42,8 @@ pub struct Unit {
     pub prev_pos: FxVec,
     /// The destination of the unit's current order, or `None` when idle. Always on a passable
     /// tile. If it cannot be reached, the unit goes to the nearest reachable tile instead (the
-    /// last waypoint). Either way it becomes `None` when the unit stops.
+    /// last waypoint); in a crowd it may stop short. Either way it becomes `None` when the
+    /// unit stops.
     pub target: Option<FxVec>,
     /// The waypoints still ahead, next first, joined by straight lines; the last one is where
     /// the unit will stop (usually `target`). Empty when idle or waiting for a path. Drawing
@@ -49,12 +51,17 @@ pub struct Unit {
     pub path: Vec<FxVec>,
     /// Maximum distance moved per tick, in tiles. Non-negative.
     pub speed: Fx,
+    /// How close to its destination the unit may stop when the spot is crowded (see
+    /// [`crowd`]). Set by each order from the size of its group.
+    pub(crate) arrive_radius: Fx,
+    /// Consecutive ticks without progress near the destination (see [`crowd`]).
+    pub(crate) stall: u8,
 }
 
 /// The whole simulation state.
 ///
 /// Mutated only by [`World::step`] once play has started. Everything here is deterministic and
-/// is covered by [`World::checksum`].
+/// is covered by [`World::checksum`], except scratch buffers that are rebuilt before use.
 #[derive(Clone, Debug)]
 pub struct World {
     tick: u64,
@@ -71,6 +78,8 @@ pub struct World {
     pathfinder: Pathfinder,
     /// Node pops spent on paths during the last step.
     path_nodes: u32,
+    /// Scratch: units bucketed by tile.
+    grid: Grid,
 }
 
 impl World {
@@ -87,6 +96,7 @@ impl World {
             next_unit_id: 0,
             path_queue: VecDeque::new(),
             path_nodes: 0,
+            grid: Grid::default(),
         }
     }
 
@@ -118,6 +128,8 @@ impl World {
             target: None,
             path: Vec::new(),
             speed,
+            arrive_radius: Fx::ZERO,
+            stall: 0,
         });
         id
     }
@@ -174,11 +186,14 @@ impl World {
     ///    smoothed into waypoints ([`path::smooth`]) when it finishes. Short paths are ready in
     ///    the tick they are ordered, so most units start moving at once.
     /// 4. **Movement**, in id order: a moving unit walks along its waypoints by up to `speed`,
-    ///    turning at waypoints without losing distance. Reaching the last waypoint makes it
-    ///    idle. A unit with zero speed keeps its orders without moving, unless it already
-    ///    stands on its destination.
-    /// 5. Units whose move was blocked (see below) request a new path, in id order.
-    /// 6. Increments [`World::tick`].
+    ///    turning at waypoints without losing distance, unless it side-steps oncoming traffic
+    ///    this tick ([`crowd`]). Reaching the last waypoint makes it idle. A unit
+    ///    with zero speed keeps its orders without moving, unless it already stands on its
+    ///    destination.
+    /// 5. **Crowds**: units touching an idle unit at their destination stop; overlapping units
+    ///    are pushed apart; units jammed near their destination stop ([`crowd`]).
+    /// 6. Units whose move was blocked (see below) request a new path, in id order.
+    /// 7. Increments [`World::tick`].
     ///
     /// # Blocked moves
     /// A unit never enters an impassable tile ([`Map::is_passable`]: mountains and cliffs) or
@@ -199,12 +214,21 @@ impl World {
         }
         self.find_paths();
 
+        let before: Vec<_> = self.units.iter().map(crowd::remaining).collect();
+        self.grid.build(&self.map, &self.units);
+        let side_steps = crowd::avoidance(&self.units, &self.grid);
         let mut blocked = Vec::new();
-        for unit in &mut self.units {
-            if advance(&self.map, unit) {
+        for (unit, side_step) in self.units.iter_mut().zip(side_steps) {
+            if advance(&self.map, unit, side_step) {
                 blocked.push(unit.id);
             }
         }
+
+        self.grid.build(&self.map, &self.units);
+        crowd::arrive_on_contact(&mut self.units, &self.grid);
+        crowd::separate(&self.map, &mut self.units, &self.grid);
+        crowd::stop_stalled(&mut self.units, &before);
+
         for id in blocked {
             self.request_path(id);
         }
@@ -223,8 +247,8 @@ impl World {
     ///    over corners (`u8` per corner).
     /// 3. The next unit id (`u32`), then the unit count (`u64`).
     /// 4. Every unit in id order: id (`u32`), `pos` and `prev_pos` (x then y), `target` (`u8`
-    ///    `0` for `None`, or `1` followed by x and y), `speed`, then the waypoint count (`u64`)
-    ///    and each waypoint (x then y).
+    ///    `0` for `None`, or `1` followed by x and y), `speed`, the waypoint count (`u64`) and
+    ///    each waypoint (x then y), the arrival radius, then the stall count (`u8`).
     /// 5. The path queue: its length (`u64`) and each unit id (`u32`) from the front; then the
     ///    paused search (`u8` `0` for none, or `1` followed by its start, goal and node count
     ///    as `u32`); then the path nodes spent in the last step (`u32`).
@@ -273,10 +297,13 @@ impl World {
                     .collect();
                 ids.sort_unstable();
                 ids.dedup();
+                let arrive_radius = crowd::arrival_radius(ids.len());
                 for id in ids {
                     let unit = self.unit_mut(id).expect("filtered above");
                     unit.target = Some(*target);
                     unit.path.clear();
+                    unit.arrive_radius = arrive_radius;
+                    unit.stall = 0;
                     self.request_path(id);
                 }
             }
@@ -342,12 +369,24 @@ impl World {
     }
 }
 
-/// Moves `unit` one tick along its waypoints, if it has any (see [`World::step`]). Returns
-/// `true` if the move was blocked; the unit then stands at the stop point with its waypoints
-/// dropped.
-fn advance(map: &Map, unit: &mut Unit) -> bool {
-    if unit.path.is_empty() {
+/// Moves `unit` one tick along its waypoints, if it has any (see [`World::step`]), or one
+/// side step in direction `side_step` if that is given and clear. Returns `true` if the move
+/// was blocked; the unit then stands at the stop point with its waypoints dropped.
+fn advance(map: &Map, unit: &mut Unit, side_step: Option<FxVec>) -> bool {
+    crowd::skip_passed_waypoint(map, unit);
+    let Some(&next) = unit.path.first() else {
         return false;
+    };
+    if let Some(direction) = side_step
+        && (next - unit.pos).length() > unit.speed
+    {
+        let to = unit
+            .pos
+            .step_towards(unit.pos + direction * unit.speed, unit.speed);
+        if blocked_stop(map, unit.pos, to).is_none() && blocked_stop(map, to, next).is_none() {
+            unit.pos = to;
+            return false;
+        }
     }
     let mut budget = unit.speed;
     while let Some(&next) = unit.path.first() {
@@ -370,6 +409,7 @@ fn advance(map: &Map, unit: &mut Unit) -> bool {
     }
     if unit.path.is_empty() {
         unit.target = None;
+        unit.stall = 0;
     }
     false
 }
@@ -526,6 +566,8 @@ fn hash_unit(hash: &mut Fnv1a, unit: &Unit) {
     for &waypoint in &unit.path {
         hash.fx_vec(waypoint);
     }
+    hash.fx(unit.arrive_radius);
+    hash.u8(unit.stall);
 }
 
 /// The 64-bit FNV-1a hash of a byte stream, with helpers that feed values as little-endian
@@ -1312,6 +1354,8 @@ mod tests {
                     target: Some(raw_vec(half, TILE + half)),
                     path: vec![raw_vec(half, TILE + half)],
                     speed: Fx::from_raw(TILE / 4),
+                    arrive_radius: Fx::from_raw(45_875),
+                    stall: 0,
                 },
                 Unit {
                     id: UnitId(1),
@@ -1320,17 +1364,19 @@ mod tests {
                     target: None,
                     path: Vec::new(),
                     speed: Fx::from_raw(TILE / 10),
+                    arrive_radius: Fx::ZERO,
+                    stall: 0,
                 },
             ]
         );
-        assert_eq!(world.checksum(), 0x41ae_e573_8fe8_a6b2);
+        assert_eq!(world.checksum(), 0x9570_c7f0_47da_0622);
     }
 
     #[test]
     fn checksum_changes_when_any_piece_of_state_changes() {
         type Mutation = (&'static str, fn(&mut World));
         let base = small_scenario();
-        let mutations: [Mutation; 25] = [
+        let mutations: [Mutation; 27] = [
             ("tick", |w| w.tick += 1),
             ("rng", |w| {
                 w.rng.next_u32();
@@ -1360,6 +1406,8 @@ mod tests {
             ("waypoint dropped", |w| w.units[0].path.clear()),
             ("waypoint.x", |w| w.units[0].path[0].x += Fx::EPSILON),
             ("waypoint.y", |w| w.units[0].path[0].y += Fx::EPSILON),
+            ("arrive radius", |w| w.units[0].arrive_radius += Fx::EPSILON),
+            ("stall", |w| w.units[0].stall += 1),
             ("path queue", |w| w.path_queue.push_back(UnitId(1))),
             ("search", |w| {
                 assert!(w.pathfinder.begin((0, 0), (0, 1), &mut 1));

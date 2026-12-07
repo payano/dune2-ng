@@ -199,12 +199,29 @@ times, and `--record <dir>` writes a frame sequence that ffmpeg can turn into a 
 camera, actors that exist only for show, effects and text are client-only.
 
 ## Pathfinding
-- A* on the tile grid using typed costs (sand, dunes slower, rock, impassable mountains and buildings), plus
-  slope costs; cliffs block movement except at ramps.
-- Group moves: formation offsets; later **flow fields** when many units share a destination.
-- Time-sliced: a fixed node budget per tick keeps frame time stable and stays deterministic.
-- Later if maps grow large: hierarchical A* over map chunks.
-- Local avoidance: simple deterministic separation and yielding, no physics engine.
+Today (`game-core`):
+- `path.rs`: A* on the tile grid, 8 directions without cutting corners (the same rule movement uses), integer
+  costs: tile weights 2 (sand, rock), 3 (dunes), +1 per slope step (ramps), step cost `70 or 99 × (w_from +
+  w_to)`; octile heuristic, so paths are optimal. Cliffs are impassable tiles, so plateaus are reached only by
+  ramps. Binary heap ordered by f, then larger g, then tile index; generation-stamped per-tile buffers reused
+  between searches. Regions (4-connected) are labelled once per map: an unreachable goal is redirected to the
+  nearest reachable tile (ring scan within 20 tiles; else the explored tile nearest the goal). `smooth`
+  string-pulls the tile path into waypoints using the movement's own line check.
+- `World` (time slicing): a FIFO path queue of unit ids; each tick serves it with `PATH_NODES_PER_TICK` (4096)
+  node pops, pausing and resuming a search across ticks. A paused search is a pure function of map, start,
+  goal and pops so far, which the checksum hashes. Units wait in place for their path; most paths finish in the
+  tick they are ordered. A unit whose leg gets blocked (pushed off its line) requests a new path.
+- `crowd.rs`: separation (units are discs 0.7 tiles wide, pushed apart along the line between them, capped
+  per tick, never into impassable tiles or out of sight of their next waypoint), keep-right side steps for
+  oncoming units, waypoint skipping when the one after is in sight, and arrival rules for groups (stop on
+  touching an idle unit nearer the destination within a radius that grows with the group, or when stalled
+  near it; give up after 10 s stalled anywhere). Uses a per-tile bucket grid in id order; all rules read a
+  snapshot and are order-independent.
+
+Later:
+- Group moves: formation offsets; **flow fields** or one shared search when many units share a destination.
+- Hierarchical A* over map chunks if maps grow large; buildings as obstacles (rebuild the `Pathfinder` when
+  passability changes).
 
 ## Terrain height (core)
 - `Map` carries an integer height per tile corner (`u8` steps; one plateau level = `Map::STEPS_PER_LEVEL` = 4
