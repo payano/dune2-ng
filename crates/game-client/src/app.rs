@@ -13,7 +13,7 @@ use game_core::mapgen::{self, MapGenParams};
 use crate::args::{Mode, View};
 use crate::bench::BenchPlugin;
 use crate::camera::{self, DEFAULT_DISTANCE, MAX_DISTANCE, MapView};
-use crate::diag::DiagPlugin;
+use crate::diag::{DiagPlugin, Toggles};
 use crate::display;
 use crate::models::ModelsPlugin;
 use crate::perf::PerfOverlayPlugin;
@@ -63,7 +63,7 @@ pub fn build(mode: Mode) -> App {
                     .disable::<WinitPlugin>(),
                 ScheduleRunnerPlugin::run_loop(Duration::ZERO),
             ))
-            .add_plugins(ScreenshotPlugin { path, frames });
+            .add_plugins((ScreenshotPlugin { path, frames }, DiagPlugin));
             view
         }
     };
@@ -83,7 +83,7 @@ pub fn build(mode: Mode) -> App {
         })
         .add_plugins((terrain::TerrainPlugin, ModelsPlugin, PickingPlugin))
         .add_systems(Startup, (spawn_camera, spawn_sun))
-        .add_systems(Update, camera::apply);
+        .add_systems(Update, (camera::apply, fit_sun_cascades).chain());
     app
 }
 
@@ -124,18 +124,109 @@ fn spawn_sun(mut commands: Commands) {
             ..default()
         },
         Transform::default().looking_at(Vec3::new(0.55, -0.62, -0.55), Vec3::Y),
-        sun_cascades(false),
+        sun_cascades(true, DEFAULT_DISTANCE),
     ));
 }
 
-/// How the sun's shadow map is split by distance: 4 cascades, or 2 (`few`, a debug setting to
-/// measure what the near cascades cost).
-pub fn sun_cascades(few: bool) -> CascadeShadowConfig {
+/// How the sun's shadow map is split by distance from the camera.
+///
+/// `fitted` (the default): two cascades whose range follows the camera's `distance` from its
+/// focus, so the shadow map's detail goes where the view is. The first ends a little past the
+/// focus, so the near half of the screen (units, close cliffs) gets full detail; the second reaches
+/// the top of the screen: about 2.1 × `distance` in view depth at the closest pitch (38°, half the
+/// 45° field of view above the focus ray), less when the pitch steepens, plus a margin for
+/// plateaus. Zoomed out, units are a few pixels big, so the coarser texels don't show.
+///
+/// Not fitted: the earlier four fixed cascades out to 250 tiles, kept for `--bench` to compare.
+pub fn sun_cascades(fitted: bool, distance: f32) -> CascadeShadowConfig {
+    let (num_cascades, first_cascade_far_bound, maximum_distance) = if fitted {
+        (
+            2,
+            (distance * FIRST_CASCADE_PER_DISTANCE).max(MIN_FIRST_CASCADE),
+            (distance * SHADOW_RANGE_PER_DISTANCE).max(MIN_SHADOW_RANGE),
+        )
+    } else {
+        (4, 15.0, 250.0)
+    };
     CascadeShadowConfigBuilder {
-        num_cascades: if few { 2 } else { 4 },
-        first_cascade_far_bound: if few { 60.0 } else { 15.0 },
-        maximum_distance: 250.0,
+        num_cascades,
+        first_cascade_far_bound,
+        maximum_distance,
         ..default()
     }
     .build()
+}
+
+/// First cascade's far bound per tile of camera distance.
+const FIRST_CASCADE_PER_DISTANCE: f32 = 1.15;
+/// Shadow range per tile of camera distance.
+const SHADOW_RANGE_PER_DISTANCE: f32 = 3.0;
+/// Lower limits, so the closest zoom still has some range.
+const MIN_FIRST_CASCADE: f32 = 8.0;
+const MIN_SHADOW_RANGE: f32 = 30.0;
+/// Relative change of the camera distance that refits the cascades: small enough not to show
+/// as a jump in shadow detail, large enough not to rebuild them every frame of a zoom.
+const REFIT_STEP: f32 = 0.04;
+
+/// Keeps the sun's cascades fitted to the camera's distance (and to the cascade toggle).
+fn fit_sun_cascades(
+    toggles: Res<Toggles>,
+    camera: Single<&MapView>,
+    mut lights: Query<&mut CascadeShadowConfig, With<DirectionalLight>>,
+    mut fitted_to: Local<Option<(bool, f32)>>,
+) {
+    let distance = camera.0.current().distance;
+    let fitted = toggles.fitted_cascades;
+    if let Some((was_fitted, was_distance)) = *fitted_to
+        && was_fitted == fitted
+        && (!fitted || (distance / was_distance).ln().abs() < REFIT_STEP)
+    {
+        return;
+    }
+    *fitted_to = Some((fitted, distance));
+    for mut cascades in &mut lights {
+        *cascades = sun_cascades(fitted, distance);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fitted_cascades_follow_the_camera_distance() {
+        for distance in [20.0, 40.0, MAX_DISTANCE] {
+            let config = sun_cascades(true, distance);
+            assert_eq!(config.bounds.len(), 2);
+            // The first cascade covers the focus, the last reaches the top of the screen.
+            assert!(
+                config.bounds[0] > distance,
+                "{distance}: {:?}",
+                config.bounds
+            );
+            assert!(
+                config.bounds[1] >= 2.5 * distance,
+                "{distance}: {:?}",
+                config.bounds
+            );
+        }
+    }
+
+    #[test]
+    fn fitted_cascades_keep_a_minimum_range_up_close() {
+        let config = sun_cascades(true, 1.0);
+        assert_eq!(config.bounds, [MIN_FIRST_CASCADE, MIN_SHADOW_RANGE]);
+    }
+
+    #[test]
+    fn fixed_cascades_are_the_earlier_four() {
+        let config = sun_cascades(false, 10.0);
+        assert_eq!(config.bounds.len(), 4);
+        assert!(
+            (config.bounds[3] - 250.0).abs() < 0.01,
+            "{:?}",
+            config.bounds
+        );
+        assert_eq!(config.bounds, sun_cascades(false, MAX_DISTANCE).bounds);
+    }
 }

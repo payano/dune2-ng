@@ -38,28 +38,19 @@ struct Step {
 }
 
 /// The game's normal settings.
-const ALL_ON: Toggles = Toggles {
-    shadows: true,
-    ore: true,
-    smaa: true,
-    soft_shadows: true,
-    terrain_detail: true,
-    large_shadow_map: true,
-    all_cascades: true,
-    depth_prepass: false,
-};
+const DEFAULTS: Toggles = Toggles::DEFAULT;
 
 const STEPS: &[Step] = &[
     Step {
-        name: "everything on",
-        toggles: ALL_ON,
+        name: "defaults",
+        toggles: DEFAULTS,
         level: None,
     },
     Step {
         name: "shadows off",
         toggles: Toggles {
             shadows: false,
-            ..ALL_ON
+            ..DEFAULTS
         },
         level: None,
     },
@@ -67,57 +58,41 @@ const STEPS: &[Step] = &[
         name: "SMAA off",
         toggles: Toggles {
             smaa: false,
-            ..ALL_ON
+            ..DEFAULTS
         },
         level: None,
     },
     Step {
         name: "terrain coarsest",
-        toggles: ALL_ON,
+        toggles: DEFAULTS,
         level: Some(LEVELS - 1),
     },
     Step {
+        // The candidate for a low quality level (M1-23). (A depth prepass was measured too and
+        // cost more than it saved: +1.3 ms GPU at 1920×1080.)
         name: "hard shadow edges",
         toggles: Toggles {
             soft_shadows: false,
-            ..ALL_ON
+            ..DEFAULTS
         },
         level: None,
     },
     Step {
-        name: "shadow map 1024",
+        name: "shadow map 2048",
         toggles: Toggles {
-            large_shadow_map: false,
-            ..ALL_ON
+            large_shadow_map: true,
+            ..DEFAULTS
         },
         level: None,
     },
+    // Rounds 1–4 measured "everything on" with these: shadow map 2048, four fixed cascades out
+    // to 250 tiles.
     Step {
-        name: "2 shadow cascades",
+        name: "old shadows",
         toggles: Toggles {
-            all_cascades: false,
-            ..ALL_ON
-        },
-        level: None,
-    },
-    // Combinations of the cheaper shadow settings, the candidates for new defaults. (A depth
-    // prepass was measured too and cost more than it saved: +1.3 ms GPU at 1920×1080.)
-    Step {
-        name: "1024 + 2 cascades",
-        toggles: Toggles {
-            large_shadow_map: false,
-            all_cascades: false,
-            ..ALL_ON
-        },
-        level: None,
-    },
-    Step {
-        name: "1024 + 2 casc + hard",
-        toggles: Toggles {
-            large_shadow_map: false,
-            all_cascades: false,
-            soft_shadows: false,
-            ..ALL_ON
+            large_shadow_map: true,
+            fitted_cascades: false,
+            ..DEFAULTS
         },
         level: None,
     },
@@ -342,7 +317,7 @@ mod tests {
 
     #[test]
     fn first_step_is_the_game_as_shipped() {
-        assert_eq!(ALL_ON, Toggles::default());
+        assert_eq!(DEFAULTS, Toggles::default());
         assert_eq!(STEPS[0].toggles, Toggles::default());
         assert_eq!(STEPS[0].level, None);
     }
@@ -381,7 +356,7 @@ mod tests {
             &[(STEPS[0], result.clone()), (STEPS[1], result)],
         );
         assert!(text.contains("Test GPU"), "{text}");
-        assert!(text.contains("everything on"), "{text}");
+        assert!(text.contains("defaults"), "{text}");
         assert!(text.contains("1920×1200"), "{text}");
         assert!(text.contains("shadows    4.00    4.00"), "{text}");
         assert!(!text.contains("tiny"), "{text}");

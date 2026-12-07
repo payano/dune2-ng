@@ -8,7 +8,7 @@
 //! - F9: soft shadow edges (Bevy's Gaussian filter) or the cheapest hardware 2×2 filter
 //! - F10: the terrain shader's fine detail (bump, dune ripples, ramp ruts)
 //!
-//! `--bench` also measures settings without a key: a smaller shadow map, fewer shadow
+//! `--bench` also measures settings without a key: shadow map size, the earlier fixed shadow
 //! cascades and a depth prepass.
 //!
 //! Everything starts on; these keys only exist to measure. `--bench` (see `bench.rs`) goes
@@ -16,10 +16,8 @@
 
 use bevy::anti_alias::smaa::Smaa;
 use bevy::core_pipeline::prepass::DepthPrepass;
-use bevy::light::{CascadeShadowConfig, DirectionalLightShadowMap, ShadowFilteringMethod};
+use bevy::light::{DirectionalLightShadowMap, ShadowFilteringMethod};
 use bevy::prelude::*;
-
-use crate::app::sun_cascades;
 
 use crate::terrain::{self, ForceLevel, LEVELS, OreCrystals, TerrainMaterial};
 
@@ -51,8 +49,9 @@ pub struct Toggles {
     pub terrain_detail: bool,
     /// Sun shadow map size 2048; off is 1024.
     pub large_shadow_map: bool,
-    /// Four shadow cascades; off is two.
-    pub all_cascades: bool,
+    /// Two shadow cascades whose range follows the camera's distance (see
+    /// [`crate::app::sun_cascades`]); off is the old four fixed cascades out to 250 tiles.
+    pub fitted_cascades: bool,
     /// A depth-only pass before the main pass, so each pixel is shaded once.
     pub depth_prepass: bool,
 }
@@ -60,18 +59,23 @@ pub struct Toggles {
 /// Shadow map side for [`Toggles::large_shadow_map`] on and off.
 const SHADOW_MAP_SIZE: [usize; 2] = [1024, 2048];
 
+impl Toggles {
+    /// The game's normal settings.
+    pub const DEFAULT: Toggles = Toggles {
+        shadows: true,
+        ore: true,
+        smaa: true,
+        soft_shadows: true,
+        terrain_detail: true,
+        large_shadow_map: false,
+        fitted_cascades: true,
+        depth_prepass: false,
+    };
+}
+
 impl Default for Toggles {
     fn default() -> Toggles {
-        Toggles {
-            shadows: true,
-            ore: true,
-            smaa: true,
-            soft_shadows: true,
-            terrain_detail: true,
-            large_shadow_map: true,
-            all_cascades: true,
-            depth_prepass: false,
-        }
+        Toggles::DEFAULT
     }
 }
 
@@ -133,7 +137,7 @@ fn keys(
 fn apply(
     toggles: Res<Toggles>,
     mut commands: Commands,
-    mut lights: Query<(&mut DirectionalLight, &mut CascadeShadowConfig)>,
+    mut lights: Query<&mut DirectionalLight>,
     mut ore: Query<&mut Visibility, With<OreCrystals>>,
     cameras: Query<(Entity, Has<Smaa>, Has<DepthPrepass>), With<Camera3d>>,
     mut materials: ResMut<Assets<TerrainMaterial>>,
@@ -144,9 +148,8 @@ fn apply(
     if shadow_map.size != size {
         shadow_map.size = size;
     }
-    for (mut light, mut cascades) in &mut lights {
+    for mut light in &mut lights {
         light.shadow_maps_enabled = toggles.shadows;
-        *cascades = sun_cascades(!toggles.all_cascades);
     }
     for mut visibility in &mut ore {
         *visibility = ore_visibility(toggles.ore);
