@@ -3,8 +3,8 @@
 //! Runs in a window with vsync off where the driver allows, so frame times are not capped at
 //! the display's rate (where it doesn't, the GPU times per pass still are exact). It
 //! goes through [`STEPS`]: each switches one setting of [`Toggles`] (shadows, anti-aliasing,
-//! shadow filtering, shadow map size, cascades, depth prepass) or the terrain level, waits for
-//! the change to settle, then records frame times and the GPU time of every render pass. At
+//! shadow filtering, shadow map size, cascades), a combination of them, or the terrain level,
+//! waits for the change to settle, then records frame times and the GPU time of every render pass. At
 //! the end it prints one table and exits.
 //!
 //! GPU pass times come from Bevy's render diagnostics, which need timestamp queries (Vulkan
@@ -100,10 +100,23 @@ const STEPS: &[Step] = &[
         },
         level: None,
     },
+    // Combinations of the cheaper shadow settings, the candidates for new defaults. (A depth
+    // prepass was measured too and cost more than it saved: +1.3 ms GPU at 1920×1080.)
     Step {
-        name: "depth prepass",
+        name: "1024 + 2 cascades",
         toggles: Toggles {
-            depth_prepass: true,
+            large_shadow_map: false,
+            all_cascades: false,
+            ..ALL_ON
+        },
+        level: None,
+    },
+    Step {
+        name: "1024 + 2 casc + hard",
+        toggles: Toggles {
+            large_shadow_map: false,
+            all_cascades: false,
+            soft_shadows: false,
             ..ALL_ON
         },
         level: None,
