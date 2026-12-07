@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use bevy::app::ScheduleRunnerPlugin;
-use bevy::light::CascadeShadowConfigBuilder;
+use bevy::light::{CascadeShadowConfig, CascadeShadowConfigBuilder};
 use bevy::prelude::*;
 use bevy::window::PresentMode;
 use bevy::winit::WinitPlugin;
@@ -121,12 +121,18 @@ fn spawn_sun(mut commands: Commands) {
             ..default()
         },
         Transform::default().looking_at(Vec3::new(0.55, -0.62, -0.55), Vec3::Y),
-        CascadeShadowConfigBuilder {
-            num_cascades: 4,
-            first_cascade_far_bound: 15.0,
-            maximum_distance: 250.0,
-            ..default()
-        }
-        .build(),
+        sun_cascades(false),
     ));
+}
+
+/// How the sun's shadow map is split by distance: 4 cascades, or 2 (`few`, a debug setting to
+/// measure what the near cascades cost).
+pub fn sun_cascades(few: bool) -> CascadeShadowConfig {
+    CascadeShadowConfigBuilder {
+        num_cascades: if few { 2 } else { 4 },
+        first_cascade_far_bound: if few { 60.0 } else { 15.0 },
+        maximum_distance: 250.0,
+        ..default()
+    }
+    .build()
 }

@@ -2,11 +2,10 @@
 //!
 //! Runs in a window with vsync off where the driver allows, so frame times are not capped at
 //! the display's rate (where it doesn't, the GPU times per pass still are exact). It
-//! goes through [`STEPS`]: each switches shadows, ore crystals, anti-aliasing, terrain level,
-//! shadow filtering or terrain shader detail (the settings of the F5–F10 debug keys), waits
-//! for the change to
-//! settle, then records frame times and the GPU time of every render pass. At the end it
-//! prints one table and exits.
+//! goes through [`STEPS`]: each switches one setting of [`Toggles`] (shadows, anti-aliasing,
+//! shadow filtering, shadow map size, cascades, depth prepass) or the terrain level, waits for
+//! the change to settle, then records frame times and the GPU time of every render pass. At
+//! the end it prints one table and exits.
 //!
 //! GPU pass times come from Bevy's render diagnostics, which need timestamp queries (Vulkan
 //! and DX12 have them). Without them only frame times are shown.
@@ -23,7 +22,7 @@ use crate::terrain::{ForceLevel, LEVELS, TerrainStats};
 /// Seconds before the first step, for the terrain to mesh and the shaders to compile.
 const START_SECS: f32 = 5.0;
 /// Seconds after each change before measuring, for new pipelines to compile.
-const SETTLE_SECS: f32 = 2.0;
+const SETTLE_SECS: f32 = 3.0;
 /// Seconds each step is measured.
 const MEASURE_SECS: f32 = 5.0;
 /// GPU passes faster than this (ms) are left out of the table.
@@ -38,12 +37,16 @@ struct Step {
     level: Option<usize>,
 }
 
+/// The game's normal settings.
 const ALL_ON: Toggles = Toggles {
     shadows: true,
     ore: true,
     smaa: true,
     soft_shadows: true,
     terrain_detail: true,
+    large_shadow_map: true,
+    all_cascades: true,
+    depth_prepass: false,
 };
 
 const STEPS: &[Step] = &[
@@ -56,14 +59,6 @@ const STEPS: &[Step] = &[
         name: "shadows off",
         toggles: Toggles {
             shadows: false,
-            ..ALL_ON
-        },
-        level: None,
-    },
-    Step {
-        name: "ore off",
-        toggles: Toggles {
-            ore: false,
             ..ALL_ON
         },
         level: None,
@@ -82,16 +77,6 @@ const STEPS: &[Step] = &[
         level: Some(LEVELS - 1),
     },
     Step {
-        name: "shadows+ore+SMAA off",
-        toggles: Toggles {
-            shadows: false,
-            ore: false,
-            smaa: false,
-            ..ALL_ON
-        },
-        level: None,
-    },
-    Step {
         name: "hard shadow edges",
         toggles: Toggles {
             soft_shadows: false,
@@ -100,9 +85,25 @@ const STEPS: &[Step] = &[
         level: None,
     },
     Step {
-        name: "terrain detail off",
+        name: "shadow map 1024",
         toggles: Toggles {
-            terrain_detail: false,
+            large_shadow_map: false,
+            ..ALL_ON
+        },
+        level: None,
+    },
+    Step {
+        name: "2 shadow cascades",
+        toggles: Toggles {
+            all_cascades: false,
+            ..ALL_ON
+        },
+        level: None,
+    },
+    Step {
+        name: "depth prepass",
+        toggles: Toggles {
+            depth_prepass: true,
             ..ALL_ON
         },
         level: None,
@@ -325,6 +326,13 @@ fn report(adapter: &str, results: &[(Step, StepResult)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_step_is_the_game_as_shipped() {
+        assert_eq!(ALL_ON, Toggles::default());
+        assert_eq!(STEPS[0].toggles, Toggles::default());
+        assert_eq!(STEPS[0].level, None);
+    }
 
     #[test]
     fn frame_statistics() {

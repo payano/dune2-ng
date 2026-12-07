@@ -8,12 +8,18 @@
 //! - F9: soft shadow edges (Bevy's Gaussian filter) or the cheapest hardware 2×2 filter
 //! - F10: the terrain shader's fine detail (bump, dune ripples, ramp ruts)
 //!
+//! `--bench` also measures settings without a key: a smaller shadow map, fewer shadow
+//! cascades and a depth prepass.
+//!
 //! Everything starts on; these keys only exist to measure. `--bench` (see `bench.rs`) goes
 //! through the same settings on its own.
 
 use bevy::anti_alias::smaa::Smaa;
-use bevy::light::ShadowFilteringMethod;
+use bevy::core_pipeline::prepass::DepthPrepass;
+use bevy::light::{CascadeShadowConfig, DirectionalLightShadowMap, ShadowFilteringMethod};
 use bevy::prelude::*;
+
+use crate::app::sun_cascades;
 
 use crate::terrain::{self, ForceLevel, LEVELS, OreCrystals, TerrainMaterial};
 
@@ -43,7 +49,16 @@ pub struct Toggles {
     pub soft_shadows: bool,
     /// The terrain shader's fine detail.
     pub terrain_detail: bool,
+    /// Sun shadow map size 2048; off is 1024.
+    pub large_shadow_map: bool,
+    /// Four shadow cascades; off is two.
+    pub all_cascades: bool,
+    /// A depth-only pass before the main pass, so each pixel is shaded once.
+    pub depth_prepass: bool,
 }
+
+/// Shadow map side for [`Toggles::large_shadow_map`] on and off.
+const SHADOW_MAP_SIZE: [usize; 2] = [1024, 2048];
 
 impl Default for Toggles {
     fn default() -> Toggles {
@@ -53,6 +68,9 @@ impl Default for Toggles {
             smaa: true,
             soft_shadows: true,
             terrain_detail: true,
+            large_shadow_map: true,
+            all_cascades: true,
+            depth_prepass: false,
         }
     }
 }
@@ -115,19 +133,30 @@ fn keys(
 fn apply(
     toggles: Res<Toggles>,
     mut commands: Commands,
-    mut lights: Query<&mut DirectionalLight>,
+    mut lights: Query<(&mut DirectionalLight, &mut CascadeShadowConfig)>,
     mut ore: Query<&mut Visibility, With<OreCrystals>>,
-    cameras: Query<(Entity, Has<Smaa>), With<Camera3d>>,
+    cameras: Query<(Entity, Has<Smaa>, Has<DepthPrepass>), With<Camera3d>>,
     mut materials: ResMut<Assets<TerrainMaterial>>,
+    mut shadow_map: ResMut<DirectionalLightShadowMap>,
 ) {
     terrain::set_fine_detail(&mut materials, toggles.terrain_detail);
-    for mut light in &mut lights {
+    let size = SHADOW_MAP_SIZE[usize::from(toggles.large_shadow_map)];
+    if shadow_map.size != size {
+        shadow_map.size = size;
+    }
+    for (mut light, mut cascades) in &mut lights {
         light.shadow_maps_enabled = toggles.shadows;
+        *cascades = sun_cascades(!toggles.all_cascades);
     }
     for mut visibility in &mut ore {
         *visibility = ore_visibility(toggles.ore);
     }
-    for (camera, has_smaa) in &cameras {
+    for (camera, has_smaa, has_prepass) in &cameras {
+        if toggles.depth_prepass && !has_prepass {
+            commands.entity(camera).insert(DepthPrepass);
+        } else if !toggles.depth_prepass && has_prepass {
+            commands.entity(camera).remove::<DepthPrepass>();
+        }
         commands.entity(camera).insert(if toggles.soft_shadows {
             ShadowFilteringMethod::Gaussian
         } else {
