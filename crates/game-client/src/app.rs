@@ -17,7 +17,7 @@ use crate::diag::{DiagPlugin, Toggles};
 use crate::display;
 use crate::models::ModelsPlugin;
 use crate::perf::PerfOverlayPlugin;
-use crate::picking::PickingPlugin;
+use crate::picking::{PickingPlugin, ScreenPick};
 use crate::screenshot::{ScreenshotPlugin, ScreenshotTarget};
 use crate::sim::{Sim, SimPlugin};
 use crate::terrain;
@@ -70,6 +70,9 @@ pub fn build(mode: Mode) -> App {
 
     if let Some(level) = view.terrain_level {
         app.insert_resource(terrain::ForceLevel(level));
+    }
+    if let Some((x, y)) = view.pick {
+        app.insert_resource(ScreenPick(Vec2::new(x, y)));
     }
     let map = mapgen::generate(&MapGenParams::default());
     app.add_plugins(SimPlugin)

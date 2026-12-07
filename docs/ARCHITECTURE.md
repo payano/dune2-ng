@@ -76,8 +76,8 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
 
 ## Client modules today (`crates/game-client/src`)
 - `main.rs`: parses arguments before Bevy starts, builds the app, maps `AppExit` to the process exit code.
-- `args.rs`: CLI (`--windowed`, `--screenshot <path> [--frames <n>]`, `--zoom <distance>`, `--center <x,y>`,
-  `--yaw <deg>`, `--help`); exit 64 on bad usage. `--zoom`/`--center`/`--yaw` set the camera's starting distance
+- `args.rs`: CLI (`--windowed`, `--screenshot <path> [--frames <n>] [--pick <x,y>]`, `--zoom <distance>`,
+  `--center <x,y>`, `--yaw <deg>`, `--bench`, `--terrain-lod <n>`, `--help`); exit 64 on bad usage. `--zoom`/`--center`/`--yaw` set the camera's starting distance
   (tiles), focus tile and heading.
 - `app.rs`: builds the Bevy app per mode (play: winit window; screenshot: no window, `WinitPlugin` disabled,
   schedule runner); generates the map, inserts the `Sim`, spawns terrain, camera and a basic sun.
@@ -95,6 +95,11 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   parts with mounts and meshes) per `ModelKind`; `mod.rs` turns blueprints into a `ModelLibrary` of shared meshes and
   per-faction materials, `spawn_model` builds the entity hierarchy, `aim_turrets` applies `TurretYaw`. A glTF loader
   can later fill the same blueprints. `showcase.rs` places a temporary line-up of models until units come from the sim.
+- `picking/`: `PickingPlugin`. `ray.rs` is pure maths (glam only, tested): `Eye` (screen point ↔ ray), `Ground` (ray
+  vs the sim height field: clip to the map box, march, bisect), unit boxes, `nearest_unit`, `box_select`. `mod.rs`:
+  `Picker` system param (`pick`, `box_select`), the `Pointer` resource updated each frame after `camera::apply`, an
+  F4 debug marker, and `ScreenPick` (`--pick`, screenshot mode) that marks and logs a pick. The camera's wheel zoom
+  uses `picking::ground` and `Eye` to anchor on the terrain under the cursor.
 - `terrain/`: `TerrainPlugin`. `surface.rs` computes heights and blend weights on a grid of 4 vertices per tile
   side (0.9 units per plateau level): vertices touching a walkable tile lie exactly on the sim's ground; the rest
   (cliff tiles) take the Gaussian-blurred ground pushed through a terrace curve, and mountain interiors get noise
