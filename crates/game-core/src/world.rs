@@ -7,6 +7,7 @@ use core::cmp::Ordering;
 use crate::building::{self, Building, BuildingId, PlaceError};
 use crate::command::Command;
 use crate::crowd::{self, Grid};
+use crate::economy::{self, Harvest, Job};
 use crate::fx::{Fx, FxVec};
 use crate::map::Map;
 use crate::path::{self, Pathfinder};
@@ -63,6 +64,8 @@ pub struct Unit {
     pub(crate) arrive_radius: Fx,
     /// Consecutive ticks without progress near the destination (see [`crowd`]).
     pub(crate) stall: u8,
+    /// The hold and job of a harvester (see [`economy`]); `None` for other unit types.
+    pub harvest: Option<Harvest>,
 }
 
 /// The whole simulation state.
@@ -84,12 +87,15 @@ pub struct World {
     /// Sorted by id; ids increase monotonically, so pushing keeps it sorted.
     buildings: Vec<Building>,
     next_building_id: u32,
+    /// Credits per player, indexed by [`PlayerId`]; players past the end have none. Grows
+    /// when a player beyond it first gains credits.
+    credits: Vec<u32>,
     /// Units waiting for a path, first served first. The front one's search may be under
     /// way in `pathfinder`. A unit appears at most once.
     path_queue: VecDeque<UnitId>,
     /// Built from `map` and refreshed when buildings change passability; holds the paused search of the front of `path_queue`, if any. Its
     /// state is a function of the map and its [`path::SearchProgress`], which is hashed.
-    pathfinder: Pathfinder,
+    pub(crate) pathfinder: Pathfinder,
     /// Node pops spent on paths during the last step.
     path_nodes: u32,
     /// Scratch: units bucketed by tile.
@@ -118,6 +124,7 @@ impl World {
             next_unit_id: 0,
             buildings: Vec::new(),
             next_building_id: 0,
+            credits: Vec::new(),
             path_queue: VecDeque::new(),
             path_nodes: 0,
             grid: Grid::default(),
@@ -143,11 +150,11 @@ impl World {
             self.map.is_passable(tx, ty),
             "spawn_unit on impassable tile ({tx}, {ty})"
         );
-        let speed = self
+        let ty = self
             .rules
             .unit(kind)
-            .unwrap_or_else(|| panic!("spawn_unit with unknown kind {kind:?}"))
-            .speed;
+            .unwrap_or_else(|| panic!("spawn_unit with unknown kind {kind:?}"));
+        let (speed, harvest) = (ty.speed, ty.harvester.map(|_| Harvest::NEW));
         let id = UnitId(self.next_unit_id);
         self.next_unit_id += 1;
         self.units.push(Unit {
@@ -161,8 +168,38 @@ impl World {
             speed,
             arrive_radius: Fx::ZERO,
             stall: 0,
+            harvest,
         });
         id
+    }
+
+    /// Sets `player`'s credits during scenario setup (starting money).
+    ///
+    /// # Panics
+    /// If the world has already stepped.
+    pub fn set_credits(&mut self, player: PlayerId, credits: u32) {
+        assert_eq!(
+            self.tick, 0,
+            "set_credits is for setup before the first step"
+        );
+        *self.credits_mut(player) = credits;
+    }
+
+    /// `player`'s credits.
+    #[must_use]
+    pub fn credits(&self, player: PlayerId) -> u32 {
+        self.credits
+            .get(usize::from(player.0))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    fn credits_mut(&mut self, player: PlayerId) -> &mut u32 {
+        let i = usize::from(player.0);
+        if self.credits.len() <= i {
+            self.credits.resize(i + 1, 0);
+        }
+        &mut self.credits[i]
     }
 
     /// Places a complete `kind` building of `owner` with its north-west tile at `origin`
@@ -338,21 +375,25 @@ impl World {
     ///    way, if any, restarts. Units already moving keep their waypoints: one whose next leg
     ///    now crosses the building is blocked at its edge and asks for a new path (see below),
     ///    and a target on the footprint counts as unreachable (the path ends next to it).
-    /// 3. **Paths**: serves the path queue from the front with a budget of
+    /// 3. **Economy**, in id order: every harvester runs one tick of its loop (see
+    ///    [`economy`]): gathers or unloads, or gives itself a move order, which joins the path
+    ///    queue like a player's. A player's `Move` takes a harvester out of the loop until it
+    ///    stops.
+    /// 4. **Paths**: serves the path queue from the front with a budget of
     ///    [`PATH_NODES_PER_TICK`] node pops; a search that runs out pauses and resumes next
     ///    tick (see [`path`]). A search runs from the unit's tile to its target's
     ///    tile, or to the nearest reachable tile if the target cannot be reached, and is
     ///    smoothed into waypoints ([`path::smooth`]) when it finishes. Short paths are ready in
     ///    the tick they are ordered, so most units start moving at once.
-    /// 4. **Movement**, in id order: a moving unit walks along its waypoints by up to `speed`,
+    /// 5. **Movement**, in id order: a moving unit walks along its waypoints by up to `speed`,
     ///    turning at waypoints without losing distance, unless it side-steps oncoming traffic
     ///    this tick ([`crowd`]). Reaching the last waypoint makes it idle. A unit
     ///    with zero speed keeps its orders without moving, unless it already stands on its
     ///    destination.
-    /// 5. **Crowds**: units touching an idle unit at their destination stop; overlapping units
+    /// 6. **Crowds**: units touching an idle unit at their destination stop; overlapping units
     ///    are pushed apart; units jammed near their destination stop ([`crowd`]).
-    /// 6. Units whose move was blocked (see below) request a new path, in id order.
-    /// 7. Increments [`World::tick`].
+    /// 7. Units whose move was blocked (see below) request a new path, in id order.
+    /// 8. Increments [`World::tick`].
     ///
     /// # Blocked moves
     /// A unit never enters an impassable tile ([`Map::is_passable`]: mountains and cliffs) or
@@ -371,6 +412,7 @@ impl World {
         for command in commands {
             self.apply(command);
         }
+        self.run_economy();
         self.find_paths();
 
         let before: Vec<_> = self.units.iter().map(crowd::remaining).collect();
@@ -410,11 +452,15 @@ impl World {
     /// 4. Every unit in id order: id (`u32`), owner (`u8`), kind (`u16`), `pos` and
     ///    `prev_pos` (x then y), `target` (`u8` `0` for `None`, or `1` followed by x and y),
     ///    `speed`, the waypoint count (`u64`) and each waypoint (x then y), the arrival radius,
-    ///    then the stall count (`u8`).
+    ///    the stall count (`u8`), then the harvest state: `u8` `0` for none, or `1` followed by
+    ///    the cargo (`u32`) and the job: a `u8` tag (gather 0, return 1, unload 2, rest 3,
+    ///    manual 4), then the refinery id (`u32`) for return and unload or the tick (`u64`)
+    ///    for rest.
     /// 5. The next building id (`u32`), the building count (`u64`), then every building in id
     ///    order: id (`u32`), owner (`u8`), kind (`u16`), origin x and y, width and height
     ///    (`i32`).
-    /// 6. The path queue: its length (`u64`) and each unit id (`u32`) from the front; then the
+    /// 6. The credits: the number of entries (`u64`), then each player's (`u32`) by id.
+    /// 7. The path queue: its length (`u64`) and each unit id (`u32`) from the front; then the
     ///    paused search (`u8` `0` for none, or `1` followed by its start, goal and node count
     ///    as `u32`); then the path nodes spent in the last step (`u32`).
     ///
@@ -441,6 +487,10 @@ impl World {
             hash.i32(building.origin.1);
             hash.i32(building.size.0);
             hash.i32(building.size.1);
+        }
+        hash.u64(self.credits.len() as u64);
+        for &credits in &self.credits {
+            hash.u32(credits);
         }
         hash.u64(self.path_queue.len() as u64);
         for id in &self.path_queue {
@@ -485,6 +535,9 @@ impl World {
                     unit.path.clear();
                     unit.arrive_radius = arrive_radius;
                     unit.stall = 0;
+                    if let Some(harvest) = &mut unit.harvest {
+                        harvest.job = Job::Manual;
+                    }
                     self.request_path(id);
                 }
             }
@@ -496,6 +549,115 @@ impl World {
                 // Invalid placements are ignored, like any command that no longer applies.
                 let _ = self.place(owner, kind, origin, true);
             }
+        }
+    }
+
+    /// Runs one tick of every harvester's loop, in id order (see [`economy`]).
+    fn run_economy(&mut self) {
+        for i in 0..self.units.len() {
+            let unit = &self.units[i];
+            let Some(mut harvest) = unit.harvest else {
+                continue;
+            };
+            let stats = self
+                .rules
+                .unit(unit.kind)
+                .and_then(|t| t.harvester)
+                .expect("harvest state only on harvester types");
+            let (id, owner, tile) = (unit.id, unit.owner, unit.pos.tile());
+            let idle = unit.target.is_none();
+            // A move order the harvester gives itself, if any.
+            let mut order = None;
+            match harvest.job {
+                Job::Manual => {
+                    if idle {
+                        harvest.job = Job::Gather;
+                    }
+                }
+                Job::Rest(until) => {
+                    if self.tick >= until {
+                        harvest.job = Job::Gather;
+                    }
+                }
+                Job::Gather if idle => {
+                    let ore = self.map.get(tile.0, tile.1).map_or(0, |t| t.ore);
+                    if harvest.cargo < stats.capacity && ore > 0 {
+                        let room = stats.capacity - harvest.cargo;
+                        let take = per_tick_min(stats.gather_rate, self.tick, room, ore);
+                        harvest.cargo += take;
+                        let left = ore - u16::try_from(take).expect("at most the tile's ore");
+                        self.map.set_ore(tile.0, tile.1, left);
+                    } else {
+                        let found = if harvest.cargo < stats.capacity {
+                            let claimed = economy::claimed_tiles(&self.units, i);
+                            economy::nearest_ore(&self.map, tile, &claimed)
+                        } else {
+                            None
+                        };
+                        if let Some((x, y)) = found {
+                            order = Some(FxVec::tile_center(x, y));
+                        } else if harvest.cargo > 0 {
+                            (harvest.job, order) = self.head_for_refinery(owner, tile);
+                        } else {
+                            harvest.job = Job::Rest(self.tick + economy::REST_TICKS);
+                        }
+                    }
+                }
+                Job::Gather => {}
+                Job::Return(refinery) => match self.building(refinery) {
+                    Some(b) if b.owner == owner => {
+                        if economy::touches(b, tile) {
+                            harvest.job = Job::Unload(refinery);
+                            let unit = &mut self.units[i];
+                            unit.target = None;
+                            unit.path.clear();
+                            unit.stall = 0;
+                        } else if idle {
+                            (harvest.job, order) = self.head_for_refinery(owner, tile);
+                        }
+                    }
+                    _ => harvest.job = Job::Gather,
+                },
+                Job::Unload(refinery) => {
+                    if self.building(refinery).is_some_and(|b| b.owner == owner) {
+                        let amount =
+                            per_tick_min(stats.unload_rate, self.tick, harvest.cargo, u16::MAX);
+                        harvest.cargo -= amount;
+                        let credits = self.credits_mut(owner);
+                        *credits = credits.saturating_add(amount);
+                    }
+                    if harvest.cargo == 0
+                        || self.building(refinery).is_none_or(|b| b.owner != owner)
+                    {
+                        harvest.job = Job::Gather;
+                    }
+                }
+            }
+            let unit = &mut self.units[i];
+            unit.harvest = Some(harvest);
+            if let Some(target) = order {
+                unit.target = Some(target);
+                unit.path.clear();
+                unit.arrive_radius = crowd::arrival_radius(1);
+                unit.stall = 0;
+                self.request_path(id);
+            }
+        }
+    }
+
+    /// The job and move order of a harvester of `owner` at `tile` that wants to unload: to
+    /// the nearest reachable refinery dock, or a rest if there is none.
+    fn head_for_refinery(&self, owner: PlayerId, tile: (i32, i32)) -> (Job, Option<FxVec>) {
+        match economy::nearest_dock(
+            &self.rules,
+            &self.map,
+            &self.pathfinder,
+            &self.buildings,
+            owner,
+            tile,
+        ) {
+            Some((refinery, (x, y))) => (Job::Return(refinery), Some(FxVec::tile_center(x, y))),
+            None => (Job::Rest(self.tick + economy::REST_TICKS), None),
         }
     }
 
@@ -556,6 +718,11 @@ impl World {
     pub(crate) fn unit_mut(&mut self, id: UnitId) -> Option<&mut Unit> {
         self.unit_index(id).map(|i| &mut self.units[i])
     }
+}
+
+/// The share of `rate` in tick `tick` ([`economy::per_tick`]), but at most `a` and `b`.
+fn per_tick_min(rate: u32, tick: u64, a: u32, b: u16) -> u32 {
+    economy::per_tick(rate, tick).min(a).min(u32::from(b))
 }
 
 /// Moves `unit` one tick along its waypoints, if it has any (see [`World::step`]), or one
@@ -762,6 +929,29 @@ fn hash_unit(hash: &mut Fnv1a, unit: &Unit) {
     }
     hash.fx(unit.arrive_radius);
     hash.u8(unit.stall);
+    match unit.harvest {
+        None => hash.u8(0),
+        Some(harvest) => {
+            hash.u8(1);
+            hash.u32(harvest.cargo);
+            match harvest.job {
+                Job::Gather => hash.u8(0),
+                Job::Return(b) => {
+                    hash.u8(1);
+                    hash.u32(b.0);
+                }
+                Job::Unload(b) => {
+                    hash.u8(2);
+                    hash.u32(b.0);
+                }
+                Job::Rest(until) => {
+                    hash.u8(3);
+                    hash.u64(until);
+                }
+                Job::Manual => hash.u8(4),
+            }
+        }
+    }
 }
 
 /// The 64-bit FNV-1a hash of a byte stream, with helpers that feed values as little-endian
@@ -1565,6 +1755,7 @@ mod tests {
                     speed: Fx::from_raw(TILE / 4),
                     arrive_radius: Fx::from_raw(45_875),
                     stall: 0,
+                    harvest: None,
                 },
                 Unit {
                     id: UnitId(1),
@@ -1577,17 +1768,23 @@ mod tests {
                     speed: Fx::from_raw(TILE / 10),
                     arrive_radius: Fx::ZERO,
                     stall: 0,
+                    harvest: None,
                 },
             ]
         );
-        assert_eq!(world.checksum(), 0xfa65_8d32_408d_ea7b);
+        assert_eq!(world.checksum(), 0x654c_d775_d23d_6b1b);
+    }
+
+    /// Gives unit 1 of [`small_scenario`] an empty hold and `job`.
+    fn set_job(world: &mut World, job: Job) {
+        world.units[1].harvest = Some(Harvest { cargo: 0, job });
     }
 
     #[test]
     fn checksum_changes_when_any_piece_of_state_changes() {
         type Mutation = (&'static str, fn(&mut World));
         let base = small_scenario();
-        let mutations: [Mutation; 40] = [
+        let mutations: [Mutation; 50] = [
             ("tick", |w| w.tick += 1),
             ("rng", |w| {
                 w.rng.next_u32();
@@ -1623,6 +1820,21 @@ mod tests {
             ("waypoint.y", |w| w.units[0].path[0].y += Fx::EPSILON),
             ("arrive radius", |w| w.units[0].arrive_radius += Fx::EPSILON),
             ("stall", |w| w.units[0].stall += 1),
+            ("harvest", |w| w.units[1].harvest = Some(Harvest::NEW)),
+            ("cargo", |w| {
+                w.units[1].harvest = Some(Harvest {
+                    cargo: 1,
+                    job: Job::Gather,
+                });
+            }),
+            ("job return", |w| set_job(w, Job::Return(BuildingId(0)))),
+            ("return to", |w| set_job(w, Job::Return(BuildingId(1)))),
+            ("job unload", |w| set_job(w, Job::Unload(BuildingId(0)))),
+            ("job rest", |w| set_job(w, Job::Rest(0))),
+            ("rest until", |w| set_job(w, Job::Rest(1))),
+            ("job manual", |w| set_job(w, Job::Manual)),
+            ("credits entry", |w| w.credits.push(0)),
+            ("credits", |w| *w.credits_mut(PlayerId(0)) = 1),
             ("path queue", |w| w.path_queue.push_back(UnitId(1))),
             ("search", |w| {
                 assert!(w.pathfinder.begin((0, 0), (0, 1), &mut 1));

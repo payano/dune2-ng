@@ -8,8 +8,10 @@
 //! checksum, so peers with different files notice at once.
 //!
 //! # Files
-//! - `units.ron` ([`UnitsFile`]): unit types; speeds in tiles per second.
-//! - `buildings.ron` ([`BuildingsFile`]): building types (footprints) and the build distance.
+//! - `units.ron` ([`UnitsFile`]): unit types; speeds in tiles per second; harvesters' hold and
+//!   rates (ore units, per second).
+//! - `buildings.ron` ([`BuildingsFile`]): building types (footprints, which are refineries)
+//!   and the build distance.
 //!
 //! The order of the entries is the kind id: the first unit is `UnitKind(0)`.
 
@@ -18,7 +20,7 @@ pub mod decimal;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use game_core::{BuildingType, Rules, RulesError, TICKS_PER_SECOND, UnitType};
+use game_core::{BuildingType, HarvesterStats, Rules, RulesError, TICKS_PER_SECOND, UnitType};
 use serde::{Deserialize, Serialize};
 
 pub use decimal::Decimal;
@@ -43,6 +45,21 @@ pub struct UnitDef {
     pub name: String,
     /// Top speed in tiles per second at 1× game speed.
     pub speed: Decimal,
+    /// Present for units that harvest ore.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harvester: Option<HarvesterDef>,
+}
+
+/// A harvester's hold and rates in `units.ron` (see [`HarvesterStats`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HarvesterDef {
+    /// Ore units carried when full.
+    pub capacity: u32,
+    /// Ore units gathered per second.
+    pub gather_rate: u32,
+    /// Ore units unloaded per second (one credit each).
+    pub unload_rate: u32,
 }
 
 /// `buildings.ron`.
@@ -62,6 +79,14 @@ pub struct BuildingDef {
     pub name: String,
     /// Footprint `(width, height)` in tiles.
     pub size: (i32, i32),
+    /// Harvesters unload here.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub refinery: bool,
+}
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's signature")]
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// Why the data could not be loaded.
@@ -145,6 +170,11 @@ pub fn to_rules(units: &UnitsFile, buildings: &BuildingsFile) -> Result<Rules, D
             Ok(UnitType {
                 name: def.name.clone(),
                 speed,
+                harvester: def.harvester.map(|h| HarvesterStats {
+                    capacity: h.capacity,
+                    gather_rate: h.gather_rate,
+                    unload_rate: h.unload_rate,
+                }),
             })
         })
         .collect::<Result<Vec<_>, DataError>>()?;
@@ -157,6 +187,7 @@ pub fn to_rules(units: &UnitsFile, buildings: &BuildingsFile) -> Result<Rules, D
                 name: def.name.clone(),
                 width: def.size.0,
                 height: def.size.1,
+                refinery: def.refinery,
             })
             .collect(),
         build_distance: buildings.build_distance,
@@ -269,6 +300,17 @@ mod tests {
         assert_eq!(harvester.speed.raw(), 4915);
         let yard = rules.building(BuildingKind(0)).unwrap();
         assert_eq!((yard.width, yard.height), (3, 3));
+        // Harvesters and refineries.
+        assert!(tank.harvester.is_none() && !yard.refinery);
+        let stats = harvester.harvester.expect("the harvester harvests");
+        let def = units.units[1].harvester.expect("in the file");
+        assert_eq!(
+            (stats.capacity, stats.gather_rate, stats.unload_rate),
+            (def.capacity, def.gather_rate, def.unload_rate)
+        );
+        let refinery = rules.building_kind("refinery").unwrap();
+        assert!(rules.building(refinery).unwrap().refinery);
+        assert_eq!(rules.buildings.iter().filter(|b| b.refinery).count(), 1);
     }
 
     #[test]
@@ -337,6 +379,14 @@ mod tests {
             })
         ));
         assert!(rules_from_str(units, buildings).is_ok());
+        let idle = r#"#![enable(implicit_some)] (units: [(name: "h", speed: "1",
+            harvester: (capacity: 10, gather_rate: 0, unload_rate: 5))])"#;
+        assert!(matches!(
+            rules_from_str(idle, buildings),
+            Err(DataError::Rules {
+                error: RulesError::BadHarvester(_)
+            })
+        ));
         let error = load_rules(Path::new("/nonexistent")).unwrap_err();
         assert!(matches!(error, DataError::Io { .. }), "{error}");
     }

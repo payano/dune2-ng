@@ -17,7 +17,7 @@
 //! 7. Unless placed at setup, the footprint is within [`Rules::build_distance`] tiles
 //!    (Chebyshev gap between rectangles) of a building of the same owner.
 //!
-//! Buildings appear complete for now; construction time and cost (M2-06, M2-07) will start
+//! Buildings appear complete for now; construction time and cost (M2-07) will start
 //! from [`World::step`](crate::World::step)'s placement, the one place buildings are created
 //! during play.
 

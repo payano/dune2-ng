@@ -4,11 +4,12 @@
 //                   the same owner (0 = must touch, edge or corner).
 //   name:           identifier used by maps, missions and the client.
 //   size:           footprint (width, height) in tiles, width along x (east).
+//   refinery:       harvesters of the owner unload ore here (default false).
 (
     build_distance: 2,
     buildings: [
         (name: "construction_yard", size: (3, 3)),
-        (name: "refinery", size: (3, 2)),
+        (name: "refinery", size: (3, 2), refinery: true),
         (name: "power_plant", size: (2, 2)),
         (name: "factory", size: (3, 3)),
     ],

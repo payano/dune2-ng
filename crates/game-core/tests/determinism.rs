@@ -1,7 +1,7 @@
 //! Determinism test (M1-08): the guard for every later simulation change.
 //!
-//! A scenario is a rules table, a generated map, a world seed, a construction yard per player,
-//! a set of spawned units and a command log (moves and building placements) generated up front
+//! A scenario is a rules table, a generated map, a world seed, a construction yard and a
+//! refinery per player, starting credits, a set of spawned units (some of them harvesters) and a command log (moves and building placements) generated up front
 //! from its own seed, like a replay. Two worlds built from the same
 //! scenario must agree on [`World::checksum`] after every tick; changing any seed must change
 //! it. A frozen hash of the whole checksum trace catches changes between builds, platforms
@@ -10,26 +10,31 @@
 //! Uses only the crate's public API, as a peer or a replay player would.
 
 use game_core::{
-    BuildingKind, BuildingType, Command, Fx, FxVec, Map, MapGenParams, PlayerId, Rng, Rules,
-    UnitId, UnitKind, UnitType, World, mapgen,
+    BuildingKind, BuildingType, Command, Fx, FxVec, HarvesterStats, Job, Map, MapGenParams,
+    PlayerId, Rng, Rules, UnitId, UnitKind, UnitType, World, mapgen,
 };
 
 /// More ticks than the 1000 the backlog asks for: 100 s of game time.
 const TICKS: usize = 2000;
 const UNITS: u32 = 40;
+/// Harvesters per player, spawned after the other units next to the owner's refinery.
+const HARVESTERS: u32 = 4;
 const PLAYERS: u8 = 2;
 
 /// Test rules, written out here so the frozen values do not depend on the shipped data
-/// files: unit types from a crawl to a little over a tile per tick, and three building sizes.
+/// files: unit types from a crawl to a little over a tile per tick, one of them a harvester,
+/// and three building sizes, the 3×2 one a refinery.
 fn rules() -> Rules {
     let unit = |name: &str, sixteenths| UnitType {
         name: name.into(),
         speed: Fx::from_ratio(sixteenths, 16),
+        harvester: None,
     };
     let building = |name: &str, width, height| BuildingType {
         name: name.into(),
         width,
         height,
+        refinery: false,
     };
     Rules {
         units: vec![
@@ -38,10 +43,21 @@ fn rules() -> Rules {
             unit("medium", 8),
             unit("fast", 13),
             unit("racer", 19),
+            UnitType {
+                harvester: Some(HarvesterStats {
+                    capacity: 100,
+                    gather_rate: 60,
+                    unload_rate: 200,
+                }),
+                ..unit("harvester", 5)
+            },
         ],
         buildings: vec![
             building("yard", 3, 3),
-            building("wide", 3, 2),
+            BuildingType {
+                refinery: true,
+                ..building("refinery", 3, 2)
+            },
             building("small", 2, 2),
         ],
         build_distance: 2,
@@ -95,9 +111,21 @@ impl Scenario {
                 }
             };
             yards.push(at);
+            // A refinery within a few tiles of the yard, where one fits.
+            for _ in 0..50 {
+                let near = (rng.range(at.0 - 5, at.0 + 6), rng.range(at.1 - 5, at.1 + 6));
+                if world
+                    .spawn_building(PlayerId(player), BuildingKind(1), near)
+                    .is_ok()
+                {
+                    break;
+                }
+            }
+            world.set_credits(PlayerId(player), 1000 + u32::from(player));
         }
 
-        let kinds = i32::try_from(world.rules().units.len()).unwrap();
+        // Every kind but the harvester, which is last.
+        let kinds = i32::try_from(world.rules().units.len()).unwrap() - 1;
         for _ in 0..UNITS {
             let pos = loop {
                 let pos = random_pos(&mut rng, 0, width, 0, height);
@@ -110,6 +138,21 @@ impl Scenario {
             let kind = UnitKind(u16::try_from(rng.range(0, kinds)).unwrap());
             world.spawn_unit(owner, kind, pos);
         }
+        let harvester = UnitKind(u16::try_from(kinds).unwrap());
+        for player in 0..PLAYERS {
+            let owner = PlayerId(player);
+            let (yx, yy) = yards[usize::from(player)];
+            let mut spawned = 0;
+            while spawned < HARVESTERS {
+                let pos = random_pos(&mut rng, yx - 6, yx + 9, yy - 6, yy + 9);
+                let (tx, ty) = pos.tile();
+                if world.map().is_passable(tx, ty) {
+                    world.spawn_unit(owner, harvester, pos);
+                    spawned += 1;
+                }
+            }
+        }
+        let all_units = UNITS + HARVESTERS * u32::from(PLAYERS);
 
         let log = (0..TICKS)
             .map(|_| {
@@ -136,10 +179,19 @@ impl Scenario {
                         let group = rng.range(1, 7);
                         // A few ids past the last unit: orders for units that do not exist.
                         // Duplicates within a group happen naturally.
+                        // Harvesters (the last ids) work on their own and get an order
+                        // only now and then.
                         let units = (0..group)
                             .map(|_| {
                                 let id = rng.range(0, i32::try_from(UNITS).unwrap() + 3);
-                                UnitId(u32::try_from(id).unwrap())
+                                let id = u32::try_from(id).unwrap();
+                                if id >= UNITS {
+                                    UnitId(id - UNITS + all_units)
+                                } else if rng.range(0, 30) == 0 {
+                                    UnitId(UNITS + id % (all_units - UNITS))
+                                } else {
+                                    UnitId(id)
+                                }
                             })
                             .collect();
                         // Some targets lie off the map or on mountains: ignored orders.
@@ -248,6 +300,8 @@ fn the_script_exercises_the_rules() {
     let (mut climbs, mut detours, mut carried_over, mut path_nodes) = (0, 0, 0, 0);
     let mut order_height = vec![None; world.units().len()];
     let (mut placed, mut rejected) = (0, 0);
+    let ore_at_start: u64 = world.map().ore_layer().iter().map(|&o| u64::from(o)).sum();
+    let (mut gathering, mut unloads, mut manual) = (0, 0, 0);
     for commands in &log {
         let before = world.units().to_vec();
         let buildings_before = world.buildings().len();
@@ -263,6 +317,19 @@ fn the_script_exercises_the_rules() {
             moving_ticks += 1;
         }
         path_nodes += world.path_nodes_last_step();
+        for (was, unit) in before.iter().zip(world.units()) {
+            if let (Some(a), Some(b)) = (was.harvest, unit.harvest) {
+                if b.cargo > a.cargo {
+                    gathering += 1;
+                }
+                if matches!(b.job, Job::Unload(_)) && !matches!(a.job, Job::Unload(_)) {
+                    unloads += 1;
+                }
+                if b.job == Job::Manual && a.job != Job::Manual {
+                    manual += 1;
+                }
+            }
+        }
         if world.path_queue().len() > 0 {
             carried_over += 1;
         }
@@ -302,6 +369,19 @@ fn the_script_exercises_the_rules() {
     assert!(path_nodes > 100_000, "{path_nodes}");
     // Some ticks run out of path budget and finish searches in a later tick.
     assert!(carried_over > 50, "{carried_over}");
+    // Harvesters gather, unload and take orders; ore runs down and credits go up.
+    let ore_at_end: u64 = world.map().ore_layer().iter().map(|&o| u64::from(o)).sum();
+    let earned: u32 = (0..PLAYERS)
+        .map(|p| world.credits(PlayerId(p)) - 1000 - u32::from(p))
+        .sum();
+    assert!(gathering > 500, "{gathering} harvester-ticks gathering");
+    assert!(unloads > 15, "{unloads} unloads");
+    assert!(manual > 10, "{manual} player orders to harvesters");
+    assert!(earned > 1500, "{earned} credits earned");
+    assert!(
+        ore_at_start - ore_at_end >= u64::from(earned),
+        "{ore_at_start} -> {ore_at_end} ore, {earned} earned"
+    );
     // Bases grow, and many placements break a rule.
     assert!(placed > 5, "{placed} placed");
     assert!(rejected > 100, "{rejected} rejected");
@@ -373,8 +453,8 @@ fn checksum_trace_matches_frozen_value() {
     assert_eq!(trace.len(), TICKS);
     assert_eq!(
         trace.last().copied(),
-        Some(0x4c4f_b322_8d66_e961),
+        Some(0xf640_46e1_782f_46ea),
         "final checksum"
     );
-    assert_eq!(fold(&trace), 0x61e6_df78_4f8c_3a80, "trace");
+    assert_eq!(fold(&trace), 0x6751_11ed_db97_6e8f, "trace");
 }

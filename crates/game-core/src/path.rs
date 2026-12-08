@@ -76,7 +76,7 @@ pub const REDIRECT_MAX_COST: u32 = (2 * REDIRECT_RADIUS.unsigned_abs() + 1).pow(
 const SMOOTH_WINDOW: usize = 24;
 
 /// The eight neighbour offsets: straight ones first.
-const NEIGHBOURS: [(i32, i32); 8] = [
+pub(crate) const NEIGHBOURS: [(i32, i32); 8] = [
     (1, 0),
     (-1, 0),
     (0, 1),
@@ -230,6 +230,15 @@ impl Pathfinder {
         }
         self.regions = label_regions(self.width, self.height, &self.weights);
         self.search = None;
+    }
+
+    /// The connected region of tile `(x, y)` (see the module docs), or `None` if it is
+    /// impassable or off the map. Two tiles with the same region reach each other.
+    #[must_use]
+    pub fn region(&self, x: i32, y: i32) -> Option<u32> {
+        self.index(x, y)
+            .map(|i| self.regions[i as usize])
+            .filter(|&r| r != 0)
     }
 
     /// The paused search, if one is in progress.

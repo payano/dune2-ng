@@ -100,7 +100,10 @@ pub fn build(mode: Mode, rules: game_core::Rules) -> App {
         });
     }
     let roster = Roster::new(&rules);
-    let world = scenario::start(START_SEED, rules);
+    let mut world = scenario::start(START_SEED, rules);
+    for _ in 0..view.ticks.unwrap_or(0) {
+        world.step(&[]);
+    }
     app.add_plugins((SimPlugin, SpeedPlugin, UnitsPlugin, SelectionPlugin))
         .add_plugins((BuildingsPlugin, PlacementPlugin))
         .insert_resource(Sim::new(world, START_SEED))

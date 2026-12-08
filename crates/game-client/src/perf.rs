@@ -3,7 +3,7 @@
 //!   frame in it (an average can look fine while single long frames make movement stutter);
 //!   terrain and ore triangles;
 //! - the simulation: tick, game speed, seed, checksum ([`game_core::World::checksum`]) and how
-//!   many units are selected;
+//!   many units are selected, and the local player's credits (until the HUD, M2-09);
 //! - window size and the rendering debug toggles (F5–F10).
 //!
 //! The backlog planned F1 for it; it stays on F3, where the frame-time overlay already was.
@@ -13,6 +13,7 @@ use std::collections::VecDeque;
 use bevy::prelude::*;
 
 use crate::diag::{self, Toggles};
+use crate::scenario::LOCAL_PLAYER;
 use crate::selection::Selection;
 use crate::sim::Sim;
 use crate::speed::GameSpeed;
@@ -118,6 +119,8 @@ struct SimStats {
     seed: u64,
     checksum: u64,
     selected: usize,
+    /// The local player's.
+    credits: u32,
 }
 
 #[expect(
@@ -149,6 +152,7 @@ fn refresh(
                 seed: sim.seed(),
                 checksum: sim.world().checksum(),
                 selected: selection.map_or(0, |s| s.0.len()),
+                credits: sim.world().credits(LOCAL_PLAYER),
             });
         }
         if let Ok(window) = windows.single() {
@@ -175,8 +179,8 @@ fn format(stats: Stats, terrain_triangles: usize, ore_triangles: usize) -> Strin
 
 fn format_sim(stats: &SimStats) -> String {
     format!(
-        "tick {}   speed {}   seed {:#x}   checksum {:016x}   selected {}",
-        stats.tick, stats.speed, stats.seed, stats.checksum, stats.selected
+        "tick {}   speed {}   seed {:#x}   checksum {:016x}   selected {}   credits {}",
+        stats.tick, stats.speed, stats.seed, stats.checksum, stats.selected, stats.credits
     )
 }
 
@@ -238,10 +242,11 @@ mod tests {
             seed: 0xbeef,
             checksum: 0x0123_4567_89ab_cdef,
             selected: 3,
+            credits: 1500,
         };
         assert_eq!(
             format_sim(&stats),
-            "tick 1234   speed 2× paused   seed 0xbeef   checksum 0123456789abcdef   selected 3"
+            "tick 1234   speed 2× paused   seed 0xbeef   checksum 0123456789abcdef   selected 3   credits 1500"
         );
     }
 

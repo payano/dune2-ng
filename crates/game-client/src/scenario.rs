@@ -1,6 +1,7 @@
 //! The starting setup until missions exist: a generated map and two players, each with a
-//! construction yard and a small group of units, west and east of the map centre. R starts
-//! over on a new random map.
+//! construction yard, a refinery, starting credits and a small group of units (harvesters
+//! among them, which start working at once), west and east of the map centre. R starts over
+//! on a new random map.
 //!
 //! Setup is the world's initial state ([`World::spawn_building`], [`World::spawn_unit`] before
 //! the first step); after that everything goes through [`World::step`]. Owners and unit types
@@ -9,7 +10,10 @@
 
 use bevy::prelude::*;
 use game_core::mapgen::{self, MapGenParams};
-use game_core::{BuildingKind, FxVec, PlayerId, Rules, UnitKind, World};
+use game_core::path::{self, Pathfinder};
+use game_core::{
+    BuildingId, BuildingKind, FxVec, Map, PlaceError, PlayerId, Rules, UnitKind, World, economy,
+};
 
 use crate::models::{ModelKind, TeamColor};
 use crate::sim::{PendingCommands, Sim};
@@ -25,6 +29,12 @@ pub const PLAYERS: u8 = 2;
 
 /// The building every player starts with, by name in `buildings.ron`.
 pub const START_BUILDING: &str = "construction_yard";
+
+/// The refinery every player starts with, next to the yard, by name in `buildings.ron`.
+pub const START_REFINERY: &str = "refinery";
+
+/// Every player's credits at the start.
+pub const START_CREDITS: u32 = 1000;
 
 /// One player's starting units, by unit type name in `units.ron`.
 pub const GROUP: [&str; 6] = ["harvester", "harvester", "tank", "tank", "tank", "tank"];
@@ -92,9 +102,10 @@ pub fn start(seed: u64, rules: Rules) -> World {
     world
 }
 
-/// Gives every player a construction yard on the rock site nearest its side of the map centre
-/// and its group of units on the open tiles nearest the yard (or the side point if there is
-/// no site).
+/// Gives every player a construction yard near its side of the map centre where ore is
+/// close by path ([`place_yard`]), a refinery beside it toward that ore, starting credits and
+/// its group of units on the open tiles nearest the yard (or the side point if there is no
+/// site).
 fn set_up_players(world: &mut World) {
     let (width, height) = (world.map().width(), world.map().height());
     let centre = (width / 2, height / 2);
@@ -109,32 +120,134 @@ fn set_up_players(world: &mut World) {
             None if yard.is_some() => warn!("no site for player {player}'s {START_BUILDING}"),
             None => {}
         }
+        // The refinery beside the yard, where ore is closest by path.
+        if let (Some(at), Some(kind)) = (base, world.rules().building_kind(START_REFINERY))
+            && place_refinery(world, owner, kind, at).is_none()
+        {
+            warn!("no site for player {player}'s {START_REFINERY}");
+        }
+        world.set_credits(owner, START_CREDITS);
         // Units gather around the yard's centre, or the side point without one.
         let gather = base.unwrap_or(home);
         spawn_group(world, owner, gather);
     }
 }
 
-/// Places `owner`'s yard on the valid site whose centre is nearest `home`; returns the yard's
-/// centre tile.
+/// How far a base may move from the site nearest its side point to be nearer ore: the most
+/// tiles between the two sites' centres.
+const BASE_RANGE: i32 = 30;
+
+/// Yard sites compared for their way to ore lie on a grid of this many tiles (plus the
+/// nearest site), so the candidates spread over the area instead of overlapping.
+const BASE_GRID: i32 = 3;
+
+/// The path cost of one straight step on sand ([`path`]): a base moved one tile further from
+/// its side point must bring ore at least this much closer.
+const STEP_COST: u32 = 4 * path::STRAIGHT_COST;
+
+/// Places `owner`'s yard near `home` where ore is close by path. Candidates are the valid
+/// site nearest `home` and the valid sites on a [`BASE_GRID`] within [`BASE_RANGE`] of it,
+/// scored by [`closest_to_ore`] plus [`STEP_COST`] per tile they lie from the nearest site.
+/// With no ore in reach, the site nearest `home`. Returns the yard's centre tile.
 fn place_yard(
     world: &mut World,
     owner: PlayerId,
     kind: BuildingKind,
     home: (i32, i32),
 ) -> Option<(i32, i32)> {
-    let ty = world.rules().building(kind)?;
-    let (w, h) = (ty.width, ty.height);
-    let (width, height) = (world.map().width(), world.map().height());
-    let mut sites: Vec<(i32, i32)> = (0..=height - h)
-        .flat_map(|y| (0..=width - w).map(move |x| (x, y)))
-        .collect();
+    let (w, h) = footprint(world, kind)?;
     let centre_of = |(x, y): (i32, i32)| (x + w / 2, y + h / 2);
-    sites.sort_by_key(|&site| (distance_sq(centre_of(site), home), site.1, site.0));
-    sites
-        .into_iter()
-        .find(|&site| world.spawn_building(owner, kind, site).is_ok())
-        .map(centre_of)
+    // Valid but for nearness to a base, which a first building cannot have.
+    let mut valid_sites = sites_by_distance(world, (w, h), home).filter(|&site| {
+        matches!(
+            world.can_place(owner, kind, site),
+            Ok(()) | Err(PlaceError::TooFar)
+        )
+    });
+    let nearest = valid_sites.next()?;
+    let away = |site| distance_sq(centre_of(site), centre_of(nearest));
+    let candidates: Vec<(i32, i32)> = std::iter::once(nearest)
+        .chain(valid_sites.filter(|&(x, y)| {
+            x % BASE_GRID == 0 && y % BASE_GRID == 0 && away((x, y)) <= BASE_RANGE.pow(2)
+        }))
+        .collect();
+    let detour = |site| STEP_COST * away(site).isqrt().unsigned_abs();
+    let site = closest_to_ore(world.map(), (w, h), &candidates, detour).unwrap_or(nearest);
+    world.spawn_building(owner, kind, site).ok()?;
+    Some(centre_of(site))
+}
+
+/// Places `owner`'s refinery where the rules allow, preferring the site closest to ore by
+/// path ([`closest_to_ore`]), then the one nearest `yard`.
+fn place_refinery(
+    world: &mut World,
+    owner: PlayerId,
+    kind: BuildingKind,
+    yard: (i32, i32),
+) -> Option<BuildingId> {
+    let size = footprint(world, kind)?;
+    let candidates: Vec<(i32, i32)> = sites_by_distance(world, size, yard)
+        .filter(|&site| world.can_place(owner, kind, site).is_ok())
+        .collect();
+    let site = closest_to_ore(world.map(), size, &candidates, |_| 0)
+        .or_else(|| candidates.first().copied())?;
+    world.spawn_building(owner, kind, site).ok()
+}
+
+/// Of `candidates` (sites for a `size` footprint, best first on ties), the one with the
+/// lowest score: the cheapest path from beside it (the middle of each side) to the ore
+/// nearest that point ([`economy::nearest_ore`], [`path::path_cost`]), plus `penalty(site)`.
+/// `None` if no ore is reachable from any of them.
+fn closest_to_ore(
+    map: &Map,
+    (w, h): (i32, i32),
+    candidates: &[(i32, i32)],
+    penalty: impl Fn((i32, i32)) -> u32,
+) -> Option<(i32, i32)> {
+    let mut pathfinder = Pathfinder::new(map);
+    // Keys: (score, candidate rank).
+    let mut best: Option<(u32, usize)> = None;
+    for (rank, &(x, y)) in candidates.iter().enumerate() {
+        let sides = [
+            (x + w / 2, y - 1),
+            (x + w / 2, y + h),
+            (x - 1, y + h / 2),
+            (x + w, y + h / 2),
+        ];
+        for start in sides
+            .into_iter()
+            .filter(|&(sx, sy)| map.is_passable(sx, sy))
+        {
+            let Some(ore) = economy::nearest_ore(map, start, &[]) else {
+                continue;
+            };
+            let score = penalty((x, y)) + path::path_cost(map, &pathfinder.find(start, ore));
+            if best.is_none_or(|b| (score, rank) < b) {
+                best = Some((score, rank));
+            }
+        }
+    }
+    best.map(|(_, rank)| candidates[rank])
+}
+
+/// The footprint of `kind`.
+fn footprint(world: &World, kind: BuildingKind) -> Option<(i32, i32)> {
+    world.rules().building(kind).map(|t| (t.width, t.height))
+}
+
+/// Every origin where a `(w, h)` footprint fits on the map, its centre nearest `point`
+/// first (ties in row order).
+fn sites_by_distance(
+    world: &World,
+    (w, h): (i32, i32),
+    point: (i32, i32),
+) -> impl Iterator<Item = (i32, i32)> + use<> {
+    let map = world.map();
+    let mut sites: Vec<(i32, i32)> = (0..=map.height() - h)
+        .flat_map(|y| (0..=map.width() - w).map(move |x| (x, y)))
+        .collect();
+    sites.sort_by_key(|&(x, y)| (distance_sq((x + w / 2, y + h / 2), point), y, x));
+    sites.into_iter()
 }
 
 /// Spawns `owner`'s [`GROUP`] one unit per tile on the passable tiles nearest `gather`
@@ -222,19 +335,28 @@ mod tests {
     }
 
     #[test]
-    fn every_player_gets_a_yard_and_a_group() {
+    fn every_player_gets_a_yard_a_refinery_credits_and_a_group() {
         for seed in [0, 1, next_seed(0)] {
             let world = start(seed, rules());
             let yard = world.rules().building_kind(START_BUILDING).unwrap();
-            assert_eq!(world.buildings().len(), usize::from(PLAYERS), "seed {seed}");
+            let refinery = world.rules().building_kind(START_REFINERY).unwrap();
+            assert_eq!(
+                world.buildings().len(),
+                2 * usize::from(PLAYERS),
+                "seed {seed}"
+            );
             for player in 0..PLAYERS {
                 let owner = PlayerId(player);
-                let yards = world
-                    .buildings()
-                    .iter()
-                    .filter(|b| b.owner == owner && b.kind == yard)
-                    .count();
-                assert_eq!(yards, 1, "seed {seed}, player {player}");
+                let count = |kind| {
+                    world
+                        .buildings()
+                        .iter()
+                        .filter(|b| b.owner == owner && b.kind == kind)
+                        .count()
+                };
+                assert_eq!(count(yard), 1, "seed {seed}, player {player}");
+                assert_eq!(count(refinery), 1, "seed {seed}, player {player}");
+                assert_eq!(world.credits(owner), START_CREDITS);
                 let mut names: Vec<&str> = world
                     .units()
                     .iter()
@@ -256,15 +378,47 @@ mod tests {
     }
 
     #[test]
+    fn the_starting_harvesters_earn_credits() {
+        // The first map (seed 0, what the game opens with) and the next two R gives: every
+        // player's harvesters bring in ore within three minutes of game time.
+        let mut seed = 0;
+        for _ in 0..3 {
+            let mut world = start(seed, rules());
+            for _ in 0..3 * 60 * game_core::TICKS_PER_SECOND {
+                world.step(&[]);
+            }
+            for player in 0..PLAYERS {
+                let credits = world.credits(PlayerId(player));
+                assert!(
+                    credits >= START_CREDITS + 1000,
+                    "seed {seed:#x}, player {player}: {credits}"
+                );
+            }
+            seed = next_seed(seed);
+        }
+    }
+
+    #[test]
     fn the_west_base_is_player_0s() {
         let mut world = World::new(rules(), rock_map(60, 30), 0);
         set_up_players(&mut world);
-        let b = world.buildings();
-        assert_eq!(b.len(), 2);
+        let all = world.buildings();
+        assert_eq!(all.len(), 4);
+        // Yard, then refinery, per player.
+        let b = [&all[0], &all[2]];
         assert_eq!((b[0].owner, b[1].owner), (PlayerId(0), PlayerId(1)));
         assert!(b[0].origin.0 < 30 && b[1].origin.0 >= 30, "{b:?}");
-        // On an open map the yard is centred on its side point.
+        // On an open map without ore the yard is centred on its side point, with the
+        // refinery on the nearest site beside it.
         assert_eq!(b[0].origin, (19, 14));
+        for (yard, refinery) in [(&all[0], &all[1]), (&all[2], &all[3])] {
+            assert_eq!(yard.owner, refinery.owner);
+            let gap_x = (refinery.origin.0 - (yard.origin.0 + yard.size.0))
+                .max(yard.origin.0 - (refinery.origin.0 + refinery.size.0));
+            let gap_y = (refinery.origin.1 - (yard.origin.1 + yard.size.1))
+                .max(yard.origin.1 - (refinery.origin.1 + refinery.size.1));
+            assert!(gap_x.max(gap_y) <= 0, "{all:?}");
+        }
         for unit in world.units() {
             let yard = &b[usize::from(unit.owner.0)];
             let (x, y) = unit.pos.tile();

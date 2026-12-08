@@ -77,7 +77,7 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
 ## Client modules today (`crates/game-client/src`)
 - `main.rs`: parses arguments and loads the data files (`game_data::load_shipped_rules`, exit 65 if they fail)
   before Bevy starts, builds the app, maps `AppExit` to the process exit code.
-- `args.rs`: CLI (`--windowed`, `--screenshot <path> [--frames <n>] [--pick <x,y>] [--select <x0,y0,x1,y1>] [--ghost <name,x,y>]`, `--zoom <distance>`,
+- `args.rs`: CLI (`--windowed`, `--screenshot <path> [--frames <n>] [--pick <x,y>] [--select <x0,y0,x1,y1>] [--ghost <name,x,y>] [--ticks <n>]`, `--zoom <distance>`,
   `--center <x,y>`, `--yaw <deg>`, `--bench`, `--terrain-lod <n>`, `--help`); exit 64 on bad usage. `--zoom`/`--center`/`--yaw` set the camera's starting distance
   (tiles), focus tile and heading.
 - `app.rs`: builds the Bevy app per mode (play: winit window; screenshot: no window, `WinitPlugin` disabled,
@@ -89,9 +89,11 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   the sim for the ground height under a float point; `to_fx_vec`/`to_vec2` convert map points (input-side float →
   fixed, fixed → float for rendering).
 - `scenario.rs`: the starting setup until missions exist: map and simulation from one seed; two players, each
-  with a construction yard on the rock site nearest a point west or east of the map centre and six units
-  (tanks, harvesters) on the open tiles around it (`World::spawn_building`, `World::spawn_unit` before the first
-  step). `LOCAL_PLAYER` is player 0. The `Roster` resource maps unit kinds to models (by name) and players to team
+  with a construction yard near a point west or east of the map centre (of the rock sites within 30 tiles of
+  the nearest one, the one with the shortest path to ore, one sand step of cost per tile moved), a refinery
+  beside it (the allowed site closest to ore by path), 1000 credits (`World::set_credits`) and six units
+  (tanks, harvesters) on the open tiles around the yard (`World::spawn_building`, `World::spawn_unit` before the
+  first step). `LOCAL_PLAYER` is player 0. The `Roster` resource maps unit kinds to models (by name) and players to team
   colours. R (`new_map_on_key`) replaces the world with the next seed of a fixed SplitMix64 sequence.
 - `units.rs`: `UnitsPlugin` (M1-12): one model per sim unit (`UnitView { id, yaw }` on the model root), spawned,
   placed and despawned by unit id each frame. Drawn at `lerp(prev_pos, pos, Time<Fixed>::overstep_fraction)`, so
@@ -247,6 +249,13 @@ Today (`game-core`):
 - Buildings (`building.rs`) block their footprint tiles on the map. Placing one calls `Pathfinder::refresh`
   (weights and regions recomputed, the search in progress restarted); units whose path now crosses it are
   blocked at its edge and re-path, and a target on a footprint counts as unreachable.
+- `economy.rs` (M2-06): credits per player and the harvester loop, run per harvester in id order before paths
+  are served each tick: gather on ore (`per_tick` share of a per-second rate, no rounding drift) → full, drive
+  to the nearest dock tile beside an own refinery → unload into credits (one per ore unit) → back to the nearest
+  ore; rest 2 s when there is nothing to do; a player's move order takes it out of the loop until it stops.
+  "Nearest" is by path cost: a bounded Dijkstra flood with the pathfinder's step costs (ore: up to 65 536
+  tiles; docks: only if one is in the harvester's region). Other harvesters' ore tiles count as claimed, so a
+  group spreads over a field. Harvester stats (`HarvesterStats`) and the refinery flag come from the data files.
 - `crowd.rs`: separation (units are discs 0.7 tiles wide, pushed apart along the line between them, capped
   per tick, never into impassable tiles or out of sight of their next waypoint), keep-right side steps for
   oncoming units, waypoint skipping when the one after is in sight, and arrival rules for groups (stop on

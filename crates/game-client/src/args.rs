@@ -58,6 +58,9 @@ pub struct View {
     /// Screenshot mode only: show the building placement preview (ghost) of the building
     /// type named `.0` with its north-west tile at `.1`, green or red by the placement rules.
     pub ghost: Option<(String, (i32, i32))>,
+    /// Screenshot mode only: run the simulation this many ticks (no orders) before the first
+    /// frame, to show the game some time after the start.
+    pub ticks: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,6 +81,8 @@ pub enum ArgError {
     SelectWithoutScreenshot,
     InvalidGhost(String),
     GhostWithoutScreenshot,
+    InvalidTicks(String),
+    TicksWithoutScreenshot,
 }
 
 impl fmt::Display for ArgError {
@@ -135,6 +140,10 @@ impl fmt::Display for ArgError {
                 "--ghost must be a building name and a tile like power_plant,40,12, got '{value}'"
             ),
             Self::GhostWithoutScreenshot => write!(f, "--ghost only applies to --screenshot"),
+            Self::InvalidTicks(value) => {
+                write!(f, "--ticks must be a non-negative integer, got '{value}'")
+            }
+            Self::TicksWithoutScreenshot => write!(f, "--ticks only applies to --screenshot"),
         }
     }
 }
@@ -170,6 +179,8 @@ Options:
   --ghost <NAME,X,Y>    With --screenshot: show the placement preview of building NAME (from
                         assets/data/buildings.ron) with its north-west tile at X,Y: green if
                         player 0 may build there, red if not
+  --ticks <N>           With --screenshot: run the simulation N ticks (20 per second of
+                        game time, no orders) before rendering
   -h, --help            Show this help
 
 Keys:
@@ -189,7 +200,7 @@ Keys:
   Alt+drag              Turn the view (left or middle button)
   Home                  Face north again
   F3                    Show or hide the debug overlay: frame times, tick, speed, seed,
-                        checksum, selection, terrain triangles
+                        checksum, selection, credits, terrain triangles
   F4                    Debug: mark the terrain point or unit under the cursor
   F5 / F6 / F7          Debug: shadows / ore crystals / anti-aliasing on and off
   F8                    Debug: terrain detail auto, then forced to each level
@@ -262,6 +273,15 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
                 let ghost = parse_ghost(value(&mut args, FLAG)?)?;
                 set_once(&mut view.ghost, ghost, FLAG)?;
             }
+            Some("--ticks") => {
+                const FLAG: &str = "--ticks";
+                let raw = value(&mut args, FLAG)?;
+                let ticks = raw
+                    .to_str()
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .ok_or_else(|| ArgError::InvalidTicks(raw.to_string_lossy().into_owned()))?;
+                set_once(&mut view.ticks, ticks, FLAG)?;
+            }
             _ => return Err(ArgError::Unknown(arg.to_string_lossy().into_owned())),
         }
     }
@@ -277,6 +297,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
     }
     if view.ghost.is_some() && screenshot.is_none() {
         return Err(ArgError::GhostWithoutScreenshot);
+    }
+    if view.ticks.is_some() && screenshot.is_none() {
+        return Err(ArgError::TicksWithoutScreenshot);
     }
     let mode = match (screenshot, frames) {
         (None, None) if bench => Mode::Bench {
@@ -591,6 +614,7 @@ mod tests {
             pick: None,
             select: None,
             ghost: None,
+            ticks: None,
         };
         assert_eq!(
             run(&["--zoom", "12.5", "--center", "40,-3"]),
@@ -756,6 +780,25 @@ mod tests {
         assert_eq!(
             parse_strs(&["--ghost", "a,1,2"]),
             Err(ArgError::GhostWithoutScreenshot)
+        );
+    }
+
+    #[test]
+    fn ticks_run_the_sim_before_a_screenshot() {
+        let Mode::Screenshot { view, .. } = run(&["--screenshot", "a.png", "--ticks", "1200"])
+        else {
+            panic!("screenshot mode");
+        };
+        assert_eq!(view.ticks, Some(1200));
+        for bad in ["-1", "1.5", "x"] {
+            assert_eq!(
+                parse_strs(&["--screenshot", "a.png", "--ticks", bad]),
+                Err(ArgError::InvalidTicks(bad.into())),
+            );
+        }
+        assert_eq!(
+            parse_strs(&["--ticks", "5"]),
+            Err(ArgError::TicksWithoutScreenshot)
         );
     }
 

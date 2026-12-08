@@ -4,11 +4,21 @@
 // simulation is fixed point and must not see a value that went through f32/f64. See
 // `crates/game-data/src/decimal.rs` for the exact conversion.
 //
-//   name:  identifier used by maps, missions and the client (models, icons).
-//   speed: top speed in tiles per second at 1x game speed (20 ticks per second).
+//   name:      identifier used by maps, missions and the client (models, icons).
+//   speed:     top speed in tiles per second at 1x game speed (20 ticks per second).
+//   harvester: only for units that gather ore and bring it to a refinery:
+//     capacity:    ore units carried when full.
+//     gather_rate: ore units gathered per second while standing on ore.
+//     unload_rate: ore units unloaded per second at a refinery; each is worth one credit.
+//   (Ore fields hold 300 ore units a tile at the rim to 900 in the middle.)
+#![enable(implicit_some)]
 (
     units: [
         (name: "tank", speed: "2.5"),
-        (name: "harvester", speed: "1.5"),
+        (
+            name: "harvester",
+            speed: "1.5",
+            harvester: (capacity: 700, gather_rate: 50, unload_rate: 200),
+        ),
     ],
 )
