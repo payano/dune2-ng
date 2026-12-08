@@ -220,6 +220,80 @@ mod tests {
         );
     }
 
+    /// Whether `player` has every building of `order` standing (a kind listed twice, twice).
+    fn has_build_order(world: &World, player: PlayerId, order: &[game_core::BuildingKind]) -> bool {
+        order.iter().all(|&kind| {
+            let wanted = order.iter().filter(|&&k| k == kind).count();
+            let standing = world
+                .buildings()
+                .iter()
+                .filter(|b| b.owner == player && b.kind == kind)
+                .count();
+            standing >= wanted
+        })
+    }
+
+    /// M3-14: AI against AI on seeds 0 to 5 (the shipped data and starting setup), no AI that
+    /// can build sits for a minute on the credits for any building of its build order while
+    /// the order is unfinished. Seeds 1 and 2 used to start a base where nothing more fit, and
+    /// its AI hoarded credits all game.
+    #[test]
+    fn no_ai_sits_on_credits_with_its_build_order_unfinished() {
+        let (rules, config) = shipped();
+        let costliest = config
+            .build_order
+            .iter()
+            .filter_map(|&kind| rules.building(kind)?.recipe)
+            .map(|recipe| recipe.cost)
+            .max()
+            .expect("the build order has producible buildings");
+        let patience = TEN_MINUTES / 10;
+        let mut stalls = Vec::new();
+        for seed in 0..=5 {
+            let mut world = scenario::start(seed, rules.clone());
+            let mut ais: Vec<Ai> = (0..PLAYERS)
+                .map(|p| Ai::new(PlayerId(p), config.clone()))
+                .collect();
+            let mut waiting = [0u64; PLAYERS as usize];
+            let mut finished = [false; PLAYERS as usize];
+            for tick in 0..SOAK_TICKS {
+                let commands: Vec<Command> =
+                    ais.iter_mut().flat_map(|ai| ai.think(&world)).collect();
+                world.step(&commands);
+                for p in 0..PLAYERS {
+                    let player = PlayerId(p);
+                    let done = has_build_order(&world, player, &config.build_order);
+                    finished[usize::from(p)] |= done;
+                    let can_build = world.buildings().iter().any(|b| {
+                        b.owner == player
+                            && rules
+                                .made_at(b.kind)
+                                .iter()
+                                .any(|item| matches!(item, game_core::Item::Building(_)))
+                    });
+                    let idle = &mut waiting[usize::from(p)];
+                    *idle = if !done && can_build && world.credits(player) >= costliest {
+                        *idle + 1
+                    } else {
+                        0
+                    };
+                    if *idle == patience {
+                        stalls.push(format!(
+                            "seed {seed}, player {p}, tick {tick}: {}",
+                            summary(&world)
+                        ));
+                    }
+                }
+            }
+            println!(
+                "seed {seed}: build order finished {finished:?}, waves {:?}: {}",
+                ais.iter().map(Ai::waves).collect::<Vec<_>>(),
+                summary(&world)
+            );
+        }
+        assert!(stalls.is_empty(), "AIs stalled:\n{}", stalls.join("\n"));
+    }
+
     /// Ten minutes of game time.
     const TEN_MINUTES: u64 = 10 * 60 * 20;
 

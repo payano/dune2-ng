@@ -12,8 +12,8 @@ use bevy::prelude::*;
 use game_core::mapgen::{self, MapGenParams, ore};
 use game_core::path::{self, Pathfinder};
 use game_core::{
-    BuildingId, BuildingKind, Command, FxVec, Item, Map, PlaceError, PlayerId, Rules, UnitKind,
-    World,
+    Ai, AiConfig, BuildingId, BuildingKind, Command, FxVec, Item, Map, PlaceError, PlayerId, Rules,
+    UnitKind, World,
 };
 
 use crate::models::{ModelKind, TeamColor};
@@ -151,20 +151,27 @@ const HALF_MARGIN: i32 = 6;
 /// its side point must bring ore at least this much closer.
 const STEP_COST: u32 = 4 * path::STRAIGHT_COST;
 
-/// How many yard sites [`place_base`] tries, best first, before it settles for the nearest.
+/// How many of the best-scored yard sites [`place_base`] tries before it settles for the
+/// nearest.
 const BASE_TRIES: usize = 24;
+
+/// [`room`] counts up to this many of each building the yard makes: two covers the AI's build
+/// order, which builds no kind more than twice.
+const ROOM_COPIES: usize = 2;
 
 /// Places `owner`'s yard (`kind`) and refinery (`refinery`, if the rules have one) near `home`
 /// where ore is close by path.
 ///
 /// Every valid yard site whose centre column passes `own_half` (or every valid site, if none
 /// does) is scored by its drive to ore ([`drive_to_ore`]) plus [`STEP_COST`] per tile it lies
-/// from the valid site nearest `home`. The best [`BASE_TRIES`] are tried in order (the nearer
-/// site on a tie) on a copy of the world, with the refinery beside the yard
-/// ([`place_refinery`]): the first where the refinery fits and every base still touches the
-/// region richest in ore once both stand ([`reaches_ore`]) is kept, since buildings can wall
-/// in the ground a site was scored from. Failing that, or with no ore
-/// in reach, the site nearest `home`. Returns the yard's centre tile.
+/// from the valid site nearest `home`. The best [`BASE_TRIES`] are tried on a copy of the
+/// world, with the refinery beside the yard ([`place_refinery`]); a trial counts if the
+/// refinery fits and every base still touches the region richest in ore once both stand
+/// ([`reaches_ore`]), since buildings can wall in the ground a site was scored from. Of those,
+/// the one with the most room to build on ([`room`]) wins, then the lowest drive to
+/// ore from the refinery (the yard's site may touch ground near ore that the refinery cannot
+/// stand on) plus the same distance cost, then the better-scored site. With no trial that
+/// counts, or no ore in reach, the site nearest `home`. Returns the yard's centre tile.
 fn place_base(
     world: &mut World,
     owner: PlayerId,
@@ -205,12 +212,38 @@ fn place_base(
             && refinery
                 .is_none_or(|refinery| place_refinery(world, owner, refinery, site).is_some())
     };
-    for &(_, rank) in scored.iter().take(BASE_TRIES) {
+    // The best trial base so far, by (most room, then lowest score, then earliest try).
+    type Rank = (std::cmp::Reverse<usize>, u32, usize);
+    let mut best: Option<(Rank, World, (i32, i32))> = None;
+    for (attempt, &(_, rank)) in scored.iter().take(BASE_TRIES).enumerate() {
         let mut trial = world.clone();
-        if build(&mut trial, valid[rank]) && reaches_ore(&trial, owner) {
-            *world = trial;
-            return Some(centre_of(valid[rank]));
+        let site = valid[rank];
+        if !build(&mut trial, site) || !reaches_ore(&trial, owner) {
+            continue;
         }
+        // The drive from the base's last building: the refinery, where harvesters unload.
+        let last = trial.buildings().last().expect("just built");
+        let Some(drive) = drive_to_ore(
+            trial.map(),
+            last.origin,
+            last.size,
+            &self::to_ore(trial.map()),
+        ) else {
+            continue;
+        };
+        let away = distance_sq(centre_of(site), centre_of(nearest));
+        let key = (
+            std::cmp::Reverse(room(&trial, owner, kind, centre_of(site))),
+            drive + STEP_COST * away.isqrt().unsigned_abs(),
+            attempt,
+        );
+        if best.as_ref().is_none_or(|(best, ..)| key < *best) {
+            best = Some((key, trial, site));
+        }
+    }
+    if let Some((_, trial, site)) = best {
+        *world = trial;
+        return Some(centre_of(site));
     }
     // Without a refinery the yard alone still stands.
     build(world, nearest);
@@ -219,6 +252,32 @@ fn place_base(
         .iter()
         .any(|b| b.owner == owner)
         .then(|| centre_of(nearest))
+}
+
+/// How many buildings `owner`, with its yard (`yard`) centred on `home`, can put up where the AI
+/// would ([`Ai::find_site`]), on a copy of `world`: one of each building the yard makes in
+/// turn, round after round, until one does not fit or [`ROOM_COPIES`] rounds are done. Some
+/// generated starts sit on a rock patch with room for the yard and refinery but little else,
+/// where a base never grows.
+fn room(world: &World, owner: PlayerId, yard: BuildingKind, home: (i32, i32)) -> usize {
+    let mut trial = world.clone();
+    let ai = Ai::new(owner, AiConfig::default());
+    let kinds: Vec<BuildingKind> = trial
+        .rules()
+        .made_at(yard)
+        .into_iter()
+        .filter_map(|item| match item {
+            Item::Building(kind) => Some(kind),
+            Item::Unit(_) => None,
+        })
+        .collect();
+    let rounds = core::iter::repeat_n(&kinds, ROOM_COPIES).flatten();
+    rounds
+        .take_while(|&&kind| {
+            ai.find_site(&trial, kind, home)
+                .is_some_and(|site| trial.spawn_building(owner, kind, site).is_ok())
+        })
+        .count()
 }
 
 /// Whether every player's last building, `owner`'s included, touches the walkable region that
@@ -590,6 +649,43 @@ mod tests {
                 );
             }
             seed = next_seed(seed);
+        }
+    }
+
+    #[test]
+    fn every_base_has_room_to_grow() {
+        // M3-14: seeds 1 and 2 used to put a base on a rock patch with room for nothing past
+        // the yard and refinery, and its AI sat on its credits all game. (Seed 0's player 1
+        // has room for three, the most within its reach; its AI fits its whole build order.)
+        for seed in 0..24 {
+            // The bases alone: the starting units stand around the yards and leave later.
+            let started = start(seed, rules());
+            let map = mapgen::generate(&MapGenParams {
+                seed,
+                ..MapGenParams::default()
+            });
+            let mut world = World::new(rules(), map, seed);
+            for b in started.buildings() {
+                world.spawn_building(b.owner, b.kind, b.origin).unwrap();
+            }
+            for player in 0..PLAYERS {
+                let owner = PlayerId(player);
+                let yard = world.buildings().iter().find(|b| b.owner == owner).unwrap();
+                let home = (
+                    yard.origin.0 + yard.size.0 / 2,
+                    yard.origin.1 + yard.size.1 / 2,
+                );
+                // At least one of each building the yard makes.
+                let kinds = (world.rules().made_at(yard.kind).iter())
+                    .filter(|item| matches!(item, Item::Building(_)))
+                    .count();
+                let room = room(&world, owner, yard.kind, home);
+                assert!(
+                    room >= kinds,
+                    "seed {seed}, player {player}: room for {room} at {:?}",
+                    yard.origin
+                );
+            }
         }
     }
 

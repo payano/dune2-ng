@@ -19,7 +19,10 @@
 //!   plants, when short.
 //! - **Produce**: each idle unit producer queues a harvester while the player has fewer than
 //!   [`AiConfig::harvesters_per_refinery`] per refinery (counting those in production), else
-//!   the armed unit type it has fewest of. Each one's rally point is its doorstep toward the
+//!   the armed unit type it has fewest of. A producer that could make a harvester the player
+//!   lacks, but is making something else the player cannot pay the rest of, cancels it (the
+//!   credits paid come back) and queues the harvester: with its harvesters lost and no income,
+//!   the item would never finish. Each one's rally point is its doorstep toward the
 //!   *gather point*, [`AiConfig::rally_distance`] tiles from the base toward the map centre,
 //!   both on ground from which the far side of the map can be reached.
 //! - **Defend**: armed units at home attack-move to the enemy unit nearest the base that it
@@ -323,8 +326,8 @@ impl Ai {
     }
 
     /// Queues a unit at each idle unit producer (one that makes no buildings: those are
-    /// left to [`Ai::build`]) and keeps each one's rally point on its
-    /// doorstep ([`door`]).
+    /// left to [`Ai::build`]), cancelling an item that blocks a needed harvester (see the
+    /// module docs), and keeps each one's rally point on its doorstep ([`door`]).
     fn produce(
         &self,
         world: &World,
@@ -373,10 +376,27 @@ impl Ai {
                     rally: door,
                 });
             }
-            if !producer.production.queue.is_empty() {
+            let harvester = units.iter().copied().find(|&k| is_harvester(k));
+            // Short of harvesters and unable to pay for the item in production: it would
+            // never finish, so take it back (with what was paid) and make a harvester.
+            let stuck = match producer.production.head(rules) {
+                Some((item, recipe)) => {
+                    harvester.is_some()
+                        && harvesters < wanted
+                        && !matches!(item, Item::Unit(k) if is_harvester(k))
+                        && world.credits(me) < recipe.cost.saturating_sub(producer.production.spent)
+                }
+                None => false,
+            };
+            if stuck && let Some((item, _)) = producer.production.head(rules) {
+                out.push(Command::Cancel {
+                    player: me,
+                    producer: producer.id,
+                    item,
+                });
+            } else if !producer.production.queue.is_empty() {
                 continue;
             }
-            let harvester = units.iter().copied().find(|&k| is_harvester(k));
             let armed = units
                 .iter()
                 .copied()
@@ -915,6 +935,53 @@ mod tests {
         assert_eq!(items[..4], [h, h, u, u]);
         let harvesters = world.units().iter().filter(|u| u.kind == HARVESTER).count();
         assert_eq!(harvesters, 2);
+    }
+
+    #[test]
+    fn a_broke_factory_drops_what_it_cannot_finish_for_a_harvester() {
+        let cost = rules()
+            .unit(UNIT)
+            .and_then(|t| t.recipe)
+            .expect("made")
+            .cost;
+        // A unit in production at a factory, no harvesters, and `credits` at the start.
+        let start = |credits: u32| {
+            let mut world = base();
+            world.set_credits(P0, credits);
+            world.spawn_building(P0, REFINERY, (9, 4)).expect("rock");
+            let factory = world.spawn_building(P0, FACTORY, (4, 9)).expect("rock");
+            let queue = Command::Queue {
+                player: P0,
+                producer: factory,
+                item: Item::Unit(UNIT),
+            };
+            world.step(&[queue]);
+            (world, factory)
+        };
+        let cancel = |factory| Command::Cancel {
+            player: P0,
+            producer: factory,
+            item: Item::Unit(UNIT),
+        };
+        // Able to pay for the rest: it waits.
+        let (world, factory) = start(cost);
+        let commands = Ai::new(P0, config(&[])).think(&world);
+        assert!(!commands.contains(&cancel(factory)), "{commands:?}");
+        assert_eq!(queued(&commands), []);
+        // Half paid and out of credits: it cancels and makes a harvester.
+        let (mut world, factory) = start(cost / 2);
+        while world.credits(P0) > 0 {
+            world.step(&[]);
+        }
+        let production = &world.building(factory).expect("built").production;
+        assert_eq!(production.spent, cost / 2);
+        let commands = Ai::new(P0, config(&[])).think(&world);
+        assert!(commands.contains(&cancel(factory)), "{commands:?}");
+        assert_eq!(queued(&commands), [Item::Unit(HARVESTER)]);
+        world.step(&commands);
+        let production = &world.building(factory).expect("built").production;
+        assert_eq!(production.queue, [Item::Unit(HARVESTER)]);
+        assert!(world.credits(P0) > 0, "the credits paid came back");
     }
 
     #[test]
