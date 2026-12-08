@@ -11,13 +11,26 @@
 //!   command executes, and takes the ready building from its queue.
 //! - Right click or Esc cancels placing; the building stays ready.
 //!
+//! # Walls (M3-17)
+//! A wall is never queued: its panel button starts placing it whenever the local player has
+//! a building that makes it. Pressing the left button starts a line on the tile under the
+//! cursor; dragging stretches it, straight along whichever axis the cursor moved most; a
+//! ghost per tile shows which segments will go up ([`wall_ghosts`]: each must pass the rules,
+//! counting the segments before it as base for the build distance, and be paid for from what
+//! the ones before it leave). Releasing sends one [`Command::PlaceBuilding`] per green
+//! segment, in order from the start; each is paid when the sim places it. The mode stays on
+//! for the next line until right click or Esc.
+//!
 //! # Input priority
 //! Placement runs before selection and before Esc-quits ([`PlacementInput`]), and *consumes*
 //! the buttons it uses (`clear_just_pressed`): a click that places does not also select, a
 //! right click that cancels does not also order a move, and Esc that cancels does not quit.
 //! Selection is switched off while placing ([`is_placing`]).
 //!
-//! Screenshot mode can show a fixed ghost with `--ghost NAME,X,Y` ([`ScreenGhost`]).
+//! Screenshot mode can show a fixed ghost with `--ghost NAME,X,Y` ([`ScreenGhost`]), or a
+//! line of walls with `--ghost wall,X,Y,X2,Y2`.
+
+use std::fmt;
 
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
@@ -41,6 +54,7 @@ impl Plugin for PlacementPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Placement>()
             .init_resource::<Preview>()
+            .init_resource::<WallDrag>()
             .add_systems(Startup, spawn_ghost)
             .add_systems(
                 Update,
@@ -64,29 +78,122 @@ pub struct PlacementInput;
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Placement(pub Option<BuildingKind>);
 
-/// The ghost this frame: what, where, and the rules' verdict. `None` when not placing or the
-/// cursor is off the map.
-#[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Preview(pub Option<Ghost>);
+/// The ghosts this frame: what, where, and the rules' verdict; one, or a line of walls.
+/// Empty when not placing or the cursor is off the map.
+#[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
+pub struct Preview(pub Vec<Ghost>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Ghost {
     pub kind: BuildingKind,
     /// North-west tile of the footprint.
     pub origin: (i32, i32),
-    pub verdict: Result<(), PlaceError>,
+    pub verdict: Result<(), Refusal>,
 }
 
-/// Screenshot mode: a ghost of `kind` at `origin`, every frame.
+/// Why a ghost is red.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// A placement rule.
+    Rule(PlaceError),
+    /// A wall segment the credits left after the ones before it do not pay for.
+    Credits,
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Refusal::Rule(error) => error.fmt(f),
+            Refusal::Credits => f.write_str("not enough credits"),
+        }
+    }
+}
+
+/// Screenshot mode: a ghost of `kind` at `origin`, every frame; for a wall, the line
+/// dragged from there `to` this tile, if given.
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ScreenGhost {
     pub kind: BuildingKind,
     pub origin: (i32, i32),
+    pub to: Option<(i32, i32)>,
 }
+
+/// A line of walls being dragged: the tile the left button went down on and the tile under
+/// the cursor now.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WallDrag(pub Option<((i32, i32), (i32, i32))>);
 
 /// Run condition: a building is being placed.
 pub fn is_placing(placement: Option<Res<Placement>>) -> bool {
     placement.is_some_and(|p| p.0.is_some())
+}
+
+/// Whether the local player can place `kind` now: a ready one waits in a queue, or, for a
+/// wall, they own a building that makes it.
+pub fn can_start(world: &World, kind: BuildingKind) -> bool {
+    let rules = world.rules();
+    let own = || world.buildings().iter().filter(|b| b.owner == LOCAL_PLAYER);
+    match rules.building(kind) {
+        Some(ty) if ty.wall => ty
+            .recipe
+            .is_some_and(|r| own().any(|b| b.kind == r.made_at)),
+        Some(_) => own().any(|b| b.production.ready_building(rules) == Some(kind)),
+        None => false,
+    }
+}
+
+/// The tiles of a wall line dragged from `from` to `to`: straight along the axis the drag
+/// moved most (ties: west to east), from `from` up to `to`'s column or row.
+pub fn wall_line(from: (i32, i32), to: (i32, i32)) -> Vec<(i32, i32)> {
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    if dx.abs() >= dy.abs() {
+        (0..=dx.abs())
+            .map(|i| (from.0 + i * dx.signum(), from.1))
+            .collect()
+    } else {
+        (0..=dy.abs())
+            .map(|i| (from.0, from.1 + i * dy.signum()))
+            .collect()
+    }
+}
+
+/// The ghosts of a line of `kind` walls on `tiles`, in order, as the sim will judge the
+/// commands one after another: a segment too far from the base is fine within the build
+/// distance of a green one before it, and each green one spends its cost from the credits.
+pub fn wall_ghosts(world: &World, kind: BuildingKind, tiles: &[(i32, i32)]) -> Vec<Ghost> {
+    let rules = world.rules();
+    let cost = rules
+        .building(kind)
+        .and_then(|t| t.recipe)
+        .map_or(0, |r| r.cost);
+    let mut credits = world.credits(LOCAL_PLAYER);
+    let mut placed: Vec<(i32, i32)> = Vec::new();
+    let gap = |a: (i32, i32), b: (i32, i32)| (a.0 - b.0).abs().max((a.1 - b.1).abs()) - 1;
+    tiles
+        .iter()
+        .map(|&tile| {
+            let mut verdict = world
+                .can_place(LOCAL_PLAYER, kind, tile)
+                .map_err(Refusal::Rule);
+            if verdict == Err(Refusal::Rule(PlaceError::TooFar))
+                && placed.iter().any(|&p| gap(p, tile) <= rules.build_distance)
+            {
+                verdict = Ok(());
+            }
+            if verdict.is_ok() && credits < cost {
+                verdict = Err(Refusal::Credits);
+            }
+            if verdict.is_ok() {
+                credits -= cost;
+                placed.push(tile);
+            }
+            Ghost {
+                kind,
+                origin: tile,
+                verdict,
+            }
+        })
+        .collect()
 }
 
 /// The footprint origin that centres a `size` footprint on the map point `p` (tile units):
@@ -106,12 +213,18 @@ pub fn ghost(world: &World, kind: BuildingKind, origin: (i32, i32)) -> Ghost {
     Ghost {
         kind,
         origin,
-        verdict: world.can_place(LOCAL_PLAYER, kind, origin),
+        verdict: world
+            .can_place(LOCAL_PLAYER, kind, origin)
+            .map_err(Refusal::Rule),
     }
 }
 
-/// Follows the cursor, places on left click, cancels on right click or Esc (see the module
-/// docs for how the buttons are consumed).
+/// Follows the cursor, places on left click (walls: on releasing a drag), cancels on right
+/// click or Esc (see the module docs for how the buttons are consumed).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a Bevy system: one parameter per resource it reads"
+)]
 fn place(
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut buttons: ResMut<ButtonInput<MouseButton>>,
@@ -119,10 +232,12 @@ fn place(
     sim: Res<Sim>,
     mut placement: ResMut<Placement>,
     mut preview: ResMut<Preview>,
+    mut drag: ResMut<WallDrag>,
     mut pending: ResMut<PendingCommands>,
 ) {
     let Some(kind) = placement.0 else {
-        preview.set_if_neq(Preview(None));
+        preview.set_if_neq(Preview(Vec::new()));
+        drag.set_if_neq(WallDrag(None));
         return;
     };
     // A new world (R) keeps the rules, so the kind stays valid; guard anyway.
@@ -132,16 +247,53 @@ fn place(
     };
     if keys.clear_just_pressed(KeyCode::Escape) || buttons.clear_just_pressed(MouseButton::Right) {
         placement.0 = None;
-        preview.set_if_neq(Preview(None));
+        preview.set_if_neq(Preview(Vec::new()));
+        drag.set_if_neq(WallDrag(None));
         info!("placement cancelled");
         return;
     }
-    let current = pointer.pick.terrain.map(|hit| {
-        let origin = origin_under(Vec2::new(hit.point.x, hit.point.z), (ty.width, ty.height));
-        ghost(sim.world(), kind, origin)
-    });
-    preview.set_if_neq(Preview(current));
+    let under = pointer
+        .pick
+        .terrain
+        .map(|hit| origin_under(Vec2::new(hit.point.x, hit.point.z), (ty.width, ty.height)));
     let alt = keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
+    if ty.wall {
+        if !alt && buttons.clear_just_pressed(MouseButton::Left) {
+            drag.0 = under.map(|tile| (tile, tile));
+        }
+        if let (Some((start, _)), Some(tile)) = (drag.0, under) {
+            drag.0 = Some((start, tile));
+        }
+        let tiles = match drag.0 {
+            Some((from, to)) => wall_line(from, to),
+            None => under.into_iter().collect(),
+        };
+        let ghosts = wall_ghosts(sim.world(), kind, &tiles);
+        if drag.0.is_some() && !buttons.pressed(MouseButton::Left) {
+            buttons.clear_just_released(MouseButton::Left);
+            drag.0 = None;
+            let refused = ghosts.iter().filter(|g| g.verdict.is_err()).count();
+            if refused > 0 {
+                info!(
+                    "{refused} of {} wall segments cannot be built",
+                    ghosts.len()
+                );
+            }
+            pending
+                .0
+                .extend((ghosts.iter()).filter(|g| g.verdict.is_ok()).map(|g| {
+                    Command::PlaceBuilding {
+                        owner: LOCAL_PLAYER,
+                        kind,
+                        origin: g.origin,
+                    }
+                }));
+        }
+        preview.set_if_neq(Preview(ghosts));
+        return;
+    }
+    let current = under.map(|origin| ghost(sim.world(), kind, origin));
+    preview.set_if_neq(Preview(current.into_iter().collect()));
     if alt || !buttons.just_pressed(MouseButton::Left) {
         return;
     }
@@ -157,7 +309,7 @@ fn place(
                 origin: ghost.origin,
             });
             placement.0 = None;
-            preview.set_if_neq(Preview(None));
+            preview.set_if_neq(Preview(Vec::new()));
         }
         Err(error) => info!("cannot build at {:?}: {error}", ghost.origin),
     }
@@ -169,23 +321,44 @@ fn preview_on_screen(
     mut preview: ResMut<Preview>,
     mut logged: Local<bool>,
 ) {
-    let current = ghost(sim.world(), screen.kind, screen.origin);
+    let world = sim.world();
+    let wall = world.rules().building(screen.kind).is_some_and(|t| t.wall);
+    let current = match screen.to {
+        Some(to) if wall => wall_ghosts(world, screen.kind, &wall_line(screen.origin, to)),
+        _ => vec![ghost(world, screen.kind, screen.origin)],
+    };
     if !*logged {
         *logged = true;
-        info!("--ghost at {:?}: {:?}", current.origin, current.verdict);
+        for ghost in &current {
+            info!("--ghost at {:?}: {:?}", ghost.origin, ghost.verdict);
+        }
     }
-    preview.set_if_neq(Preview(Some(current)));
+    preview.set_if_neq(Preview(current));
 }
 
 /// The ghost's mesh (a unit cube) and its two materials.
 #[derive(Resource)]
 struct GhostAssets {
+    mesh: Handle<Mesh>,
     ok: Handle<StandardMaterial>,
     bad: Handle<StandardMaterial>,
 }
 
+/// One ghost box; there are as many as the longest preview so far needed.
 #[derive(Component)]
 struct GhostBox;
+
+fn ghost_box(assets: &GhostAssets) -> impl Bundle {
+    (
+        Name::new("placement ghost"),
+        GhostBox,
+        Mesh3d(assets.mesh.clone()),
+        MeshMaterial3d(assets.bad.clone()),
+        Transform::default(),
+        Visibility::Hidden,
+        NotShadowCaster,
+    )
+}
 
 fn spawn_ghost(
     mut commands: Commands,
@@ -204,23 +377,18 @@ fn spawn_ghost(
         })
     };
     let assets = GhostAssets {
+        mesh: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
         ok: material(GHOST_OK),
         bad: material(GHOST_BAD),
     };
-    commands.spawn((
-        Name::new("placement ghost"),
-        GhostBox,
-        Mesh3d(meshes.add(Cuboid::new(1.0, 1.0, 1.0))),
-        MeshMaterial3d(assets.bad.clone()),
-        Transform::default(),
-        Visibility::Hidden,
-        NotShadowCaster,
-    ));
+    commands.spawn(ghost_box(&assets));
     commands.insert_resource(assets);
 }
 
-/// Places the ghost box over the previewed footprint, coloured by the verdict.
+/// Places a ghost box over each previewed footprint, coloured by its verdict; hides the
+/// boxes left over, and adds boxes when the preview has more ghosts than there are.
 fn draw_ghost(
+    mut commands: Commands,
     preview: Res<Preview>,
     sim: Res<Sim>,
     assets: Option<Res<GhostAssets>>,
@@ -237,8 +405,9 @@ fn draw_ghost(
         return;
     };
     let world = sim.world();
+    let mut shown = preview.0.iter();
     for (mut transform, mut visibility, mut material) in &mut ghosts {
-        let Some(ghost) = preview.0 else {
+        let Some(ghost) = shown.next() else {
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         };
@@ -263,6 +432,10 @@ fn draw_ghost(
         if material.0 != *wanted {
             material.0 = wanted.clone();
         }
+    }
+    // Shown from the next frame on.
+    for _ in shown {
+        commands.spawn(ghost_box(&assets));
     }
 }
 
@@ -310,6 +483,8 @@ mod tests {
         let mut world = World::new(rules, map, 0);
         let yard = world.rules().building_kind("construction_yard").unwrap();
         world.spawn_building(PlayerId(0), yard, (2, 2)).unwrap();
+        // Enough for a few walls, not a long line.
+        world.set_credits(PlayerId(0), 200);
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .insert_resource(Sim::new(world, 0))
@@ -357,8 +532,8 @@ mod tests {
         // Too far from the yard: red, and a click does nothing.
         aim(&mut app, 12.0, 12.5);
         app.update();
-        let preview = app.world().resource::<Preview>().0.expect("ghost");
-        assert_eq!(preview.verdict, Err(PlaceError::TooFar));
+        let preview = app.world().resource::<Preview>().0[0];
+        assert_eq!(preview.verdict, Err(Refusal::Rule(PlaceError::TooFar)));
         click(&mut app, MouseButton::Left);
         assert!(app.world().resource::<PendingCommands>().0.is_empty());
         assert!(app.world().resource::<Placement>().0.is_some());
@@ -375,7 +550,108 @@ mod tests {
             }]
         );
         assert_eq!(app.world().resource::<Placement>().0, None);
-        assert_eq!(app.world().resource::<Preview>().0, None);
+        assert!(app.world().resource::<Preview>().0.is_empty());
+    }
+
+    #[test]
+    fn wall_lines_run_along_the_axis_dragged_most() {
+        assert_eq!(wall_line((3, 4), (3, 4)), [(3, 4)]);
+        assert_eq!(wall_line((3, 4), (6, 5)), [(3, 4), (4, 4), (5, 4), (6, 4)]);
+        assert_eq!(wall_line((3, 4), (2, 1)), [(3, 4), (3, 3), (3, 2), (3, 1)]);
+        assert_eq!(wall_line((3, 4), (1, 6)), [(3, 4), (2, 4), (1, 4)], "a tie");
+    }
+
+    fn press(app: &mut App, down: bool) {
+        let mut buttons = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        buttons.clear();
+        if down {
+            buttons.press(MouseButton::Left);
+        } else {
+            buttons.release(MouseButton::Left);
+        }
+        app.update();
+    }
+
+    fn wall_kind(app: &App) -> BuildingKind {
+        let sim = app.world().resource::<Sim>();
+        sim.world()
+            .rules()
+            .building_kind("wall")
+            .expect("shipped wall")
+    }
+
+    #[test]
+    fn dragging_a_wall_line_places_each_segment_that_passes() {
+        let mut app = app();
+        let wall = wall_kind(&app);
+        {
+            let sim = app.world().resource::<Sim>();
+            assert!(can_start(sim.world(), wall), "the yard makes walls");
+        }
+        start_placing(&mut app, wall);
+        // The yard covers (2..5, 2..5). Press west of it at (0, 7), drag east to (13, 8):
+        // a line along row 7 from x = 0 to 13.
+        aim(&mut app, 0.5, 7.5);
+        press(&mut app, true);
+        aim(&mut app, 13.5, 8.2);
+        app.update();
+        let preview = app.world().resource::<Preview>().0.clone();
+        assert_eq!(preview.len(), 14);
+        assert!(preview.iter().all(|g| g.origin.1 == 7 && g.kind == wall));
+        // Every segment reaches the base through the ones before it; the start money pays.
+        let rules = app.world().resource::<Sim>().world().rules().clone();
+        let cost = rules.building(wall).unwrap().recipe.unwrap().cost;
+        let credits = app.world().resource::<Sim>().world().credits(LOCAL_PLAYER);
+        let affordable = usize::try_from(credits / cost).unwrap();
+        let ok = preview.iter().filter(|g| g.verdict.is_ok()).count();
+        assert!(affordable > 2 && affordable < 14, "{affordable}");
+        assert_eq!(ok, affordable, "{preview:?}");
+        assert!(app.world().resource::<PendingCommands>().0.is_empty());
+
+        press(&mut app, false);
+        let sent = app.world().resource::<PendingCommands>().0.clone();
+        let expected: Vec<Command> = (0..i32::try_from(ok).unwrap())
+            .map(|x| Command::PlaceBuilding {
+                owner: LOCAL_PLAYER,
+                kind: wall,
+                origin: (x, 7),
+            })
+            .collect();
+        assert_eq!(sent, expected);
+        // Still placing walls, ready for the next line.
+        assert_eq!(app.world().resource::<Placement>().0, Some(wall));
+        assert_eq!(app.world().resource::<WallDrag>().0, None);
+    }
+
+    #[test]
+    fn wall_ghosts_count_the_segments_before_them_and_the_credits() {
+        let mut app = app();
+        let wall = wall_kind(&app);
+        let sim = app.world_mut().resource_mut::<Sim>();
+        let world = sim.world();
+        let cost = world.rules().building(wall).unwrap().recipe.unwrap().cost;
+        // Far from the base: red, however long the line.
+        let far = wall_ghosts(world, wall, &wall_line((10, 12), (14, 12)));
+        assert!(
+            far.iter()
+                .all(|g| g.verdict == Err(Refusal::Rule(PlaceError::TooFar)))
+        );
+        // Across the yard: the tiles on it are red, the ones after it green again.
+        let across = wall_ghosts(world, wall, &wall_line((0, 3), (7, 3)));
+        let verdicts: Vec<bool> = across.iter().map(|g| g.verdict.is_ok()).collect();
+        assert_eq!(
+            verdicts,
+            [true, true, false, false, false, true, true, true]
+        );
+        // Only as many as the credits pay for.
+        let credits = world.credits(LOCAL_PLAYER);
+        let n = i32::try_from(credits / cost).unwrap();
+        let long = wall_ghosts(world, wall, &wall_line((5, 6), (5 + n + 1, 6)));
+        assert_eq!(
+            long.iter().filter(|g| g.verdict.is_ok()).count(),
+            usize::try_from(n).unwrap()
+        );
+        assert_eq!(long.last().unwrap().verdict, Err(Refusal::Credits));
     }
 
     #[test]
@@ -384,7 +660,7 @@ mod tests {
         start_placing(&mut app, BuildingKind(2));
         aim(&mut app, 7.0, 3.5);
         app.update();
-        assert!(app.world().resource::<Preview>().0.is_some());
+        assert_eq!(app.world().resource::<Preview>().0.len(), 1);
         let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
         keys.press(KeyCode::Escape);
         app.update();

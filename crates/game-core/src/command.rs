@@ -89,7 +89,9 @@ pub enum Command {
     /// from the queue of the owner's producer with the lowest id that holds one (see
     /// [`production`](crate::production)). Ignored unless such a building is ready and the
     /// placement passes the rules ([`World::can_place`](crate::World::can_place)) when it
-    /// executes; the ready building then keeps waiting.
+    /// executes; the ready building then keeps waiting. A wall
+    /// ([`BuildingType::wall`](crate::BuildingType::wall)) is not taken from a queue: it needs
+    /// a building of the owner's that makes it and the credits, paid when it is placed.
     PlaceBuilding {
         /// Who builds it.
         owner: PlayerId,
@@ -99,7 +101,7 @@ pub enum Command {
         origin: (i32, i32),
     },
     /// `player` appends `item` to the queue of `producer`. Ignored unless the producer is the
-    /// player's, makes that item, and has fewer than
+    /// player's, makes that item (walls are never queued), and has fewer than
     /// [`QUEUE_LIMIT`](crate::production::QUEUE_LIMIT) items queued.
     Queue {
         /// Who orders it.

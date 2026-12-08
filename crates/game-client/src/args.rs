@@ -59,6 +59,9 @@ pub struct View {
     /// Screenshot mode only: show the building placement preview (ghost) of the building
     /// type named `.0` with its north-west tile at `.1`, green or red by the placement rules.
     pub ghost: Option<(String, (i32, i32))>,
+    /// Screenshot mode only, with `ghost` of a wall: the line of wall ghosts dragged from
+    /// `ghost`'s tile to this one.
+    pub ghost_to: Option<(i32, i32)>,
     /// Screenshot mode only: run the simulation this many ticks (no orders) before the first
     /// frame, to show the game some time after the start.
     pub ticks: Option<u64>,
@@ -260,9 +263,11 @@ Options:
   --select <X0,Y0,X1,Y1>
                         With --screenshot: select the units inside this pixel box as if it
                         had been dragged, and draw the box
-  --ghost <NAME,X,Y>    With --screenshot: show the placement preview of building NAME (from
+  --ghost <NAME,X,Y[,X2,Y2]>
+                        With --screenshot: show the placement preview of building NAME (from
                         assets/data/buildings.ron) with its north-west tile at X,Y: green if
-                        player 0 may build there, red if not
+                        player 0 may build there, red if not. For a wall, X2,Y2 shows the
+                        line dragged from X,Y to there
   --ticks <N>           With --screenshot: run the simulation N ticks (20 per second of
                         game time, no orders) before rendering
   --ai <P,...>          With --ticks: these players play as computer opponents while the
@@ -307,8 +312,10 @@ Keys:
   Production panel      Bottom right. Left click: queue one more, or place a READY building
                         (the preview follows the cursor, green: allowed, red: not; left
                         click builds, right click or Esc stops placing). Right click: cancel
-                        the last one queued (refunded). Rally, then a left click on the
-                        ground: where new units go; right click on Rally clears it
+                        the last one queued (refunded). Wall: drag a line on the ground,
+                        one segment paid per tile (stays on until right click or Esc).
+                        Rally, then a left click on the ground: where new units go; right
+                        click on Rally clears it
   P                     Pause and resume
   - / +                 Game speed slower / faster, 0.5x to 8x (also on the keypad)
   R                     Start over on a new random map
@@ -392,8 +399,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
             }
             Some("--ghost") => {
                 const FLAG: &str = "--ghost";
-                let ghost = parse_ghost(value(&mut args, FLAG)?)?;
+                let (ghost, to) = parse_ghost_line(value(&mut args, FLAG)?)?;
                 set_once(&mut view.ghost, ghost, FLAG)?;
+                view.ghost_to = to;
             }
             Some("--ticks") => {
                 const FLAG: &str = "--ticks";
@@ -636,6 +644,26 @@ fn parse_ghost(value: OsString) -> Result<(String, (i32, i32)), ArgError> {
         .ok_or_else(|| ArgError::InvalidGhost(value.to_string_lossy().into_owned()))
 }
 
+/// Parses `NAME,X,Y` like [`parse_ghost`], or `NAME,X,Y,X2,Y2`: a line dragged from X,Y
+/// to X2,Y2.
+fn parse_ghost_line(value: OsString) -> Result<GhostLine, ArgError> {
+    let bad = || ArgError::InvalidGhost(value.to_string_lossy().into_owned());
+    let text = value.to_str().ok_or_else(bad)?;
+    let parts: Vec<&str> = text.split(',').collect();
+    if parts.len() != 5 {
+        return Ok((parse_ghost(value.clone())?, None));
+    }
+    let ghost = parse_ghost(parts[..3].join(",").into()).map_err(|_| bad())?;
+    let to = (parts[3].parse().ok(), parts[4].parse().ok());
+    match to {
+        (Some(x), Some(y)) => Ok((ghost, Some((x, y)))),
+        _ => Err(bad()),
+    }
+}
+
+/// A ghost (name and tile) and the tile a line of them is dragged to, if any.
+type GhostLine = ((String, (i32, i32)), Option<(i32, i32)>);
+
 /// Parses `NAME,PLAYER,X,Y`.
 fn parse_spawn(value: &OsString) -> Option<(String, u8, (i32, i32))> {
     let s = value.to_str()?;
@@ -865,6 +893,7 @@ mod tests {
             pick: None,
             select: None,
             ghost: None,
+            ghost_to: None,
             ticks: None,
             ai: Vec::new(),
             produce: None,
@@ -1024,11 +1053,22 @@ mod tests {
             panic!("screenshot mode");
         };
         assert_eq!(view.ghost, Some(("refinery".into(), (40, -2))));
+        assert_eq!(view.ghost_to, None);
+        let Mode::Screenshot { view, .. } =
+            run(&["--screenshot", "a.png", "--ghost", "wall,4,5,9,6"])
+        else {
+            panic!("screenshot mode");
+        };
+        assert_eq!(view.ghost, Some(("wall".into(), (4, 5))));
+        assert_eq!(view.ghost_to, Some((9, 6)));
         for bad in [
             "refinery",
             "refinery,1",
             ",1,2",
             "a,1,2,3",
+            "a,1,2,3,x",
+            ",1,2,3,4",
+            "a,1,2,3,4,5",
             "a,b,c",
             "a,1.5,2",
         ] {

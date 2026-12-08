@@ -16,11 +16,15 @@
 //   weapon:         the weapon it fires, by name in weapons.ron (leave out for unarmed
 //                   buildings). It fires from the middle of its footprint at enemies its owner
 //                   sees in range, but only while its owner is not short of power.
+//   wall:           a wall segment (default false): 1x1, never queued but placed straight
+//                   away (dragged out in a line in the client), paid for when placed, with no
+//                   build time. Neighbouring walls join. Walls extend the build distance for
+//                   walls only and keep no player in the game.
 //   build:          how the building is produced (leave out for buildings only placed by maps):
 //     at:   the building type whose queue makes it; once finished it waits there until its
-//           owner places it.
-//     cost: credits, paid a little each tick of production.
-//     time: seconds at 1x game speed (rounded down to whole ticks).
+//           owner places it. A wall needs one of these to be placed.
+//     cost: credits, paid a little each tick of production (a wall's when it is placed).
+//     time: seconds at 1x game speed (rounded down to whole ticks); left out for walls.
 #![enable(implicit_some)]
 (
     build_distance: 2,
@@ -71,6 +75,15 @@
             sight: 7,
             weapon: "turret_cannon",
             build: (at: "construction_yard", cost: 600, time: "12"),
+        ),
+        (
+            name: "wall",
+            size: (1, 1),
+            wall: true,
+            health: 300,
+            armour: "structure",
+            sight: 1,
+            build: (at: "construction_yard", cost: 25),
         ),
     ],
 )

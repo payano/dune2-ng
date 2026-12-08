@@ -111,6 +111,8 @@ pub enum PartName {
     Foundation,
     /// Scaffolding around a building under construction; not spawned otherwise.
     Scaffold,
+    /// A wall's stretch toward the next wall east or south ([`spawn_wall_join`]).
+    Join,
 }
 
 /// A model's geometry: its parts, each with a mount relative to the model's origin (the
@@ -160,6 +162,8 @@ pub struct ModelLibrary {
     team_materials: Vec<Handle<FoggedMaterial>>,
     /// Burnt black-brown, for every part of a wreck or ruin.
     charred_material: Handle<FoggedMaterial>,
+    /// A wall's stretch toward the next wall east ([`spawn_wall_join`]).
+    wall_join: PartAsset,
 }
 
 struct PartAsset {
@@ -248,12 +252,20 @@ fn build_library(
         perceptual_roughness: 0.95,
         ..default()
     }));
+    let join = structures::wall_join();
+    let wall_join = PartAsset {
+        name: PartName::Join,
+        mount: Transform::IDENTITY,
+        fixed: add(join.fixed),
+        team: add(join.team),
+    };
     commands.insert_resource(ModelLibrary {
         models,
         buildings,
         fixed_material,
         team_materials,
         charred_material,
+        wall_join,
     });
 }
 
@@ -337,7 +349,7 @@ pub fn spawn_ruin(
         .id();
     for part in parts.iter().filter(|p| p.name != PartName::Scaffold) {
         let squash = match part.name {
-            PartName::Body | PartName::Turret => RUIN_HEIGHT,
+            PartName::Body | PartName::Turret | PartName::Join => RUIN_HEIGHT,
             PartName::Foundation | PartName::Scaffold => 1.0,
         };
         let mount = part.mount * Transform::from_scale(Vec3::new(1.0, squash, 1.0));
@@ -380,6 +392,30 @@ pub fn spawn_building(
     Some(root)
 }
 
+/// Spawns, under the wall model `root`, the stretch of wall in `team` colour from it to the
+/// next wall one tile east, or with `south` one tile south.
+pub fn spawn_wall_join(
+    commands: &mut Commands,
+    library: &ModelLibrary,
+    team: TeamColor,
+    root: Entity,
+    south: bool,
+) {
+    // The join runs along +X; a quarter turn clockwise seen from above points it at +Z.
+    let mount = if south {
+        Transform::from_rotation(Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2))
+    } else {
+        Transform::IDENTITY
+    };
+    spawn_part(
+        commands,
+        library.paint(Some(team)),
+        &library.wall_join,
+        mount,
+        root,
+    );
+}
+
 /// How far construction must be for the scaffold to stand at full height, before the body
 /// starts to rise.
 const SCAFFOLD_UP: f32 = 0.15;
@@ -398,7 +434,7 @@ pub fn construction_pose(name: PartName, progress: f32) -> Transform {
         }
         // A building's gun goes on last, as the body tops out.
         PartName::Turret => ((p - 0.85) / 0.15).clamp(0.0, 1.0),
-        PartName::Foundation => 1.0,
+        PartName::Foundation | PartName::Join => 1.0,
     };
     Transform::from_scale(Vec3::new(1.0, rise.max(0.01), 1.0))
 }

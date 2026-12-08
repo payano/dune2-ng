@@ -33,7 +33,7 @@
 //!   guard the gather point.
 //! - **Attack**: once enough armed units are at home ([`AiConfig::first_wave`], growing by
 //!   [`AiConfig::wave_growth`] per wave up to [`AiConfig::max_wave`]) and the base is not under
-//!   attack, they leave as a wave. The wave attack-moves to the enemy building it remembers
+//!   attack, they leave as a wave. The wave attack-moves to the enemy building (not a wall) it remembers
 //!   nearest its lead unit (the one with the lowest id), else the nearest enemy unit in
 //!   sight, else explores: the point opposite its base through the map centre, or once that
 //!   is explored the unexplored tile nearest it. It fights until it is destroyed; a new wave
@@ -607,6 +607,7 @@ impl Ai {
             .remembered()
             .iter()
             .filter(|r| r.owner != me)
+            .filter(|r| world.rules().building(r.kind).is_some_and(|t| !t.wall))
             .filter_map(|r| {
                 let ring = ring(r.origin, r.size).filter(|&(x, y)| is_open(world, x, y));
                 ring.min_by_key(|&t| (dist2(t, lead), t.1, t.0))

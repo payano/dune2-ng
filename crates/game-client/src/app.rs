@@ -116,6 +116,7 @@ pub fn build(mode: Mode, rules: game_core::Rules, ai: &game_core::AiConfig) -> R
         app.insert_resource(ScreenGhost {
             kind,
             origin: *origin,
+            to: view.ghost_to,
         });
     }
     let roster = Roster::new(&rules);

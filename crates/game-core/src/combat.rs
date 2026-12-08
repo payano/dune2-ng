@@ -37,7 +37,7 @@
 //!   enemies within range.
 //!
 //! A unit keeps its aim while that still qualifies, otherwise picks the nearest enemy that
-//! does: units before buildings, ties to the lower id. Enemies are everything of another
+//! does: units before buildings, walls last, ties to the lower id. Enemies are everything of another
 //! player; outside an attack order, only those its owner sees qualify (see
 //! [`vision`](crate::vision)). An attack order needs a target the player sees when it is
 //! given, but is then followed out of sight. A unit chasing an aim out of range drives to it (a unit's position, or the
@@ -48,7 +48,7 @@
 //! A building whose type has a weapon ([`BuildingType::weapon`](crate::BuildingType::weapon))
 //! fights like a unit without orders, from the middle of its footprint ([`muzzle`]): after
 //! the units, in id order, it keeps its aim ([`Building::aim`]) while that is an enemy its
-//! owner sees within range, else picks the nearest such enemy (units before buildings, ties
+//! owner sees within range, else picks the nearest such enemy (units before buildings, walls last, ties
 //! to the lower id), and fires when the aim is in range and its cooldown
 //! ([`Building::cooldown`]) is zero. It needs power: while its owner is short
 //! ([`Power::is_short`](crate::Power::is_short), counted when it aims) it has no aim and
@@ -185,7 +185,7 @@ impl World {
     }
 
     /// The nearest enemy of `player` sees within `reach` of `centre`: units first, then
-    /// buildings; ties to the lower id.
+    /// buildings other than walls, then walls; ties to the lower id.
     fn nearest_enemy(&self, player: PlayerId, centre: FxVec, reach: Fx) -> Option<Target> {
         let limit = square(reach);
         let mut best: Option<(i64, Target)> = None;
@@ -202,14 +202,19 @@ impl World {
         if best.is_some() {
             return best.map(|(_, t)| t);
         }
-        for building in self
-            .buildings
-            .iter()
-            .filter(|b| b.owner != player && self.sees(player, Target::Building(b.id)))
-        {
-            let d = distance_sq(centre, nearest_point(building, centre));
-            if d <= limit && best.is_none_or(|(b, _)| d < b) {
-                best = Some((d, Target::Building(building.id)));
+        for walls in [false, true] {
+            if best.is_some() {
+                break;
+            }
+            for building in self.buildings.iter().filter(|b| {
+                b.owner != player
+                    && self.rules.building(b.kind).is_some_and(|t| t.wall) == walls
+                    && self.sees(player, Target::Building(b.id))
+            }) {
+                let d = distance_sq(centre, nearest_point(building, centre));
+                if d <= limit && best.is_none_or(|(b, _)| d < b) {
+                    best = Some((d, Target::Building(building.id)));
+                }
             }
         }
         best.map(|(_, t)| t)

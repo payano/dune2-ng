@@ -31,12 +31,14 @@ const YARD: BuildingKind = BuildingKind(0);
 const REFINERY: BuildingKind = BuildingKind(1);
 const FACTORY: BuildingKind = BuildingKind(3);
 const TURRET: BuildingKind = BuildingKind(4);
+const WALL: BuildingKind = BuildingKind(5);
 
 /// Test rules, written out here so the frozen values do not depend on the shipped data
 /// files: unit types from a crawl to a little over a tile per tick, one of them a harvester,
 /// all made at the factory; five building types, the 3×2 one a refinery, the 3×2, 2×2 and
 /// 1×1 made at the yard, the 1×1 a turret with the `gun` that uses no power (players here
-/// stay short of it for long stretches, and a turret short of power never fires). Power: the yard supplies 30, the refinery and factory use 20 and 30, so
+/// stay short of it for long stretches, and a turret short of power never fires), and a
+/// 1×1 wall placed from the yard at once. Power: the yard supplies 30, the refinery and factory use 20 and 30, so
 /// every player starts short (production at 60%) until they place a 2×2, which supplies 40.
 /// Combat: light, heavy and structure armour; a quick light `gun` and a slow, long `cannon`;
 /// the fast unit type and the harvester are unarmed. Units chase 3 tiles beyond range.
@@ -72,6 +74,7 @@ fn rules() -> Rules {
         armour: structure,
         sight: 3 + width,
         weapon: None,
+        wall: false,
     };
     Rules {
         units: vec![
@@ -110,6 +113,12 @@ fn rules() -> Rules {
                 health: 300,
                 weapon: gun,
                 ..building("turret", 1, 1, 120, 0)
+            },
+            BuildingType {
+                health: 150,
+                recipe: made(YARD, 10, 0),
+                wall: true,
+                ..building("wall", 1, 1, 0, 0)
             },
         ],
         build_distance: 2,
@@ -222,7 +231,8 @@ impl Scenario {
             .map(|b| b.id)
             .collect();
         let unit_kinds = i32::try_from(world.rules().units.len()).unwrap();
-        let building_kinds = i32::try_from(world.rules().buildings.len()).unwrap();
+        // Every kind but the wall, which is last: walls get a script of their own below.
+        let building_kinds = i32::try_from(world.rules().buildings.len()).unwrap() - 1;
 
         // Every kind but the harvester, which is last.
         let kinds = i32::try_from(world.rules().units.len()).unwrap() - 1;
@@ -254,7 +264,7 @@ impl Scenario {
         }
         let all_units = UNITS + HARVESTERS * u32::from(PLAYERS);
 
-        let log = (0..TICKS)
+        let log: Vec<Vec<Command>> = (0..TICKS)
             .map(|_| {
                 // Most ticks carry no orders; busy ticks carry several, in a fixed order.
                 let count = match rng.range(0, 8) {
@@ -386,6 +396,32 @@ impl Scenario {
                     .collect()
             })
             .collect();
+        // Walls, from their own seed: now and then a player drags a short line of them,
+        // north to south or west to east, somewhere around its yard.
+        let mut wall_rng = Rng::new(self.script_seed ^ 0x1234);
+        let log = log
+            .into_iter()
+            .map(|mut commands| {
+                if wall_rng.range(0, 100) == 0 {
+                    let owner = PlayerId(u8::try_from(wall_rng.range(0, 2)).unwrap());
+                    let (yx, yy) = yards[usize::from(owner.0)];
+                    let (x, y) = (
+                        wall_rng.range(yx - 5, yx + 8),
+                        wall_rng.range(yy - 5, yy + 8),
+                    );
+                    let across = wall_rng.range(0, 2) == 0;
+                    for i in 0..wall_rng.range(2, 6) {
+                        let origin = if across { (x + i, y) } else { (x, y + i) };
+                        commands.push(Command::PlaceBuilding {
+                            owner,
+                            kind: WALL,
+                            origin,
+                        });
+                    }
+                }
+                commands
+            })
+            .collect();
         (world, log, producers)
     }
 }
@@ -494,7 +530,7 @@ fn the_script_exercises_the_rules() {
     let (mut short_ticks, mut powered_up) = (0, 0);
     let (mut queued, mut queue_started, mut harvest_orders, mut unload_orders) = (0, 0, 0, 0);
     let (mut produced, mut shots, mut hits, mut units_lost, mut buildings_lost) = (0, 0, 0, 0, 0);
-    let mut turret_shots = 0;
+    let (mut turret_shots, mut walls_placed, mut walls_paid) = (0, 0, 0);
     let (mut attacks, mut attack_moves, mut guards, mut chasing) = (0, 0, 0, 0);
     let (mut wrecks_cleared, mut wrecks_left, mut defeats) = (0, 0, 0);
     let (mut threatened, mut fled) = (0, 0);
@@ -669,6 +705,17 @@ fn the_script_exercises_the_rules() {
             .count();
         placed += added;
         rejected += tried - added;
+        for b in world.buildings() {
+            if b.kind == WALL
+                && buildings_before
+                    .binary_search_by_key(&b.id, |x| x.0)
+                    .is_err()
+            {
+                walls_placed += 1;
+                let spent = credits_before[usize::from(b.owner.0)] - world.credits(b.owner);
+                walls_paid += u32::from(spent >= 10);
+            }
+        }
         if world.units().iter().any(|u| u.pos != u.prev_pos) {
             moving_ticks += 1;
         }
@@ -779,6 +826,9 @@ fn the_script_exercises_the_rules() {
     assert!(shots > 400, "{shots} shots");
     // Turrets are placed and fire (M3-16).
     assert!(turret_shots > 10, "{turret_shots} turret shots");
+    // Walls are placed and paid for at once (M3-17).
+    assert!(walls_placed > 2, "{walls_placed} walls placed");
+    assert!(walls_paid > 0, "{walls_paid} of {walls_placed} walls paid");
     assert!(hits > shots / 2, "{hits} hits");
     assert!(units_lost > 20, "{units_lost} units destroyed");
     assert!(buildings_lost > 0, "no building destroyed");
@@ -896,8 +946,8 @@ fn checksum_trace_matches_frozen_value() {
     assert_eq!(trace.len(), TICKS);
     assert_eq!(
         trace.last().copied(),
-        Some(0x5365_aa8d_bafe_1e32),
+        Some(0x73ee_2bf4_d923_f471),
         "final checksum"
     );
-    assert_eq!(fold(&trace), 0xd78d_49a6_40e9_6452, "trace");
+    assert_eq!(fold(&trace), 0xb5f8_0389_291b_41bd, "trace");
 }

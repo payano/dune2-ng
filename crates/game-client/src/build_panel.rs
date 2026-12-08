@@ -9,7 +9,8 @@
 //! shows the power it supplies or uses.
 //!
 //! - Left click on a button queues one more ([`Command::Queue`]); on a ready building it
-//!   starts placing it (`placement.rs`).
+//!   starts placing it (`placement.rs`). Walls are never queued: their button starts placing
+//!   them at once, a line at a time, each segment paid when it is placed.
 //! - Right click on a button cancels the last one queued ([`Command::Cancel`]), with a refund.
 //! - *Rally* in a section header: left click, then left click on the ground sets the
 //!   producer's rally point ([`Command::SetRally`]); right click (or Esc) while choosing
@@ -102,16 +103,26 @@ struct ProgressBar;
 /// One section of the panel: a producer and the items it makes, in the rules' order.
 pub type Layout = Vec<(BuildingId, Vec<Item>)>;
 
-/// The local player's producers, by building id, with what each makes.
+/// The local player's producers, by building id, with what each makes, then the walls it
+/// lets them place.
 pub fn layout(world: &World, player: PlayerId) -> Layout {
     let rules = world.rules();
     world
         .buildings()
         .iter()
         .filter(|b| b.owner == player)
-        .map(|b| (b.id, rules.made_at(b.kind)))
+        .map(|b| {
+            let mut items = rules.made_at(b.kind);
+            items.extend(rules.walls_from(b.kind).into_iter().map(Item::Building));
+            (b.id, items)
+        })
         .filter(|(_, items)| !items.is_empty())
         .collect()
+}
+
+/// Whether `item` is a wall, placed straight from the panel instead of queued.
+pub fn is_wall(rules: &Rules, item: Item) -> bool {
+    matches!(item, Item::Building(kind) if rules.building(kind).is_some_and(|t| t.wall))
 }
 
 /// A type name for people: `construction_yard` → `Construction yard`.
@@ -261,7 +272,9 @@ pub fn left_click(world: &World, producer: BuildingId, item: Item) -> Action {
         .building(producer)
         .and_then(|b| b.production.ready_building(world.rules()));
     match item {
-        Item::Building(kind) if ready == Some(kind) => Action::Place(kind),
+        Item::Building(kind) if ready == Some(kind) || is_wall(world.rules(), item) => {
+            Action::Place(kind)
+        }
         _ => Action::Send(Command::Queue {
             player: LOCAL_PLAYER,
             producer,
@@ -487,7 +500,7 @@ fn panel_input(
                 Action::Send(command) => pending.0.push(command),
             }
         }
-        if right {
+        if right && !is_wall(world.rules(), button.item) {
             pending.0.push(Command::Cancel {
                 player: LOCAL_PLAYER,
                 producer: button.producer,
@@ -528,9 +541,7 @@ fn rally_input(
 ) {
     let world = sim.world();
     if let Some(kind) = placement.0
-        && !world.buildings().iter().any(|b| {
-            b.owner == LOCAL_PLAYER && b.production.ready_building(world.rules()) == Some(kind)
-        })
+        && !crate::placement::can_start(world, kind)
     {
         placement.0 = None;
     }
@@ -588,6 +599,7 @@ fn refresh_buttons(
         for child in children {
             if let Ok(mut text) = texts.get_mut(*child) {
                 let wanted = match state {
+                    Status::Idle if is_wall(rules, button.item) => "drag a line".to_string(),
                     Status::Idle => power_note(rules, button.item),
                     _ => state.text(),
                 };
@@ -740,7 +752,27 @@ mod tests {
         assert_eq!(layout.len(), 1, "the yard; the other player's is not shown");
         assert_eq!(layout[0].0, BuildingId(0));
         let names: Vec<_> = layout[0].1.iter().map(|&i| item_name(rules, i)).collect();
-        assert_eq!(names, ["Refinery", "Power plant", "Factory", "Gun turret"]);
+        assert_eq!(
+            names,
+            ["Refinery", "Power plant", "Factory", "Gun turret", "Wall"]
+        );
+    }
+
+    #[test]
+    fn the_wall_button_starts_placing_at_once() {
+        let world = world();
+        let wall = world.rules().building_kind("wall").unwrap();
+        assert!(is_wall(world.rules(), Item::Building(wall)));
+        assert_eq!(
+            left_click(&world, BuildingId(0), Item::Building(wall)),
+            Action::Place(wall)
+        );
+        let plant = world.rules().building_kind("power_plant").unwrap();
+        assert!(!is_wall(world.rules(), Item::Building(plant)));
+        assert!(matches!(
+            left_click(&world, BuildingId(0), Item::Building(plant)),
+            Action::Send(Command::Queue { .. })
+        ));
     }
 
     #[test]

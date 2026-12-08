@@ -8,8 +8,9 @@
 //!
 //! # Defeat
 //! At the end of every step, after the destroyed are removed, a player still playing is
-//! defeated if they own no building and no armed unit: nothing left that can fight or make
-//! anything. Unarmed units (harvesters) alone do not keep a player in the game. They stay on
+//! defeated if they own no building but walls and no armed unit: nothing left that can fight
+//! or make anything. Walls and unarmed units (harvesters) alone do not keep a player in the
+//! game. They stay on
 //! the map, but the player stays defeated. Players are checked in id order, and the
 //! [`Event::PlayerDefeated`] events follow that order.
 //!
@@ -109,7 +110,8 @@ impl World {
             }
             let player = PlayerId(u8::try_from(i).expect("player ids are u8"));
             let rules = &self.rules;
-            let holds_on = self.buildings.iter().any(|b| b.owner == player)
+            let holds_on = (self.buildings.iter())
+                .any(|b| b.owner == player && rules.building(b.kind).is_some_and(|t| !t.wall))
                 || self.units.iter().any(|u| {
                     u.owner == player && rules.unit(u.kind).is_some_and(|t| t.weapon.is_some())
                 });

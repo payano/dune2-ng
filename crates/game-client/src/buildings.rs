@@ -16,12 +16,21 @@
 //! ([`game_core::Building::aim`], seen from its muzzle) at [`TURRET_RATE`] (game time), and
 //! holds its heading when it aims at nothing. Enemy turrets turn only while the local player
 //! sees them; out of sight they stay as last seen.
+//!
+//! # Walls (M3-17)
+//! A wall segment is a post; each one that has a wall of the same owner next to it east or
+//! south also carries the stretch of wall to it ([`WallJoins`]), so a line reads as one
+//! wall. Joins follow the walls the local player knows of: a gap shot in a line opens at
+//! once. Walls are placed at once in the sim, so they are shown standing, never going up.
 
 use bevy::prelude::*;
 use game_core::{BuildingId, Target, World};
 
 use crate::fog::{self, Fog};
-use crate::models::{ModelLibrary, PartName, TurretYaw, set_construction, spawn_building};
+use crate::models::{
+    BuildingModel, ModelLibrary, PartName, TurretYaw, set_construction, spawn_building,
+    spawn_wall_join,
+};
 use crate::scenario::Roster;
 use crate::sim::{self, Sim};
 use crate::terrain::STEP_HEIGHT;
@@ -42,7 +51,12 @@ impl Plugin for BuildingsPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             Update,
-            (sync_buildings, animate_construction, aim_building_turrets)
+            (
+                sync_buildings,
+                join_walls,
+                animate_construction,
+                aim_building_turrets,
+            )
                 .chain()
                 .after(fog::FogSet),
         );
@@ -134,7 +148,11 @@ fn sync_buildings(
             .map(|s| s.progress);
         // Placed since the last frame in a running world: shown going up. (Enemy buildings
         // first seen later are shown as they stand.)
-        let placed_now = !fresh && newest.is_none_or(|n| id > n);
+        let is_wall = world
+            .rules()
+            .building(building.kind)
+            .is_some_and(|t| t.wall);
+        let placed_now = !fresh && !is_wall && newest.is_none_or(|n| id > n);
         let rising = placed_now.then_some(0.0);
         let construction = held.or(rising);
         if let Some(entity) = spawn_building(
@@ -158,6 +176,84 @@ fn sync_buildings(
     }
     if let Some(last) = world.buildings().last() {
         *newest = Some(newest.map_or(last.id, |n| n.max(last.id)));
+    }
+}
+
+/// On a wall model's root: which neighbours its joins reach (see the module docs).
+#[derive(Component, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WallJoins {
+    pub east: bool,
+    pub south: bool,
+}
+
+/// Which of the neighbours east and south of each known wall are known walls of the same
+/// owner, by building id.
+pub fn wall_joins(world: &World, known: &[game_core::Remembered]) -> Vec<(BuildingId, WallJoins)> {
+    let rules = world.rules();
+    let walls: std::collections::BTreeMap<(i32, i32), game_core::PlayerId> = known
+        .iter()
+        .filter(|r| rules.building(r.kind).is_some_and(|t| t.wall))
+        .map(|r| (r.origin, r.owner))
+        .collect();
+    let joined = |tile: (i32, i32), owner| walls.get(&tile) == Some(&owner);
+    known
+        .iter()
+        .filter_map(|r| {
+            let &owner = walls.get(&r.origin)?;
+            let (x, y) = r.origin;
+            let joins = WallJoins {
+                east: joined((x + 1, y), owner),
+                south: joined((x, y + 1), owner),
+            };
+            Some((r.id, joins))
+        })
+        .collect()
+}
+
+/// A building model as [`join_walls`] sees it: its sim building, model, joins and parts.
+type WallModel = (
+    Entity,
+    &'static BuildingView,
+    &'static BuildingModel,
+    Option<&'static WallJoins>,
+    Option<&'static Children>,
+);
+
+/// Gives each wall model the joins to its neighbours (see the module docs), respawning them
+/// when a neighbour comes or goes.
+fn join_walls(
+    mut commands: Commands,
+    sim: Res<Sim>,
+    library: Option<Res<ModelLibrary>>,
+    fog: Option<Res<Fog>>,
+    walls: Query<WallModel>,
+    parts: Query<&PartName>,
+) {
+    let Some(library) = library else {
+        return;
+    };
+    let world = sim.world();
+    let known = fog::known_buildings(fog.as_deref(), world);
+    let wanted = wall_joins(world, &known);
+    for (entity, view, model, joins, children) in &walls {
+        let Ok(i) = wanted.binary_search_by_key(&view.0, |w| w.0) else {
+            continue;
+        };
+        let want = wanted[i].1;
+        if joins == Some(&want) {
+            continue;
+        }
+        for &child in children.into_iter().flatten() {
+            if parts.get(child) == Ok(&PartName::Join) {
+                commands.entity(child).despawn();
+            }
+        }
+        for (on, south) in [(want.east, false), (want.south, true)] {
+            if on {
+                spawn_wall_join(&mut commands, &library, model.team, entity, south);
+            }
+        }
+        commands.entity(entity).insert(want);
     }
 }
 
@@ -351,6 +447,91 @@ mod tests {
         let east = facing_yaw(Vec2::X).unwrap();
         let end = yaw(&mut app).unwrap();
         assert!((end - east).abs() < 1e-4, "{end} vs {east}");
+    }
+
+    fn joins(app: &mut App) -> Vec<(BuildingId, usize)> {
+        parts(app)
+            .into_iter()
+            .map(|(id, _, names)| (id, names.iter().filter(|&&n| n == PartName::Join).count()))
+            .collect()
+    }
+
+    #[test]
+    fn walls_join_their_neighbours_of_the_same_owner() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(AssetPlugin::default())
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<fog::FoggedMaterial>()
+            .insert_resource(Sim::new(rock_world(), 0))
+            .init_resource::<PendingCommands>()
+            .init_resource::<SimEvents>()
+            .add_plugins((ModelsPlugin, BuildingsPlugin));
+        app.update();
+        let wall = app
+            .world()
+            .resource::<Sim>()
+            .world()
+            .rules()
+            .building_kind("wall")
+            .unwrap();
+        let place = |app: &mut App, tiles: &[(i32, i32)]| {
+            app.world_mut()
+                .resource_mut::<PendingCommands>()
+                .0
+                .extend(tiles.iter().map(|&origin| Command::PlaceBuilding {
+                    owner: PlayerId(0),
+                    kind: wall,
+                    origin,
+                }));
+            app.world_mut().run_system_once(step_world).expect("step");
+            app.update();
+            app.update();
+        };
+        // An L: three along row 6, then one south of the last.
+        place(&mut app, &[(6, 6), (7, 6), (8, 6), (8, 7)]);
+        let ids = |n: u32| BuildingId(n);
+        assert_eq!(
+            joins(&mut app)[2..],
+            [(ids(2), 1), (ids(3), 1), (ids(4), 1), (ids(5), 0)]
+        );
+        // Walls are shown standing at once.
+        assert!(parts(&mut app)[2..].iter().all(|(_, rising, _)| !rising));
+        // A new one at the west end joins on; the others keep theirs.
+        place(&mut app, &[(5, 6)]);
+        assert_eq!(joins(&mut app)[6], (ids(6), 1));
+        assert_eq!(joins(&mut app)[2], (ids(2), 1));
+    }
+
+    #[test]
+    fn a_gap_or_another_owner_breaks_the_join() {
+        let world = rock_world();
+        let wall = world.rules().building_kind("wall").unwrap();
+        let record = |id, owner, origin| game_core::Remembered {
+            id: BuildingId(id),
+            owner: PlayerId(owner),
+            kind: wall,
+            origin,
+            size: (1, 1),
+        };
+        let both = |east, south| WallJoins { east, south };
+        // (6, 6) and (8, 6) with no wall between; (6, 7) under (6, 6) is player 1's.
+        let known = [
+            record(10, 0, (6, 6)),
+            record(11, 0, (8, 6)),
+            record(12, 1, (6, 7)),
+            record(13, 1, (7, 7)),
+        ];
+        assert_eq!(
+            wall_joins(&world, &known),
+            [
+                (BuildingId(10), both(false, false)),
+                (BuildingId(11), both(false, false)),
+                (BuildingId(12), both(true, false)),
+                (BuildingId(13), both(false, false)),
+            ]
+        );
     }
 
     #[test]

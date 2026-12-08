@@ -151,13 +151,17 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   `Construction { start }` and goes up over `CONSTRUCT_TICKS` sim ticks (scaffold, then the body rises), so it
   pauses and speeds with the game; buildings present when a world is first shown stand finished. Armed buildings
   (M3-16) get a `TurretYaw` on their root; `aim_building_turrets` turns it toward the sim building's `aim` (seen
-  from `combat::muzzle`) at `TURRET_RATE`, while the local player sees the building. `ScreenConstruct`
+  from `combat::muzzle`) at `TURRET_RATE`, while the local player sees the building. Walls (M3-17) are posts
+  shown standing at once; `join_walls` gives each the `PartName::Join` stretches to known walls of its owner
+  east and south (`WallJoins`), updated as walls come and go. `ScreenConstruct`
   (`--place` + `--construct`) holds placed buildings at a fixed progress for screenshots.
 - `placement.rs`: `PlacementPlugin` (M2-05): placing a building production made ready. The panel sets
   `Placement`; a ghost box over the footprint under the cursor is green or red by `World::can_place`, left click
-  issues `Command::PlaceBuilding`, right click or Esc stops placing (the building stays ready). Runs in
-  `PlacementInput` before selection and Esc-quits and consumes the buttons it uses. `ScreenGhost` (`--ghost`) for
-  screenshots.
+  issues `Command::PlaceBuilding`, right click or Esc stops placing (the building stays ready). Walls (M3-17):
+  press and drag lays a straight line (`WallDrag`, `wall_line`), a ghost per tile judged as the sim will
+  (`wall_ghosts`: earlier segments count as base, credits run out), and the release sends one `PlaceBuilding`
+  per green segment; the mode stays on. Runs in `PlacementInput` before selection and Esc-quits and consumes the
+  buttons it uses. `ScreenGhost` (`--ghost`, `--ghost wall,X,Y,X2,Y2` for a line) for screenshots.
 - `hud/`: `HudPlugin` (M2-09), the heads-up interface. `top_bar.rs`: credits, a power meter (use against
   supply: green, amber past 80%, red and "LOW POWER: production N%" when short), game speed and game time.
   `minimap.rs`: bottom left, drawn on the CPU into an image (terrain shaded by height, rebuilt with the ore
@@ -315,7 +319,10 @@ Today (`game-core`):
   tick they are ordered. A unit whose leg gets blocked (pushed off its line) requests a new path.
 - Buildings (`building.rs`) block their footprint tiles on the map. Placing one calls `Pathfinder::refresh`
   (weights and regions recomputed, the search in progress restarted); units whose path now crosses it are
-  blocked at its edge and re-path, and a target on a footprint counts as unreachable.
+  blocked at its edge and re-path, and a target on a footprint counts as unreachable. Walls (M3-17,
+  `BuildingType::wall`) are 1×1 buildings never queued: `PlaceBuilding` places one at once if the owner has a
+  building that makes it (`Rules::walls_from`; `Rules::made_at` leaves walls out) and pays its cost then. Walls
+  count toward the build distance of walls only, keep no player in the game, and armed units pick them last.
 - `economy.rs` (M2-06): credits per player and the harvester loop, run per harvester in id order before paths
   are served each tick: gather on ore (`per_tick` share of a per-second rate, no rounding drift) → full, drive
   to the nearest dock tile beside an own refinery → unload into credits (one per ore unit) → back to the nearest

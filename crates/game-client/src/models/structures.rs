@@ -44,9 +44,15 @@ pub fn blueprint(name: &str, width: i32, height: i32) -> Blueprint {
     #[expect(clippy::cast_precision_loss, reason = "footprints are a few tiles")]
     let (w, d) = (width as f32, height as f32);
     let mut base = MeshBuilder::new();
+    // A wall stands on a footing no wider than its post, so a line reads as one wall.
+    let slab = if name == "wall" {
+        Vec2::splat(POST + 0.08)
+    } else {
+        Vec2::new(w - 0.04, d - 0.04)
+    };
     base.bevel_box(
         at(0.0, SLAB / 2.0, 0.0),
-        Vec3::new(w - 0.04, SLAB, d - 0.04),
+        Vec3::new(slab.x, SLAB, slab.y),
         0.03,
         CONCRETE,
         Shading::Flat,
@@ -59,6 +65,7 @@ pub fn blueprint(name: &str, width: i32, height: i32) -> Blueprint {
         "power_plant" => power_plant(&mut body, w, d),
         "factory" => factory(&mut base, &mut body, w, d),
         "gun_turret" => turret = Some(gun_turret(&mut body, w, d)),
+        "wall" => wall_post(&mut body),
         _ => {
             block(&mut body, Vec3::ZERO, Vec2::new(w, d) - 2.0 * INSET, 0.6);
         }
@@ -92,6 +99,74 @@ pub fn blueprint(name: &str, width: i32, height: i32) -> Blueprint {
         .chain(turret)
         .collect(),
     }
+}
+
+/// Side of a wall's post.
+const POST: f32 = 0.44;
+/// Height of a wall's post above the slab; the joins between posts are a little lower.
+const POST_HEIGHT: f32 = 0.5;
+/// Height and thickness of the stretch of wall between two posts.
+const JOIN_HEIGHT: f32 = 0.4;
+const JOIN_THICKNESS: f32 = 0.3;
+
+/// A wall segment on its own: a square concrete post with a team-coloured cap. Neighbouring
+/// segments are joined by [`wall_join`]s.
+fn wall_post(m: &mut MeshBuilder) {
+    m.bevel_box(
+        at(0.0, SLAB + POST_HEIGHT / 2.0, 0.0),
+        Vec3::new(POST, POST_HEIGHT, POST),
+        0.03,
+        WALL_DARK,
+        Shading::Flat,
+    );
+    m.cuboid(
+        at(0.0, SLAB + POST_HEIGHT * 0.45, 0.0),
+        Vec3::new(POST + 0.02, 0.04, POST + 0.02),
+        DARK,
+    );
+    m.bevel_box(
+        at(0.0, SLAB + POST_HEIGHT + 0.03, 0.0),
+        Vec3::new(POST + 0.06, 0.06, POST + 0.06),
+        0.02,
+        Paint::TEAM,
+        Shading::Flat,
+    );
+}
+
+/// The stretch of wall from a post's centre to the next post one tile east (+X): a
+/// footing, the wall with a dark seam, a team stripe and a concrete coping. Turned a quarter, it
+/// joins a post to the one south of it.
+pub fn wall_join() -> super::kit::PartMeshes {
+    let mut m = MeshBuilder::new();
+    m.cuboid(
+        at(0.5, SLAB / 2.0, 0.0),
+        Vec3::new(1.0, SLAB, JOIN_THICKNESS + 0.1),
+        CONCRETE_DARK,
+    );
+    m.bevel_box(
+        at(0.5, SLAB + JOIN_HEIGHT / 2.0, 0.0),
+        Vec3::new(1.0, JOIN_HEIGHT, JOIN_THICKNESS),
+        0.02,
+        WALL,
+        Shading::Flat,
+    );
+    m.cuboid(
+        at(0.5, SLAB + JOIN_HEIGHT * 0.45, 0.0),
+        Vec3::new(1.0, 0.03, JOIN_THICKNESS + 0.01),
+        WALL_DARK,
+    );
+    m.cuboid(
+        at(0.5, SLAB + JOIN_HEIGHT + 0.02, 0.0),
+        Vec3::new(1.0, 0.04, JOIN_THICKNESS + 0.04),
+        CONCRETE,
+    );
+    // A thin team stripe along the face, so a long wall still shows whose it is.
+    m.cuboid(
+        at(0.5, SLAB + JOIN_HEIGHT * 0.75, 0.0),
+        Vec3::new(1.0, 0.05, JOIN_THICKNESS + 0.012),
+        Paint::TEAM,
+    );
+    m.build()
 }
 
 /// Height of a gun turret's drum above the slab; its turret part is mounted on top.
@@ -673,6 +748,23 @@ fn scaffold(w: f32, d: f32, top: f32) -> super::kit::PartMeshes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wall_post_fits_its_tile_and_its_join_reaches_the_next_post() {
+        let bp = blueprint("wall", 1, 1);
+        let (lo, hi) = part(&bp, PartName::Body).bounds().unwrap();
+        assert!(lo.x > -0.5 && hi.x < 0.5 && lo.z > -0.5 && hi.z < 0.5);
+        assert!(!part(&bp, PartName::Body).team.is_empty());
+        let join = wall_join();
+        let (jlo, jhi) = join.bounds().unwrap();
+        assert!(
+            jlo.x.abs() < 1e-3 && (jhi.x - 1.0).abs() < 1e-3,
+            "{jlo} {jhi}"
+        );
+        assert!(jhi.z - jlo.z < POST, "thinner than the posts");
+        assert!(jhi.y < hi.y, "lower than the posts");
+        assert!(!join.team.is_empty());
+    }
 
     const TYPES: [(&str, i32, i32); 5] = [
         ("construction_yard", 3, 3),

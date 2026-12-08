@@ -94,9 +94,10 @@ pub struct UnitType {
 pub struct Recipe {
     /// The building type whose queue makes it.
     pub made_at: BuildingKind,
-    /// Credits, paid a little each tick of production.
+    /// Credits, paid a little each tick of production (a wall's all at once when placed).
     pub cost: u32,
-    /// Production time in ticks at full speed. Positive.
+    /// Production time in ticks at full speed. Positive, except for walls
+    /// ([`BuildingType::wall`]), which are never produced and have `0`.
     pub ticks: u32,
 }
 
@@ -139,6 +140,11 @@ pub struct BuildingType {
     /// The weapon it fires, from the middle of its footprint, at enemies in range while its
     /// owner has power to spare (see [`combat`](crate::combat)); `None` for unarmed buildings.
     pub weapon: Option<WeaponKind>,
+    /// A wall segment: 1×1, never queued, but placed straight away and paid for when placed
+    /// (its recipe has `0` ticks; see [`building`](crate::building)). Walls count toward
+    /// the build distance of walls only, keep no player in the game, and armed units pick
+    /// them last.
+    pub wall: bool,
 }
 
 /// All rule tables.
@@ -212,6 +218,8 @@ pub enum RulesError {
     BadThreatMargin,
     /// A unit or building whose sight is outside `1..=MAX_SIGHT`.
     BadSight(String),
+    /// A wall that is not 1×1, or not made at a building with a `0`-tick recipe.
+    BadWall(String),
 }
 
 impl fmt::Display for RulesError {
@@ -270,6 +278,10 @@ impl fmt::Display for RulesError {
             RulesError::BadSight(name) => {
                 write!(f, "`{name}`: sight must be 1..={} tiles", Rules::MAX_SIGHT)
             }
+            RulesError::BadWall(name) => write!(
+                f,
+                "wall `{name}`: must be 1x1 with a build recipe and no build time"
+            ),
             RulesError::BadBuildDistance(d) => write!(
                 f,
                 "build_distance {d} outside 0..={}",
@@ -315,13 +327,22 @@ impl Rules {
         }) {
             return Err(RulesError::BadHarvester(unit.name.clone()));
         }
-        let bad_recipe = |recipe: &Option<Recipe>| {
-            recipe.is_some_and(|r| r.ticks == 0 || self.building(r.made_at).is_none())
+        let bad_recipe = |recipe: &Option<Recipe>, wall: bool| {
+            recipe.is_some_and(|r| (r.ticks == 0) != wall || self.building(r.made_at).is_none())
         };
-        if let Some(unit) = self.units.iter().find(|u| bad_recipe(&u.recipe)) {
+        if let Some(b) = self.buildings.iter().find(|b| {
+            b.wall && (b.width != 1 || b.height != 1 || b.recipe.is_none_or(|r| r.ticks != 0))
+        }) {
+            return Err(RulesError::BadWall(b.name.clone()));
+        }
+        if let Some(unit) = self.units.iter().find(|u| bad_recipe(&u.recipe, false)) {
             return Err(RulesError::BadRecipe(unit.name.clone()));
         }
-        if let Some(b) = self.buildings.iter().find(|b| bad_recipe(&b.recipe)) {
+        if let Some(b) = self
+            .buildings
+            .iter()
+            .find(|b| bad_recipe(&b.recipe, b.wall))
+        {
             return Err(RulesError::BadRecipe(b.name.clone()));
         }
         let side = 1..=Self::MAX_FOOTPRINT;
@@ -464,8 +485,8 @@ impl Rules {
         }
     }
 
-    /// Everything a `producer` building makes: unit types first, then building types, each
-    /// in table order.
+    /// Everything a `producer` building makes, its queue's items: unit types first, then
+    /// building types other than walls, each in table order.
     #[must_use]
     pub fn made_at(&self, producer: BuildingKind) -> Vec<Item> {
         let at = |recipe: &Option<Recipe>| recipe.is_some_and(|r| r.made_at == producer);
@@ -473,7 +494,7 @@ impl Rules {
             .filter(|&i| at(&self.units[i].recipe))
             .filter_map(|i| u16::try_from(i).ok().map(|i| Item::Unit(UnitKind(i))));
         let buildings = (0..self.buildings.len())
-            .filter(|&i| at(&self.buildings[i].recipe))
+            .filter(|&i| at(&self.buildings[i].recipe) && !self.buildings[i].wall)
             .filter_map(|i| {
                 u16::try_from(i)
                     .ok()
@@ -482,11 +503,24 @@ impl Rules {
         units.chain(buildings).collect()
     }
 
-    /// Whether `kind` makes anything.
+    /// The wall kinds a `producer` building lets its owner place, in table order (walls are
+    /// not in [`Rules::made_at`]: they are never queued).
+    #[must_use]
+    pub fn walls_from(&self, producer: BuildingKind) -> Vec<BuildingKind> {
+        self.building_kinds()
+            .filter(|&k| {
+                self.building(k)
+                    .is_some_and(|b| b.wall && b.recipe.is_some_and(|r| r.made_at == producer))
+            })
+            .collect()
+    }
+
+    /// Whether `kind` makes anything (walls do not count: see [`Rules::walls_from`]).
     #[must_use]
     pub fn is_producer(&self, kind: BuildingKind) -> bool {
         let at = |recipe: &Option<Recipe>| recipe.is_some_and(|r| r.made_at == kind);
-        self.units.iter().any(|u| at(&u.recipe)) || self.buildings.iter().any(|b| at(&b.recipe))
+        self.units.iter().any(|u| at(&u.recipe))
+            || self.buildings.iter().any(|b| !b.wall && at(&b.recipe))
     }
 
     /// Every building kind, in table order.
@@ -502,7 +536,7 @@ impl Rules {
     /// armour (`u16`), weapon (`u8` `0` for none, or `1` and the kind as `u16`) and sight
     /// (`i32`); the building count (`u64`), then per building its name, footprint width and
     /// height (`i32`), refinery flag (`u8`), power (`i32`), recipe, health (`u32`), armour
-    /// (`u16`), sight (`i32`) and weapon (as a unit's); then `build_distance` (`i32`) and `low_power_min_speed` (`u32`); the armour
+    /// (`u16`), sight (`i32`), weapon (as a unit's) and wall flag (`u8`); then `build_distance` (`i32`) and `low_power_min_speed` (`u32`); the armour
     /// count (`u64`) and each name; the weapon count (`u64`), then per weapon its name, damage
     /// (`u32`), range, reload (`u32`), projectile speed, the versus count (`u64`) and each
     /// percentage (`u32`); then `chase_range`, `wreck_ticks` and `ruin_ticks` (`u32`), `threat_margin` and
@@ -542,6 +576,7 @@ impl Rules {
             hash.u16(building.armour.0);
             hash.i32(building.sight);
             hash_weapon(&mut hash, building.weapon);
+            hash.u8(u8::from(building.wall));
         }
         hash.i32(self.build_distance);
         hash.u32(self.low_power_min_speed);
@@ -650,6 +685,34 @@ pub(crate) mod tests {
             armour: ArmourKind(1),
             sight: 4,
             weapon: Some(WeaponKind(0)),
+            wall: false,
+        });
+        rules
+    }
+
+    /// The kind of the wall [`with_wall`] adds.
+    pub(crate) const WALL: BuildingKind = BuildingKind(3);
+
+    /// [`rules`] with a fourth building type, a `wall`: 1×1, placed from the yard for 20
+    /// credits, 200 hit points of heavy armour, sees 1 tile.
+    pub(crate) fn with_wall() -> Rules {
+        let mut rules = rules();
+        rules.buildings.push(BuildingType {
+            name: "wall".to_string(),
+            width: 1,
+            height: 1,
+            refinery: false,
+            power: 0,
+            recipe: Some(Recipe {
+                made_at: BuildingKind(0),
+                cost: 20,
+                ticks: 0,
+            }),
+            health: 200,
+            armour: ArmourKind(1),
+            sight: 1,
+            weapon: None,
+            wall: true,
         });
         rules
     }
@@ -701,6 +764,7 @@ pub(crate) mod tests {
                     armour: ArmourKind(1),
                     sight: 4,
                     weapon: None,
+                    wall: false,
                 },
                 BuildingType {
                     name: "plant".to_string(),
@@ -713,6 +777,7 @@ pub(crate) mod tests {
                     armour: ArmourKind(1),
                     sight: 4,
                     weapon: None,
+                    wall: false,
                 },
                 BuildingType {
                     name: "post".to_string(),
@@ -725,6 +790,7 @@ pub(crate) mod tests {
                     armour: ArmourKind(1),
                     sight: 4,
                     weapon: None,
+                    wall: false,
                 },
             ],
             build_distance: 2,
@@ -809,6 +875,38 @@ pub(crate) mod tests {
         let mut r = rules();
         r.units[0].name.clear();
         assert_eq!(r.validate(), Err(RulesError::EmptyName));
+    }
+
+    #[test]
+    fn walls_are_one_tile_and_placed_at_once() {
+        assert_eq!(with_wall().validate(), Ok(()));
+        let wall = |f: fn(&mut BuildingType)| {
+            let mut r = with_wall();
+            f(&mut r.buildings[usize::from(WALL.0)]);
+            r.validate()
+        };
+        let bad = Err(RulesError::BadWall("wall".into()));
+        assert_eq!(wall(|w| w.width = 2), bad);
+        assert_eq!(wall(|w| w.recipe = None), bad);
+        assert_eq!(wall(|w| w.recipe.as_mut().unwrap().ticks = 3), bad);
+        // A building that is not a wall still needs a production time.
+        assert_eq!(
+            wall(|w| w.wall = false),
+            Err(RulesError::BadRecipe("wall".into()))
+        );
+        let rules = with_wall();
+        assert_eq!(rules.walls_from(BuildingKind(0)), [WALL]);
+        assert!(rules.walls_from(BuildingKind(1)).is_empty());
+        assert!(
+            !rules
+                .made_at(BuildingKind(0))
+                .contains(&Item::Building(WALL))
+        );
+        assert_ne!(with_wall().hash(), {
+            let mut r = with_wall();
+            r.buildings[usize::from(WALL.0)].wall = false;
+            r.hash()
+        });
     }
 
     #[test]

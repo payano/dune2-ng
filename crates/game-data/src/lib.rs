@@ -104,7 +104,9 @@ pub struct BuildDef {
     /// Credits.
     pub cost: u32,
     /// Production time in seconds at 1× game speed; rounded down to whole ticks, at least one.
-    pub time: Decimal,
+    /// Left out for walls, which are placed at once and never produced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time: Option<Decimal>,
 }
 
 /// A harvester's hold and rates in `units.ron` (see [`HarvesterStats`]).
@@ -156,6 +158,10 @@ pub struct BuildingDef {
     /// Name of the weapon it fires, from `weapons.ron`; absent for unarmed buildings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weapon: Option<String>,
+    /// A wall segment: 1×1, placed at once from its `build.at` building and paid then
+    /// (`build` without a `time`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub wall: bool,
 }
 
 /// `weapons.ron`.
@@ -359,8 +365,11 @@ pub fn to_rules(
             .position(|b| b.name == def.at)
             .and_then(|i| u16::try_from(i).ok())
             .ok_or_else(|| error(format!("built at unknown building `{}`", def.at)))?;
-        let ticks = seconds_to_ticks(def.time)
-            .ok_or_else(|| error(format!("build time {} out of range", def.time)))?;
+        let ticks = match def.time {
+            None => 0,
+            Some(time) => seconds_to_ticks(time)
+                .ok_or_else(|| error(format!("build time {time} out of range")))?,
+        };
         Ok(Some(Recipe {
             made_at: BuildingKind(made_at),
             cost: def.cost,
@@ -437,6 +446,7 @@ pub fn to_rules(
                     armour: armour(BUILDINGS_FILE, &def.name, &def.armour)?,
                     sight: def.sight,
                     weapon: weapon_kind(BUILDINGS_FILE, &def.name, &def.weapon)?,
+                    wall: def.wall,
                 })
             })
             .collect::<Result<Vec<_>, DataError>>()?,
@@ -705,6 +715,18 @@ mod tests {
                     .unit_weapon(rules.unit_kind("tank").unwrap())
                     .map(range)
         );
+        // The wall: placed from the yard at once, cheap, one tile, and the only wall.
+        let walls: Vec<_> = rules.buildings.iter().filter(|b| b.wall).collect();
+        assert_eq!(walls.len(), 1);
+        let wall = walls[0];
+        assert_eq!(wall.name, "wall");
+        let recipe = wall.recipe.expect("placed from the yard");
+        assert_eq!(recipe.ticks, 0);
+        assert_eq!(
+            recipe.made_at,
+            rules.building_kind("construction_yard").unwrap()
+        );
+        assert!(recipe.cost < 100 && wall.power == 0);
         // Combat: the tank fires the cannon; the harvester is unarmed; everything has health.
         for (def, ty) in units.units.iter().zip(&rules.units) {
             assert_eq!(def.health, ty.health);
@@ -756,7 +778,7 @@ mod tests {
         assert_eq!(tank_recipe.made_at, factory);
         let def = units.units[0].build.as_ref().expect("in the file");
         assert_eq!(tank_recipe.cost, def.cost);
-        let (time, scale) = def.time.parts();
+        let (time, scale) = def.time.expect("tanks take time").parts();
         assert_eq!(i64::from(tank_recipe.ticks), time * 20 / 10i64.pow(scale));
         assert_eq!(yard.recipe, None);
         for kind in [refinery, factory] {

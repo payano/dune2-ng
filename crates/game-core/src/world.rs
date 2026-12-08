@@ -769,6 +769,25 @@ impl World {
             } => {
                 // Invalid placements are ignored, like any command that no longer applies.
                 let rules = &self.rules;
+                if let Some(ty) = rules.building(kind)
+                    && ty.wall
+                {
+                    // Walls: paid now, from a building that makes them.
+                    let Some(recipe) = ty.recipe else {
+                        return;
+                    };
+                    let maker = self
+                        .buildings
+                        .iter()
+                        .any(|b| b.owner == owner && b.kind == recipe.made_at);
+                    if maker
+                        && self.credits(owner) >= recipe.cost
+                        && self.place(owner, kind, origin, true).is_ok()
+                    {
+                        *self.credits_mut(owner) -= recipe.cost;
+                    }
+                    return;
+                }
                 let Some(producer) = self.buildings.iter().position(|b| {
                     b.owner == owner && b.production.ready_building(rules) == Some(kind)
                 }) else {
@@ -784,8 +803,12 @@ impl World {
                 item,
             } => {
                 let rules = &self.rules;
-                let made_here =
-                    |b: &Building| rules.recipe(item).is_some_and(|r| r.made_at == b.kind);
+                // Walls (no production time) are placed, never queued.
+                let made_here = |b: &Building| {
+                    rules
+                        .recipe(item)
+                        .is_some_and(|r| r.made_at == b.kind && r.ticks > 0)
+                };
                 if let Some(b) = own_building_mut(&mut self.buildings, player, producer)
                     && made_here(b)
                     && b.production.queue.len() < QUEUE_LIMIT
@@ -2696,7 +2719,7 @@ mod tests {
                 expires: 90,
             }]
         );
-        assert_eq!(world.checksum(), 0x2ac8_0be3_2193_edfe);
+        assert_eq!(world.checksum(), 0x6167_1194_5e6e_ba77);
     }
 
     /// Half a tile in raw units.
