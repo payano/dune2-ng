@@ -290,6 +290,11 @@ mod tests {
                 ais.iter().map(Ai::waves).collect::<Vec<_>>(),
                 summary(&world)
             );
+            // M3-15: seed 3's player 0 used to start with no ore of its own, lose its
+            // harvesters by the enemy base and never build past its power plant.
+            if seed == 3 {
+                assert!(finished[0], "seed 3: {}", summary(&world));
+            }
         }
         assert!(stalls.is_empty(), "AIs stalled:\n{}", stalls.join("\n"));
     }
@@ -307,7 +312,9 @@ mod tests {
         ] {
             let mut world = scenario::start(seed, rules.clone());
             let mut ais = [Ai::new(PlayerId(1), config.clone())];
-            let ticks = play(&mut world, &mut ais, 2 * TEN_MINUTES, |_| Vec::new());
+            // Thirty minutes: on the third seed the passive base stands in a far corner, and
+            // its tanks below a plateau rim are found last (won after about 23 minutes).
+            let ticks = play(&mut world, &mut ais, 3 * TEN_MINUTES, |_| Vec::new());
             println!(
                 "seed {seed:#x}: {ticks} ticks, {} waves: {}",
                 ais[0].waves(),

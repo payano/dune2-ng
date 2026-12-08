@@ -89,13 +89,18 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   the sim for the ground height under a float point; `to_fx_vec`/`to_vec2` convert map points (input-side float →
   fixed, fixed → float for rendering).
 - `scenario.rs`: the starting setup until missions exist: map and simulation from one seed; two players, each
-  with a construction yard on its own half of the map, at least 6 tiles from the centre line (of those rock
-  sites, the one with the shortest drive to ore plus one sand step of cost per tile from the site nearest a
-  point 10 tiles west or east of the centre), a refinery beside it (the allowed site closest to ore by drive),
+  with a construction yard on its own half of the map, at least 6 tiles from the centre line (rock sites are
+  scored by the drive to ore on the player's side of the centre line plus one sand step of cost per tile from
+  the site nearest a point 10 tiles west or east of the centre), a refinery beside it (the allowed site closest
+  to that ore by drive),
   1000 credits (`World::set_credits`) and six units (tanks, harvesters) on the open tiles around the yard that
   can drive to the refinery (`World::spawn_building`, `World::spawn_unit` before the first step). The best 24
-  yard sites are tried in order on a copy of the world; the first where the refinery fits and every base
-  still touches the walkable region richest in ore is kept, since buildings can wall in a ramp or a neck. `LOCAL_PLAYER` is player 0. The `Roster` resource maps unit kinds to models (by name) and players to team
+  yard sites are tried on a copy of the world; a trial counts if the refinery fits and every base still touches
+  the walkable region richest in ore (buildings can wall in a ramp or a neck). Of those, the kept one has room
+  for one of each building the yard makes (`room`), then gives every base ore of its own (each player's
+  nearest ore field by path nearer its refinery than any enemy's, `without_own_ore`), then the most room, then
+  the best score. Until a trial has both, the search goes on (up to 240 sites, guided by `OwnOreGuess`); if a
+  player still lacks ore of its own, setup starts over with that player placed last. `LOCAL_PLAYER` is player 0. The `Roster` resource maps unit kinds to models (by name) and players to team
   colours. R (`new_map_on_key`) replaces the world with the next seed of a fixed SplitMix64 sequence.
 - `units.rs`: `UnitsPlugin` (M1-12): one model per sim unit (`UnitView { id, yaw }` on the model root), spawned,
   placed and despawned by unit id each frame. Drawn at `lerp(prev_pos, pos, Time<Fixed>::overstep_fraction)`, so

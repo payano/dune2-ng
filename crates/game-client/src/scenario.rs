@@ -108,18 +108,49 @@ pub fn start(seed: u64, rules: Rules) -> World {
 /// beside it toward that ore. Then starting credits and its group of units on the open tiles
 /// nearest the yard from which they can drive to the refinery (or around the side point if
 /// there is no base).
+///
+/// Players are set up in turn, each base placed knowing the ones before it. If that leaves a
+/// player whose nearest ore field is nearer an enemy base than its own ([`without_own_ore`]),
+/// the setup starts over with those players placed last, so they pick their sites knowing
+/// where the enemy stands; the second setup is kept if every player then has ore of its own.
 fn set_up_players(world: &mut World) {
+    let fresh = world.clone();
+    let order: Vec<u8> = (0..PLAYERS).collect();
+    set_up_in_order(world, &order);
+    let short = without_own_ore(world);
+    if short.is_empty() {
+        return;
+    }
+    let (mut last, mut first): (Vec<u8>, Vec<u8>) = order
+        .into_iter()
+        .partition(|&p| short.contains(&PlayerId(p)));
+    first.append(&mut last);
+    let mut retry = fresh;
+    set_up_in_order(&mut retry, &first);
+    if without_own_ore(&retry).is_empty() {
+        info!("bases placed again in the order {first:?}, so every player has ore of its own");
+        *world = retry;
+    } else {
+        warn!("players {short:?} have no ore field nearer their base than an enemy's");
+    }
+}
+
+/// [`set_up_players`] with the players in `order`.
+fn set_up_in_order(world: &mut World, order: &[u8]) {
     let (width, height) = (world.map().width(), world.map().height());
     let centre = (width / 2, height / 2);
     let yard = world.rules().building_kind(START_BUILDING);
     let refinery = world.rules().building_kind(START_REFINERY);
-    for player in 0..PLAYERS {
+    for &player in order {
         let owner = PlayerId(player);
         let side = if player % 2 == 0 { -1 } else { 1 };
         let home = (centre.0 + side * BASE_OFFSET, centre.1);
         // At least HALF_MARGIN tiles into its own half of the map.
         let own_half = |x: i32| side * (x - centre.0) >= HALF_MARGIN;
-        let base = yard.and_then(|kind| place_base(world, owner, kind, refinery, home, own_half));
+        // Ore on its own side of the centre line (a column on it holds none).
+        let own_ore = |x: i32| side * (2 * x + 1 - width) > 0;
+        let base = yard
+            .and_then(|kind| place_base(world, owner, kind, refinery, home, own_half, &own_ore));
         match base {
             Some(at) => info!("player {player}'s {START_BUILDING} centred on tile {at:?}"),
             None if yard.is_some() => warn!("no site for player {player}'s {START_BUILDING}"),
@@ -151,27 +182,39 @@ const HALF_MARGIN: i32 = 6;
 /// its side point must bring ore at least this much closer.
 const STEP_COST: u32 = 4 * path::STRAIGHT_COST;
 
-/// How many of the best-scored yard sites [`place_base`] tries before it settles for the
-/// nearest.
+/// How many yard sites that count [`place_base`] compares, once one of them gives every base
+/// ore of its own.
 const BASE_TRIES: usize = 24;
+
+/// How many yard sites [`place_base`] tries at most, looking for one that gives every base ore
+/// of its own and room to grow, before it settles for the best of the rest (or the nearest).
+/// Past the first [`BASE_TRIES`] that count, it tries only sites that [`OwnOreGuess`] expects
+/// to give every base ore of its own.
+const MAX_BASE_TRIES: usize = 240;
 
 /// [`room`] counts up to this many of each building the yard makes: two covers the AI's build
 /// order, which builds no kind more than twice.
 const ROOM_COPIES: usize = 2;
 
 /// Places `owner`'s yard (`kind`) and refinery (`refinery`, if the rules have one) near `home`
-/// where ore is close by path.
+/// where its own ore is close by path.
 ///
-/// Every valid yard site whose centre column passes `own_half` (or every valid site, if none
-/// does) is scored by its drive to ore ([`drive_to_ore`]) plus [`STEP_COST`] per tile it lies
-/// from the valid site nearest `home`. The best [`BASE_TRIES`] are tried on a copy of the
-/// world, with the refinery beside the yard ([`place_refinery`]); a trial counts if the
-/// refinery fits and every base still touches the region richest in ore once both stand
-/// ([`reaches_ore`]), since buildings can wall in the ground a site was scored from. Of those,
-/// the one with the most room to build on ([`room`]) wins, then the lowest drive to
-/// ore from the refinery (the yard's site may touch ground near ore that the refinery cannot
-/// stand on) plus the same distance cost, then the better-scored site. With no trial that
-/// counts, or no ore in reach, the site nearest `home`. Returns the yard's centre tile.
+/// Its own ore is the ore whose column passes `own_ore` (all ore, if none does): ore on the
+/// far side of the map, even when a short drive away, is the enemy's to take, and harvesters
+/// sent there drive into its guns. Every valid yard site whose centre column passes `own_half`
+/// (or every valid site, if none does) is scored by its drive to own ore ([`drive_to_ore`])
+/// plus [`STEP_COST`] per tile it lies from the valid site nearest `home`. The best
+/// [`BASE_TRIES`] are tried on a copy of the world, with the refinery beside the yard
+/// ([`place_refinery`]); a trial counts if the refinery fits and every base still touches the
+/// region richest in ore once both stand ([`reaches_ore`]), since buildings can wall in the
+/// ground a site was scored from. Of those, one with room for one of each building the yard
+/// makes ([`room`]) wins, then one where every base's nearest ore field is its own
+/// ([`without_own_ore`]), then the one with the most room to build on, then
+/// the lowest drive to own ore from the refinery (the yard's site may touch ground near ore
+/// that the refinery cannot stand on) plus the same distance cost, then the better-scored
+/// site. Until a trial has both that room and ore of its own for every base, trials go on past
+/// the first [`BASE_TRIES`] that count, up to [`MAX_BASE_TRIES`] sites. With no trial that counts, or
+/// no ore in reach, the site nearest `home`. Returns the yard's centre tile.
 fn place_base(
     world: &mut World,
     owner: PlayerId,
@@ -179,6 +222,7 @@ fn place_base(
     refinery: Option<BuildingKind>,
     home: (i32, i32),
     own_half: impl Fn(i32) -> bool,
+    own_ore: &dyn Fn(i32) -> bool,
 ) -> Option<(i32, i32)> {
     let (w, h) = footprint(world, kind)?;
     let centre_of = |(x, y): (i32, i32)| (x + w / 2, y + h / 2);
@@ -195,7 +239,7 @@ fn place_base(
         valid.retain(|&site| own_half(centre_of(site).0));
     }
     let nearest = *valid.first()?;
-    let to_ore = to_ore(world.map());
+    let to_ore = to_ore(world.map(), own_ore);
     let mut scored: Vec<(u32, usize)> = valid
         .iter()
         .enumerate()
@@ -209,31 +253,66 @@ fn place_base(
     // Whether the yard and, if the rules have one, the refinery both went up.
     let build = |world: &mut World, site| {
         world.spawn_building(owner, kind, site).is_ok()
-            && refinery
-                .is_none_or(|refinery| place_refinery(world, owner, refinery, site).is_some())
+            && refinery.is_none_or(|refinery| {
+                place_refinery(world, owner, refinery, site, own_ore).is_some()
+            })
     };
-    // The best trial base so far, by (most room, then lowest score, then earliest try).
-    type Rank = (std::cmp::Reverse<usize>, u32, usize);
+    // How many kinds of building the yard makes: room for one of each is enough to grow.
+    let kinds = (world.rules().made_at(kind).iter())
+        .filter(|item| matches!(item, Item::Building(_)))
+        .count();
+    // The best trial base so far, by (room for one of each, own ore, most room, lowest score,
+    // earliest try).
+    type Rank = (bool, bool, std::cmp::Reverse<usize>, u32, usize);
     let mut best: Option<(Rank, World, (i32, i32))> = None;
-    for (attempt, &(_, rank)) in scored.iter().take(BASE_TRIES).enumerate() {
-        let mut trial = world.clone();
+    let (mut counted, mut tries) = (0, 0);
+    // Drives from every ore field, for a quick guess whether a site leaves every base ore of
+    // its own, made only once the first trials are done.
+    let mut guess: Option<OwnOreGuess> = None;
+    for (attempt, &(_, rank)) in scored.iter().enumerate() {
+        let good_found =
+            (best.as_ref()).is_some_and(|((cramped, short, ..), ..)| !cramped && !short);
+        if (counted >= BASE_TRIES && good_found) || tries >= MAX_BASE_TRIES {
+            break;
+        }
         let site = valid[rank];
+        if counted >= BASE_TRIES
+            && !guess
+                .get_or_insert_with(|| OwnOreGuess::new(world, owner))
+                .own(world.map(), site, (w, h))
+        {
+            continue;
+        }
+        tries += 1;
+        let mut trial = world.clone();
         if !build(&mut trial, site) || !reaches_ore(&trial, owner) {
             continue;
         }
+        let short = !without_own_ore(&trial).is_empty();
+        // Past the first trials that count, only one with ore of its own and room can win.
+        if counted >= BASE_TRIES && short {
+            continue;
+        }
+        let room = room(&trial, owner, kind, centre_of(site));
+        if counted >= BASE_TRIES && room < kinds {
+            continue;
+        }
+        counted += 1;
         // The drive from the base's last building: the refinery, where harvesters unload.
         let last = trial.buildings().last().expect("just built");
         let Some(drive) = drive_to_ore(
             trial.map(),
             last.origin,
             last.size,
-            &self::to_ore(trial.map()),
+            &self::to_ore(trial.map(), own_ore),
         ) else {
             continue;
         };
         let away = distance_sq(centre_of(site), centre_of(nearest));
         let key = (
-            std::cmp::Reverse(room(&trial, owner, kind, centre_of(site))),
+            room < kinds,
+            short,
+            std::cmp::Reverse(room),
             drive + STEP_COST * away.isqrt().unsigned_abs(),
             attempt,
         );
@@ -319,26 +398,161 @@ fn reaches_ore(world: &World, owner: PlayerId) -> bool {
 }
 
 /// Places `owner`'s refinery where the rules allow, preferring the site with the shortest drive
-/// to ore ([`drive_to_ore`]), then the one nearest the yard at `yard_site`.
+/// to its own ore (in a column passing `own_ore`, see [`to_ore`]; [`drive_to_ore`]), then the one nearest the yard at `yard_site`.
 fn place_refinery(
     world: &mut World,
     owner: PlayerId,
     kind: BuildingKind,
     yard_site: (i32, i32),
+    own_ore: &dyn Fn(i32) -> bool,
 ) -> Option<BuildingId> {
     let size = footprint(world, kind)?;
     let candidates: Vec<(i32, i32)> = sites_by_distance(world, size, yard_site)
         .filter(|&site| world.can_place(owner, kind, site).is_ok())
         .collect();
-    let to_ore = to_ore(world.map());
+    let to_ore = to_ore(world.map(), own_ore);
     let site = best_site(world.map(), size, &candidates, &to_ore, |_| 0)
         .or_else(|| candidates.first().copied())?;
     world.spawn_building(owner, kind, site).ok()
 }
 
-/// For every tile, the cost of the cheapest drive from it to ore ([`ore::drive_costs`]).
-fn to_ore(map: &Map) -> Vec<u32> {
-    ore::drive_costs(map, |x, y| map.get(x, y).is_some_and(|t| t.ore > 0))
+/// For every tile, the cost of the cheapest drive from it to ore in a column passing `own`, or
+/// to any ore if no ore tile does ([`ore::drive_costs`]).
+fn to_ore(map: &Map, own: &dyn Fn(i32) -> bool) -> Vec<u32> {
+    let ore = |x, y| map.get(x, y).is_some_and(|t| t.ore > 0);
+    let any_own = (0..map.height()).any(|y| (0..map.width()).any(|x| own(x) && ore(x, y)));
+    ore::drive_costs(map, |x, y| ore(x, y) && (own(x) || !any_own))
+}
+
+/// The ore fields of `map`: its 8-connected groups of ore tiles, each as row-major tile
+/// indices, in the order of their first tiles.
+fn ore_fields(map: &Map) -> Vec<Vec<usize>> {
+    let ore = |x, y| map.get(x, y).is_some_and(|t| t.ore > 0);
+    let mut seen = vec![false; map.terrain_layer().len()];
+    let mut fields = Vec::new();
+    for y in 0..map.height() {
+        for x in 0..map.width() {
+            if !ore(x, y) || seen[tile_index(map, x, y)] {
+                continue;
+            }
+            seen[tile_index(map, x, y)] = true;
+            let mut field = vec![(x, y)];
+            let mut next = 0;
+            while let Some(&(fx, fy)) = field.get(next) {
+                next += 1;
+                for (dx, dy) in (-1..=1).flat_map(|dy| (-1..=1).map(move |dx| (dx, dy))) {
+                    let (nx, ny) = (fx + dx, fy + dy);
+                    if ore(nx, ny) && !seen[tile_index(map, nx, ny)] {
+                        seen[tile_index(map, nx, ny)] = true;
+                        field.push((nx, ny));
+                    }
+                }
+            }
+            fields.push(field.iter().map(|&(x, y)| tile_index(map, x, y)).collect());
+        }
+    }
+    fields
+}
+
+/// For every player with a building, by player: the drive from its last building (the
+/// refinery, where harvesters unload) to each ore field of [`ore_fields`] (`u32::MAX` if none
+/// reaches it).
+fn field_drives(world: &World) -> Vec<(PlayerId, Vec<u32>)> {
+    let map = world.map();
+    let fields = ore_fields(map);
+    let mut owners: Vec<PlayerId> = world.buildings().iter().map(|b| b.owner).collect();
+    owners.sort_unstable();
+    owners.dedup();
+    owners
+        .into_iter()
+        .map(|player| {
+            let last = (world.buildings().iter())
+                .rfind(|b| b.owner == player)
+                .expect("an owner has a building");
+            let ring: Vec<(i32, i32)> = ring(map, last.origin, last.size).collect();
+            let costs = ore::drive_costs(map, |x, y| ring.contains(&(x, y)));
+            let drives = (fields.iter())
+                .map(|field| field.iter().map(|&i| costs[i]).min().unwrap_or(u32::MAX))
+                .collect();
+            (player, drives)
+        })
+        .collect()
+}
+
+/// A quick guess at whether a base placed at a site leaves every player with ore of its own
+/// ([`without_own_ore`]), without building it: from every ore field's drive to every tile,
+/// and with the site's yard footprint standing in for its refinery.
+struct OwnOreGuess {
+    /// Per ore field ([`ore_fields`]), the drive from it to every tile, row-major.
+    from_field: Vec<Vec<u32>>,
+    /// The other players' drives to every field, as [`field_drives`] gives them.
+    others: Vec<(PlayerId, Vec<u32>)>,
+    /// The player placing a base.
+    owner: PlayerId,
+}
+
+impl OwnOreGuess {
+    fn new(world: &World, owner: PlayerId) -> OwnOreGuess {
+        let map = world.map();
+        let mut field_of = vec![None; map.terrain_layer().len()];
+        let fields = ore_fields(map);
+        for (f, field) in fields.iter().enumerate() {
+            for &i in field {
+                field_of[i] = Some(f);
+            }
+        }
+        let from_field = (0..fields.len())
+            .map(|f| ore::drive_costs(map, |x, y| field_of[tile_index(map, x, y)] == Some(f)))
+            .collect();
+        let others = (field_drives(world).into_iter())
+            .filter(|(player, _)| *player != owner)
+            .collect();
+        OwnOreGuess {
+            from_field,
+            others,
+            owner,
+        }
+    }
+
+    /// Whether a `size` base at `site` likely leaves every player ore of its own.
+    fn own(&self, map: &Map, site: (i32, i32), size: (i32, i32)) -> bool {
+        let ring: Vec<(i32, i32)> = ring(map, site, size).collect();
+        let drives = (self.from_field.iter())
+            .map(|costs| {
+                (ring.iter())
+                    .map(|&(x, y)| costs[tile_index(map, x, y)])
+                    .min()
+                    .unwrap_or(u32::MAX)
+            })
+            .collect();
+        let mut all = self.others.clone();
+        all.push((self.owner, drives));
+        short_of_ore(&all).is_empty()
+    }
+}
+
+/// The players with a building whose nearest ore field by path from their last building (see
+/// [`field_drives`]) is not nearer that building than every other player's, or who reach no
+/// ore: players without ore of their own, short of driving past an enemy base.
+fn without_own_ore(world: &World) -> Vec<PlayerId> {
+    short_of_ore(&field_drives(world))
+}
+
+/// Of players with their drives to every ore field (see [`field_drives`]), those whose nearest
+/// field is not nearer them than every other player, or who reach no ore.
+fn short_of_ore(drives: &[(PlayerId, Vec<u32>)]) -> Vec<PlayerId> {
+    (drives.iter())
+        .filter(|(player, own)| {
+            let nearest = (0..own.len()).min_by_key(|&f| own[f]);
+            !nearest.is_some_and(|f| {
+                own[f] != u32::MAX
+                    && (drives.iter())
+                        .filter(|(other, _)| other != player)
+                        .all(|(_, theirs)| own[f] < theirs[f])
+            })
+        })
+        .map(|&(player, _)| player)
+        .collect()
 }
 
 /// The cheapest drive to ore from a passable tile touching a `size` footprint at `site` (edge
@@ -384,7 +598,7 @@ fn best_site(
 /// ore. `None` if nothing passable touches it.
 fn home_region(map: &Map, site: (i32, i32), size: (i32, i32)) -> Option<u32> {
     let pathfinder = Pathfinder::new(map);
-    let to_ore = to_ore(map);
+    let to_ore = to_ore(map, &|_| true);
     let passable: Vec<(i32, i32)> = ring(map, site, size)
         .filter(|&(x, y)| map.is_passable(x, y))
         .collect();
@@ -686,6 +900,32 @@ mod tests {
                     yard.origin
                 );
             }
+        }
+    }
+
+    #[test]
+    fn every_players_nearest_ore_is_its_own() {
+        // M3-15: on seed 3 both bases stood on one plateau whose ways out all lie on player
+        // 1's side; player 0's nearest fields by path lay 29 and 43 steps from the enemy's
+        // refinery but 59 and 72 from its own, and its harvesters drove into the enemy's guns.
+        // Seeds 15 and 22 have no fair pair of sites: both starts share a plateau whose ways
+        // out all lie on one side, and the other side has no rock with room (M3-18).
+        for seed in (0..24).filter(|seed| ![15, 22].contains(seed)) {
+            let world = start(seed, rules());
+            let drives = field_drives(&world);
+            for (player, own) in &drives {
+                let nearest = (0..own.len()).min_by_key(|&f| own[f]).unwrap();
+                for (_, theirs) in drives.iter().filter(|(other, _)| other != player) {
+                    assert!(
+                        own[nearest] < theirs[nearest],
+                        "seed {seed}, player {}: nearest field {} steps from its refinery, {} from the enemy's",
+                        player.0,
+                        own[nearest] / STEP_COST,
+                        theirs[nearest] / STEP_COST
+                    );
+                }
+            }
+            assert!(without_own_ore(&world).is_empty(), "seed {seed}");
         }
     }
 
