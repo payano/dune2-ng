@@ -364,7 +364,7 @@ mod tests {
                 map.set_corner_height(cx, cy, Map::STEPS_PER_LEVEL);
             }
         }
-        let world = World::new(map, 1);
+        let world = World::new(game_core::Rules::default(), map, 1);
         let g = ground(&world);
         let top = f32::from(Map::STEPS_PER_LEVEL) * STEP_HEIGHT;
         assert_eq!(g.heights, (0.0, top));

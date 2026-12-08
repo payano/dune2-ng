@@ -4,12 +4,14 @@ use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
+use crate::building::{self, Building, BuildingId, PlaceError};
 use crate::command::Command;
 use crate::crowd::{self, Grid};
 use crate::fx::{Fx, FxVec};
 use crate::map::Map;
 use crate::path::{self, Pathfinder};
 use crate::rng::Rng;
+use crate::rules::{BuildingKind, PlayerId, Rules, UnitKind};
 
 /// Simulation ticks per second of game time at 1× speed. Game speed changes how many ticks run
 /// per real second, never what a tick does.
@@ -34,6 +36,10 @@ pub struct UnitId(pub u32);
 pub struct Unit {
     /// Stable identity.
     pub id: UnitId,
+    /// Who owns it.
+    pub owner: PlayerId,
+    /// Its type in [`Rules::units`].
+    pub kind: UnitKind,
     /// Current position in tile units. Always on a passable tile.
     pub pos: FxVec,
     /// Position at the start of the most recent step, for every unit whether it moved or not;
@@ -49,7 +55,8 @@ pub struct Unit {
     /// the unit will stop (usually `target`). Empty when idle or waiting for a path. Drawing
     /// `pos` followed by these shows the planned route.
     pub path: Vec<FxVec>,
-    /// Maximum distance moved per tick, in tiles. Non-negative.
+    /// Maximum distance moved per tick, in tiles. Non-negative. Taken from the unit's type
+    /// when it is spawned.
     pub speed: Fx,
     /// How close to its destination the unit may stop when the spot is crowded (see
     /// [`crowd`]). Set by each order from the size of its group.
@@ -65,15 +72,22 @@ pub struct Unit {
 #[derive(Clone, Debug)]
 pub struct World {
     tick: u64,
+    /// The balance tables; never change after construction.
+    rules: Rules,
+    /// [`Rules::hash`] of `rules`, computed once.
+    rules_hash: u64,
     map: Map,
     rng: Rng,
     /// Sorted by id; ids increase monotonically, so pushing keeps it sorted.
     units: Vec<Unit>,
     next_unit_id: u32,
+    /// Sorted by id; ids increase monotonically, so pushing keeps it sorted.
+    buildings: Vec<Building>,
+    next_building_id: u32,
     /// Units waiting for a path, first served first. The front one's search may be under
     /// way in `pathfinder`. A unit appears at most once.
     path_queue: VecDeque<UnitId>,
-    /// Built from `map`; holds the paused search of the front of `path_queue`, if any. Its
+    /// Built from `map` and refreshed when buildings change passability; holds the paused search of the front of `path_queue`, if any. Its
     /// state is a function of the map and its [`path::SearchProgress`], which is hashed.
     pathfinder: Pathfinder,
     /// Node pops spent on paths during the last step.
@@ -83,32 +97,43 @@ pub struct World {
 }
 
 impl World {
-    /// Creates a world at tick 0 on `map`, with the simulation's random generator seeded from
-    /// `seed`. Every peer must use the same map and seed.
+    /// Creates a world at tick 0 with `rules` on `map`, with the simulation's random generator
+    /// seeded from `seed`. Every peer must use the same rules, map and seed.
+    ///
+    /// # Panics
+    /// If `rules` fail [`Rules::validate`].
     #[must_use]
-    pub fn new(map: Map, seed: u64) -> World {
+    pub fn new(rules: Rules, map: Map, seed: u64) -> World {
+        if let Err(error) = rules.validate() {
+            panic!("World::new with invalid rules: {error}");
+        }
         World {
             tick: 0,
+            rules_hash: rules.hash(),
+            rules,
             pathfinder: Pathfinder::new(&map),
             map,
             rng: Rng::new(seed),
             units: Vec::new(),
             next_unit_id: 0,
+            buildings: Vec::new(),
+            next_building_id: 0,
             path_queue: VecDeque::new(),
             path_nodes: 0,
             grid: Grid::default(),
         }
     }
 
-    /// Places a new idle unit at `pos` during scenario setup and returns its id.
+    /// Places a new idle `kind` unit of `owner` at `pos` during scenario setup and returns its
+    /// id. Its speed comes from the unit type.
     ///
     /// Setup is part of the world's initial state, so every peer must perform the same spawns
     /// in the same order. Units appearing during play come from rules inside [`World::step`].
     ///
     /// # Panics
-    /// If the world has already stepped, if `pos` is not on a passable tile, or if `speed` is
-    /// negative.
-    pub fn spawn_unit(&mut self, pos: FxVec, speed: Fx) -> UnitId {
+    /// If the world has already stepped, if `pos` is not on a passable tile, or if `kind` is
+    /// not in the rules.
+    pub fn spawn_unit(&mut self, owner: PlayerId, kind: UnitKind, pos: FxVec) -> UnitId {
         assert_eq!(
             self.tick, 0,
             "spawn_unit is for setup before the first step"
@@ -118,11 +143,17 @@ impl World {
             self.map.is_passable(tx, ty),
             "spawn_unit on impassable tile ({tx}, {ty})"
         );
-        assert!(speed >= Fx::ZERO, "spawn_unit with negative speed {speed}");
+        let speed = self
+            .rules
+            .unit(kind)
+            .unwrap_or_else(|| panic!("spawn_unit with unknown kind {kind:?}"))
+            .speed;
         let id = UnitId(self.next_unit_id);
         self.next_unit_id += 1;
         self.units.push(Unit {
             id,
+            owner,
+            kind,
             pos,
             prev_pos: pos,
             target: None,
@@ -131,6 +162,129 @@ impl World {
             arrive_radius: Fx::ZERO,
             stall: 0,
         });
+        id
+    }
+
+    /// Places a complete `kind` building of `owner` with its north-west tile at `origin`
+    /// during scenario setup (a starting construction yard), and returns its id. Checks every
+    /// placement rule except nearness to the owner's base ([`World::can_place`]).
+    ///
+    /// # Errors
+    /// The broken placement rule; the world is unchanged then.
+    ///
+    /// # Panics
+    /// If the world has already stepped.
+    pub fn spawn_building(
+        &mut self,
+        owner: PlayerId,
+        kind: BuildingKind,
+        origin: (i32, i32),
+    ) -> Result<BuildingId, PlaceError> {
+        assert_eq!(
+            self.tick, 0,
+            "spawn_building is for setup before the first step"
+        );
+        self.place(owner, kind, origin, false)
+    }
+
+    /// Whether `owner` may place a `kind` building with its north-west tile at `origin` now,
+    /// or which rule forbids it (see [`building`]). A [`Command::PlaceBuilding`] runs the
+    /// same check when it executes, against the state of that moment.
+    ///
+    /// # Errors
+    /// The first placement rule that fails.
+    pub fn can_place(
+        &self,
+        owner: PlayerId,
+        kind: BuildingKind,
+        origin: (i32, i32),
+    ) -> Result<(), PlaceError> {
+        building::check_placement(
+            &self.rules,
+            &self.map,
+            &self.units,
+            &self.buildings,
+            owner,
+            kind,
+            origin,
+            true,
+        )
+        .map(|_| ())
+    }
+
+    /// Checks the placement rules and, if they pass, adds the building, blocks its tiles and
+    /// refreshes the pathfinder (abandoning the search in progress, which the path queue
+    /// restarts from scratch).
+    fn place(
+        &mut self,
+        owner: PlayerId,
+        kind: BuildingKind,
+        origin: (i32, i32),
+        need_base: bool,
+    ) -> Result<BuildingId, PlaceError> {
+        let size = building::check_placement(
+            &self.rules,
+            &self.map,
+            &self.units,
+            &self.buildings,
+            owner,
+            kind,
+            origin,
+            need_base,
+        )?;
+        let id = BuildingId(self.next_building_id);
+        self.next_building_id += 1;
+        for (x, y) in building::Footprint::new(origin, size).tiles() {
+            self.map.set_blocked(x, y, true);
+        }
+        self.pathfinder.refresh(&self.map);
+        self.buildings.push(Building {
+            id,
+            owner,
+            kind,
+            origin,
+            size,
+        });
+        Ok(id)
+    }
+
+    /// The rules the world runs with.
+    #[must_use]
+    pub const fn rules(&self) -> &Rules {
+        &self.rules
+    }
+
+    /// All buildings, sorted by id.
+    #[must_use]
+    pub fn buildings(&self) -> &[Building] {
+        &self.buildings
+    }
+
+    /// The building with `id`, if it exists.
+    #[must_use]
+    pub fn building(&self, id: BuildingId) -> Option<&Building> {
+        self.buildings
+            .binary_search_by_key(&id, |b| b.id)
+            .ok()
+            .map(|i| &self.buildings[i])
+    }
+
+    /// The building covering tile `(x, y)`, if any.
+    #[must_use]
+    pub fn building_at(&self, x: i32, y: i32) -> Option<&Building> {
+        if !self.map.is_blocked(x, y) {
+            return None;
+        }
+        self.buildings.iter().find(|b| b.covers(x, y))
+    }
+
+    /// Spawns a unit of kind 0 for player 0 with `speed` instead of its type's: for tests of
+    /// movement at many speeds.
+    #[cfg(test)]
+    pub(crate) fn spawn_with_speed(&mut self, pos: FxVec, speed: Fx) -> UnitId {
+        assert!(speed >= Fx::ZERO);
+        let id = self.spawn_unit(PlayerId(0), UnitKind(0), pos);
+        self.unit_mut(id).expect("spawned").speed = speed;
         id
     }
 
@@ -176,9 +330,14 @@ impl World {
     /// 2. Applies `commands` in slice order. The caller supplies them in a canonical order that
     ///    is identical on every peer. A `Move` whose target is on an impassable or off-map tile
     ///    is ignored as a whole, so the listed units keep their current orders. Otherwise each
-    ///    listed unit that exists, in id order, gets the target, drops its waypoints (it stands
-    ///    still until its new path is ready) and joins the end of the path queue unless it is
-    ///    already in it. If its search was under way, the search restarts.
+    ///    listed unit that exists and belongs to the ordering player, in id order, gets the
+    ///    target, drops its waypoints (it stands still until its new path is ready) and joins
+    ///    the end of the path queue unless it is already in it. If its search was under way,
+    ///    the search restarts. A `PlaceBuilding` that passes [`World::can_place`] adds the
+    ///    building (complete), blocks its tiles and refreshes the pathfinder; the search under
+    ///    way, if any, restarts. Units already moving keep their waypoints: one whose next leg
+    ///    now crosses the building is blocked at its edge and asks for a new path (see below),
+    ///    and a target on the footprint counts as unreachable (the path ends next to it).
     /// 3. **Paths**: serves the path queue from the front with a budget of
     ///    [`PATH_NODES_PER_TICK`] node pops; a search that runs out pauses and resumes next
     ///    tick (see [`path`]). A search runs from the unit's tile to its target's
@@ -241,15 +400,21 @@ impl World {
     /// probability. Peers compare it to detect desyncs. Integers are fed as little-endian
     /// bytes and [`Fx`] values as their raw `i32`, in this order:
     ///
-    /// 1. The tick (`u64`), then the generator state (`u64`).
+    /// 1. The tick (`u64`), the generator state (`u64`), then the rules' hash
+    ///    ([`Rules::hash`], `u64`).
     /// 2. The map: width and height (`i32`), the terrain layer row-major (one `u8` discriminant
-    ///    per tile), the ore layer row-major (`u16` per tile), then the height layer row-major
-    ///    over corners (`u8` per corner).
+    ///    per tile), the ore layer row-major (`u16` per tile), the height layer row-major
+    ///    over corners (`u8` per corner), then the blocked layer row-major (`u8` 0 or 1 per
+    ///    tile).
     /// 3. The next unit id (`u32`), then the unit count (`u64`).
-    /// 4. Every unit in id order: id (`u32`), `pos` and `prev_pos` (x then y), `target` (`u8`
-    ///    `0` for `None`, or `1` followed by x and y), `speed`, the waypoint count (`u64`) and
-    ///    each waypoint (x then y), the arrival radius, then the stall count (`u8`).
-    /// 5. The path queue: its length (`u64`) and each unit id (`u32`) from the front; then the
+    /// 4. Every unit in id order: id (`u32`), owner (`u8`), kind (`u16`), `pos` and
+    ///    `prev_pos` (x then y), `target` (`u8` `0` for `None`, or `1` followed by x and y),
+    ///    `speed`, the waypoint count (`u64`) and each waypoint (x then y), the arrival radius,
+    ///    then the stall count (`u8`).
+    /// 5. The next building id (`u32`), the building count (`u64`), then every building in id
+    ///    order: id (`u32`), owner (`u8`), kind (`u16`), origin x and y, width and height
+    ///    (`i32`).
+    /// 6. The path queue: its length (`u64`) and each unit id (`u32`) from the front; then the
     ///    paused search (`u8` `0` for none, or `1` followed by its start, goal and node count
     ///    as `u32`); then the path nodes spent in the last step (`u32`).
     ///
@@ -259,11 +424,23 @@ impl World {
         let mut hash = Fnv1a::new();
         hash.u64(self.tick);
         hash.u64(self.rng.state());
+        hash.u64(self.rules_hash);
         hash_map(&mut hash, &self.map);
         hash.u32(self.next_unit_id);
         hash.u64(self.units.len() as u64);
         for unit in &self.units {
             hash_unit(&mut hash, unit);
+        }
+        hash.u32(self.next_building_id);
+        hash.u64(self.buildings.len() as u64);
+        for building in &self.buildings {
+            hash.u32(building.id.0);
+            hash.u8(building.owner.0);
+            hash.u16(building.kind.0);
+            hash.i32(building.origin.0);
+            hash.i32(building.origin.1);
+            hash.i32(building.size.0);
+            hash.i32(building.size.1);
         }
         hash.u64(self.path_queue.len() as u64);
         for id in &self.path_queue {
@@ -285,7 +462,11 @@ impl World {
     /// Applies one command (see [`World::step`]).
     fn apply(&mut self, command: &Command) {
         match command {
-            Command::Move { units, target } => {
+            Command::Move {
+                player,
+                units,
+                target,
+            } => {
                 let (tx, ty) = target.tile();
                 if !self.map.is_passable(tx, ty) {
                     return;
@@ -293,7 +474,7 @@ impl World {
                 let mut ids: Vec<UnitId> = units
                     .iter()
                     .copied()
-                    .filter(|&id| self.unit_index(id).is_some())
+                    .filter(|&id| self.unit(id).is_some_and(|u| u.owner == *player))
                     .collect();
                 ids.sort_unstable();
                 ids.dedup();
@@ -306,6 +487,14 @@ impl World {
                     unit.stall = 0;
                     self.request_path(id);
                 }
+            }
+            &Command::PlaceBuilding {
+                owner,
+                kind,
+                origin,
+            } => {
+                // Invalid placements are ignored, like any command that no longer applies.
+                let _ = self.place(owner, kind, origin, true);
             }
         }
     }
@@ -364,7 +553,7 @@ impl World {
         self.units.binary_search_by_key(&id, |unit| unit.id).ok()
     }
 
-    fn unit_mut(&mut self, id: UnitId) -> Option<&mut Unit> {
+    pub(crate) fn unit_mut(&mut self, id: UnitId) -> Option<&mut Unit> {
         self.unit_index(id).map(|i| &mut self.units[i])
     }
 }
@@ -547,11 +736,16 @@ fn hash_map(hash: &mut Fnv1a, map: &Map) {
         hash.u16(ore);
     }
     hash.bytes(map.height_layer());
+    for &blocked in map.blocked_layer() {
+        hash.u8(u8::from(blocked));
+    }
 }
 
 /// Feeds `unit` into `hash` (see [`World::checksum`]).
 fn hash_unit(hash: &mut Fnv1a, unit: &Unit) {
     hash.u32(unit.id.0);
+    hash.u8(unit.owner.0);
+    hash.u16(unit.kind.0);
     hash.fx_vec(unit.pos);
     hash.fx_vec(unit.prev_pos);
     match unit.target {
@@ -575,52 +769,58 @@ fn hash_unit(hash: &mut Fnv1a, unit: &Unit) {
 ///
 /// Written out by hand rather than built on `core::hash::Hash`, whose derived output is not
 /// guaranteed to stay the same across Rust versions.
-struct Fnv1a(u64);
+pub(crate) struct Fnv1a(u64);
 
 impl Fnv1a {
     const OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
     const PRIME: u64 = 0x0000_0100_0000_01b3;
 
-    const fn new() -> Fnv1a {
+    pub(crate) const fn new() -> Fnv1a {
         Fnv1a(Self::OFFSET_BASIS)
     }
 
-    fn bytes(&mut self, bytes: &[u8]) {
+    pub(crate) fn bytes(&mut self, bytes: &[u8]) {
         for &byte in bytes {
             self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(Self::PRIME);
         }
     }
 
-    fn u8(&mut self, value: u8) {
+    pub(crate) fn u8(&mut self, value: u8) {
         self.bytes(&[value]);
     }
 
-    fn u16(&mut self, value: u16) {
+    pub(crate) fn u16(&mut self, value: u16) {
         self.bytes(&value.to_le_bytes());
     }
 
-    fn u32(&mut self, value: u32) {
+    pub(crate) fn u32(&mut self, value: u32) {
         self.bytes(&value.to_le_bytes());
     }
 
-    fn u64(&mut self, value: u64) {
+    pub(crate) fn u64(&mut self, value: u64) {
         self.bytes(&value.to_le_bytes());
     }
 
-    fn i32(&mut self, value: i32) {
+    pub(crate) fn i32(&mut self, value: i32) {
         self.bytes(&value.to_le_bytes());
     }
 
-    fn fx(&mut self, value: Fx) {
+    pub(crate) fn fx(&mut self, value: Fx) {
         self.i32(value.raw());
     }
 
-    fn fx_vec(&mut self, value: FxVec) {
+    pub(crate) fn fx_vec(&mut self, value: FxVec) {
         self.fx(value.x);
         self.fx(value.y);
     }
 
-    const fn finish(&self) -> u64 {
+    /// A length-prefixed string: its byte length (`u64`), then its UTF-8 bytes.
+    pub(crate) fn str(&mut self, value: &str) {
+        self.u64(value.len() as u64);
+        self.bytes(value.as_bytes());
+    }
+
+    pub(crate) const fn finish(&self) -> u64 {
         self.0
     }
 }
@@ -629,6 +829,7 @@ impl Fnv1a {
 mod tests {
     use super::*;
     use crate::map::Terrain;
+    use crate::rules::tests::rules;
     use alloc::{format, vec};
 
     // ---------------------------------------------------------------------------------------
@@ -657,6 +858,7 @@ mod tests {
 
     fn move_to(units: &[UnitId], target: FxVec) -> Command {
         Command::Move {
+            player: PlayerId(0),
             units: units.to_vec(),
             target,
         }
@@ -681,8 +883,8 @@ mod tests {
     /// and steps until it has arrived or been blocked, which drops its waypoints. Tests the
     /// rule every leg of a path obeys.
     fn travel(map: Map, from: FxVec, to: FxVec, speed: Fx) -> Unit {
-        let mut world = World::new(map, 0);
-        let id = world.spawn_unit(from, speed);
+        let mut world = World::new(rules(), map, 0);
+        let id = world.spawn_with_speed(from, speed);
         let u = world.unit_mut(id).expect("spawned");
         u.target = Some(to);
         u.path = vec![to];
@@ -701,7 +903,7 @@ mod tests {
 
     #[test]
     fn step_increments_the_tick() {
-        let mut world = World::new(Map::new(2, 2), 1);
+        let mut world = World::new(rules(), Map::new(2, 2), 1);
         assert_eq!(world.tick(), 0);
         for expected in 1..=3 {
             world.step(&[]);
@@ -713,10 +915,10 @@ mod tests {
 
     #[test]
     fn move_sets_the_target_of_listed_units_only() {
-        let mut world = World::new(Map::new(8, 8), 1);
-        let a = world.spawn_unit(centre(1, 1), Fx::ZERO);
-        let b = world.spawn_unit(centre(2, 1), Fx::ZERO);
-        let c = world.spawn_unit(centre(3, 1), Fx::ZERO);
+        let mut world = World::new(rules(), Map::new(8, 8), 1);
+        let a = world.spawn_with_speed(centre(1, 1), Fx::ZERO);
+        let b = world.spawn_with_speed(centre(2, 1), Fx::ZERO);
+        let c = world.spawn_with_speed(centre(3, 1), Fx::ZERO);
         let target = centre(6, 6);
         world.step(&[move_to(&[c, a], target)]);
         assert_eq!(unit(&world, a).target, Some(target));
@@ -726,9 +928,9 @@ mod tests {
 
     #[test]
     fn later_moves_override_earlier_ones_in_the_same_step() {
-        let mut world = World::new(Map::new(8, 8), 1);
-        let a = world.spawn_unit(centre(1, 1), Fx::ZERO);
-        let b = world.spawn_unit(centre(2, 1), Fx::ZERO);
+        let mut world = World::new(rules(), Map::new(8, 8), 1);
+        let a = world.spawn_with_speed(centre(1, 1), Fx::ZERO);
+        let b = world.spawn_with_speed(centre(2, 1), Fx::ZERO);
         world.step(&[move_to(&[a, b], centre(5, 5)), move_to(&[a], centre(6, 2))]);
         assert_eq!(unit(&world, a).target, Some(centre(6, 2)));
         assert_eq!(unit(&world, b).target, Some(centre(5, 5)));
@@ -741,9 +943,9 @@ mod tests {
     #[test]
     fn unknown_ids_and_duplicates_are_harmless() {
         let build = || {
-            let mut world = World::new(Map::new(8, 8), 1);
-            let a = world.spawn_unit(centre(1, 1), Fx::from_ratio(1, 4));
-            let b = world.spawn_unit(centre(2, 1), Fx::from_ratio(1, 4));
+            let mut world = World::new(rules(), Map::new(8, 8), 1);
+            let a = world.spawn_with_speed(centre(1, 1), Fx::from_ratio(1, 4));
+            let b = world.spawn_with_speed(centre(2, 1), Fx::from_ratio(1, 4));
             (world, a, b)
         };
         let (mut clean, a, _) = build();
@@ -762,8 +964,8 @@ mod tests {
 
     #[test]
     fn moves_to_impassable_or_off_map_targets_are_ignored() {
-        let mut world = World::new(map_with_mountains(4, 4, &[(2, 2)]), 1);
-        let id = world.spawn_unit(centre(0, 0), Fx::ZERO);
+        let mut world = World::new(rules(), map_with_mountains(4, 4, &[(2, 2)]), 1);
+        let id = world.spawn_with_speed(centre(0, 0), Fx::ZERO);
         let order = centre(3, 3);
         world.step(&[move_to(&[id], order)]);
 
@@ -795,11 +997,11 @@ mod tests {
 
     #[test]
     fn units_move_at_most_speed_per_tick_and_land_exactly() {
-        let mut world = World::new(Map::new(8, 3), 1);
+        let mut world = World::new(rules(), Map::new(8, 3), 1);
         let speed = Fx::from_ratio(3, 10);
         let start = centre(0, 1);
         let target = centre(5, 1);
-        let id = world.spawn_unit(start, speed);
+        let id = world.spawn_with_speed(start, speed);
 
         // 5 tiles at 0.3 tiles per tick: 16 full steps, then the 17th lands on the target.
         world.step(&[move_to(&[id], target)]);
@@ -818,10 +1020,10 @@ mod tests {
 
     #[test]
     fn diagonal_journeys_stay_within_speed_and_land_exactly() {
-        let mut world = World::new(Map::new(8, 8), 1);
+        let mut world = World::new(rules(), Map::new(8, 8), 1);
         let speed = Fx::from_ratio(1, 20);
         let target = centre(4, 3);
-        let id = world.spawn_unit(centre(1, 1), speed);
+        let id = world.spawn_with_speed(centre(1, 1), speed);
 
         world.step(&[move_to(&[id], target)]);
         let mut steps = 1;
@@ -843,9 +1045,9 @@ mod tests {
     #[test]
     fn a_target_at_the_current_position_is_reached_at_once() {
         for speed in [Fx::ZERO, Fx::from_ratio(1, 4)] {
-            let mut world = World::new(Map::new(4, 4), 1);
+            let mut world = World::new(rules(), Map::new(4, 4), 1);
             let pos = raw_vec(TILE + 12_345, 2 * TILE + 1);
-            let id = world.spawn_unit(pos, speed);
+            let id = world.spawn_with_speed(pos, speed);
             world.step(&[move_to(&[id], pos)]);
             assert_eq!(unit(&world, id).pos, pos, "speed {speed}");
             assert_eq!(unit(&world, id).target, None, "speed {speed}");
@@ -854,8 +1056,8 @@ mod tests {
 
     #[test]
     fn zero_speed_units_keep_their_target_without_moving() {
-        let mut world = World::new(Map::new(4, 4), 1);
-        let id = world.spawn_unit(centre(0, 0), Fx::ZERO);
+        let mut world = World::new(rules(), Map::new(4, 4), 1);
+        let id = world.spawn_with_speed(centre(0, 0), Fx::ZERO);
         world.step(&[move_to(&[id], centre(3, 3))]);
         for _ in 0..10 {
             world.step(&[]);
@@ -866,9 +1068,9 @@ mod tests {
 
     #[test]
     fn idle_units_are_unaffected() {
-        let mut world = World::new(Map::new(6, 6), 1);
-        let mover = world.spawn_unit(centre(0, 0), Fx::ONE);
-        let idle = world.spawn_unit(centre(2, 3), Fx::ONE);
+        let mut world = World::new(rules(), Map::new(6, 6), 1);
+        let mover = world.spawn_with_speed(centre(0, 0), Fx::ONE);
+        let idle = world.spawn_with_speed(centre(2, 3), Fx::ONE);
         let before = unit(&world, idle).clone();
         world.step(&[move_to(&[mover], centre(5, 5))]);
         for _ in 0..10 {
@@ -884,8 +1086,8 @@ mod tests {
 
     #[test]
     fn prev_pos_is_the_position_at_the_start_of_the_step() {
-        let mut world = World::new(Map::new(8, 3), 1);
-        let id = world.spawn_unit(centre(0, 1), Fx::from_ratio(1, 4));
+        let mut world = World::new(rules(), Map::new(8, 3), 1);
+        let id = world.spawn_with_speed(centre(0, 1), Fx::from_ratio(1, 4));
         assert_eq!(unit(&world, id).prev_pos, centre(0, 1));
 
         // The order arrives in the same step that first moves the unit.
@@ -903,10 +1105,10 @@ mod tests {
     /// `prev_pos` of its last move, so the client replayed that move every frame.
     #[test]
     fn prev_pos_catches_up_with_units_that_stopped() {
-        let mut world = World::new(map_with_mountains(6, 6, &[(3, 4)]), 1);
-        let arriving = world.spawn_unit(centre(0, 0), Fx::ONE);
-        let detour = world.spawn_unit(centre(1, 4), Fx::ONE);
-        let idle = world.spawn_unit(centre(5, 0), Fx::ONE);
+        let mut world = World::new(rules(), map_with_mountains(6, 6, &[(3, 4)]), 1);
+        let arriving = world.spawn_with_speed(centre(0, 0), Fx::ONE);
+        let detour = world.spawn_with_speed(centre(1, 4), Fx::ONE);
+        let idle = world.spawn_with_speed(centre(5, 0), Fx::ONE);
         world.step(&[
             move_to(&[arriving], centre(2, 0)),
             move_to(&[detour], centre(5, 4)),
@@ -1130,8 +1332,8 @@ mod tests {
 
     #[test]
     fn units_reach_the_outermost_positions_of_the_map() {
-        let mut world = World::new(Map::new(3, 3), 1);
-        let id = world.spawn_unit(centre(1, 1), Fx::from_int(10));
+        let mut world = World::new(rules(), Map::new(3, 3), 1);
+        let id = world.spawn_with_speed(centre(1, 1), Fx::from_int(10));
         for target in [raw_vec(0, 0), raw_vec(3 * TILE - 1, 3 * TILE - 1)] {
             world.step(&[move_to(&[id], target)]);
             assert_eq!(unit(&world, id).pos, target);
@@ -1322,14 +1524,19 @@ mod tests {
         );
     }
 
-    /// A 3×2 map with a mountain, rock and ore; one unit two steps into a move, one idle.
+    /// A 3×2 map with a mountain, rock and ore; one unit two steps into a move, one idle of
+    /// player 1, and a 1×1 building of player 1 on the rock.
     fn small_scenario() -> World {
         let mut map = map_with_mountains(3, 2, &[(1, 0)]);
         map.set_terrain(2, 1, Terrain::Rock);
         map.set_ore(0, 1, 500);
-        let mut world = World::new(map, 42);
-        let mover = world.spawn_unit(centre(0, 0), Fx::from_ratio(1, 4));
-        world.spawn_unit(centre(2, 0), Fx::from_ratio(1, 10));
+        let mut world = World::new(rules(), map, 42);
+        let mover = world.spawn_with_speed(centre(0, 0), Fx::from_ratio(1, 4));
+        let idle = world.spawn_with_speed(centre(2, 0), Fx::from_ratio(1, 10));
+        world.unit_mut(idle).expect("spawned").owner = PlayerId(1);
+        world
+            .spawn_building(PlayerId(1), BuildingKind(2), (2, 1))
+            .expect("rock");
         world.step(&[move_to(&[mover], centre(0, 1))]);
         world.step(&[]);
         world
@@ -1349,6 +1556,8 @@ mod tests {
             [
                 Unit {
                     id: UnitId(0),
+                    owner: PlayerId(0),
+                    kind: UnitKind(0),
                     pos: raw_vec(half, TILE),
                     prev_pos: raw_vec(half, 3 * TILE / 4),
                     target: Some(raw_vec(half, TILE + half)),
@@ -1359,6 +1568,8 @@ mod tests {
                 },
                 Unit {
                     id: UnitId(1),
+                    owner: PlayerId(1),
+                    kind: UnitKind(0),
                     pos: raw_vec(2 * TILE + half, half),
                     prev_pos: raw_vec(2 * TILE + half, half),
                     target: None,
@@ -1369,26 +1580,30 @@ mod tests {
                 },
             ]
         );
-        assert_eq!(world.checksum(), 0x9570_c7f0_47da_0622);
+        assert_eq!(world.checksum(), 0xfa65_8d32_408d_ea7b);
     }
 
     #[test]
     fn checksum_changes_when_any_piece_of_state_changes() {
         type Mutation = (&'static str, fn(&mut World));
         let base = small_scenario();
-        let mutations: [Mutation; 27] = [
+        let mutations: [Mutation; 40] = [
             ("tick", |w| w.tick += 1),
             ("rng", |w| {
                 w.rng.next_u32();
             }),
+            ("rules", |w| w.rules_hash ^= 1),
             ("terrain", |w| w.map.set_terrain(0, 0, Terrain::Dunes)),
             ("ore", |w| w.map.set_ore(1, 1, 1)),
             ("height", |w| w.map.set_corner_height(3, 2, 1)),
+            ("blocked", |w| w.map.set_blocked(0, 0, true)),
             ("next unit id", |w| w.next_unit_id += 1),
             ("unit count", |w| {
                 w.units.pop();
             }),
             ("id", |w| w.units[1].id = UnitId(2)),
+            ("owner", |w| w.units[0].owner = PlayerId(1)),
+            ("kind", |w| w.units[0].kind = UnitKind(1)),
             ("pos.x", |w| w.units[0].pos.x += Fx::EPSILON),
             ("pos.y", |w| w.units[0].pos.y += Fx::EPSILON),
             ("prev_pos.x", |w| w.units[0].prev_pos.x += Fx::EPSILON),
@@ -1417,6 +1632,17 @@ mod tests {
                 w.pathfinder.advance(&mut 1);
             }),
             ("path nodes", |w| w.path_nodes += 1),
+            ("next building id", |w| w.next_building_id += 1),
+            ("building count", |w| {
+                w.buildings.pop();
+            }),
+            ("building id", |w| w.buildings[0].id = BuildingId(1)),
+            ("building owner", |w| w.buildings[0].owner = PlayerId(0)),
+            ("building kind", |w| w.buildings[0].kind = BuildingKind(1)),
+            ("building x", |w| w.buildings[0].origin.0 += 1),
+            ("building y", |w| w.buildings[0].origin.1 += 1),
+            ("building width", |w| w.buildings[0].size.0 += 1),
+            ("building height", |w| w.buildings[0].size.1 += 1),
         ];
         let mut checksums = vec![base.checksum()];
         for (what, mutate) in mutations {
@@ -1437,8 +1663,14 @@ mod tests {
     #[test]
     fn checksum_covers_map_dimensions() {
         // Identical layer contents in different shapes.
-        let mut checksums =
-            [(3, 2), (2, 3), (6, 1)].map(|(w, h)| World::new(Map::new(w, h), 1).checksum());
+        let mut checksums = [(3, 2), (2, 3), (6, 1)]
+            .map(|(w, h)| World::new(rules(), Map::new(w, h), 1).checksum());
+        checksums.sort_unstable();
+        assert!(checksums.windows(2).all(|pair| pair[0] != pair[1]));
+        // And the rules: the same world with other rules differs.
+        let mut other = rules();
+        other.build_distance += 1;
+        let mut checksums = [rules(), other].map(|r| World::new(r, Map::new(3, 2), 1).checksum());
         checksums.sort_unstable();
         assert!(checksums.windows(2).all(|pair| pair[0] != pair[1]));
     }
@@ -1473,11 +1705,11 @@ mod tests {
     fn units_climb_plateaus_by_their_ramps() {
         let map = plateau_with_ramp();
         assert!((0..7).all(|y| (y == 2 || y == 3 || y == 4) == map.is_passable(5, y)));
-        let mut world = World::new(map, 0);
+        let mut world = World::new(rules(), map, 0);
         let speed = Fx::from_ratio(1, 3);
-        let at_cliff = world.spawn_unit(centre(1, 0), speed);
-        let on_ramp = world.spawn_unit(centre(1, 3), speed);
-        let down = world.spawn_unit(centre(9, 6), speed);
+        let at_cliff = world.spawn_with_speed(centre(1, 0), speed);
+        let on_ramp = world.spawn_with_speed(centre(1, 3), speed);
+        let down = world.spawn_with_speed(centre(9, 6), speed);
         let orders = [
             (at_cliff, centre(9, 0)),
             (on_ramp, centre(9, 3)),
@@ -1512,8 +1744,8 @@ mod tests {
 
     #[test]
     fn orders_onto_a_cliff_are_ignored() {
-        let mut world = World::new(plateau_with_ramp(), 0);
-        let id = world.spawn_unit(centre(1, 1), Fx::ONE);
+        let mut world = World::new(rules(), plateau_with_ramp(), 0);
+        let id = world.spawn_with_speed(centre(1, 1), Fx::ONE);
         world.step(&[move_to(&[id], centre(5, 0))]);
         assert_eq!(world.unit(id).expect("spawned").target, None);
         world.step(&[move_to(&[id], centre(5, 2))]);
@@ -1533,8 +1765,8 @@ mod tests {
 
     #[test]
     fn units_follow_paths_around_obstacles() {
-        let mut world = World::new(split_map(12), 1);
-        let id = world.spawn_unit(centre(2, 2), Fx::from_ratio(1, 3));
+        let mut world = World::new(rules(), split_map(12), 1);
+        let id = world.spawn_with_speed(centre(2, 2), Fx::from_ratio(1, 3));
         world.step(&[move_to(&[id], centre(9, 2))]);
         let u = unit(&world, id);
         // Down to the gap, through it, and up again; corners only, not every tile.
@@ -1559,8 +1791,8 @@ mod tests {
             (6, 3),
             (7, 3),
         ];
-        let mut world = World::new(map_with_mountains(10, 8, &pocket), 1);
-        let id = world.spawn_unit(centre(1, 6), Fx::from_ratio(1, 2));
+        let mut world = World::new(rules(), map_with_mountains(10, 8, &pocket), 1);
+        let id = world.spawn_with_speed(centre(1, 6), Fx::from_ratio(1, 2));
         world.step(&[move_to(&[id], centre(6, 2))]);
         run_until_idle(&mut world, id, 100);
         // Four tiles are two away; the lowest index wins.
@@ -1571,10 +1803,10 @@ mod tests {
 
     #[test]
     fn fifty_orders_are_served_within_the_node_budget() {
-        let mut world = World::new(split_map(80), 1);
+        let mut world = World::new(rules(), split_map(80), 1);
         // A column of units, far enough apart that the moving ones never touch the waiting.
         let ids: Vec<_> = (0..50)
-            .map(|i| world.spawn_unit(raw_vec(2 * TILE, TILE + i * 3 * TILE / 2), Fx::ONE))
+            .map(|i| world.spawn_with_speed(raw_vec(2 * TILE, TILE + i * 3 * TILE / 2), Fx::ONE))
             .collect();
         let orders: Vec<_> = ids
             .iter()
@@ -1613,10 +1845,10 @@ mod tests {
 
     #[test]
     fn a_reordered_unit_keeps_its_place_and_restarts_its_search() {
-        let mut world = World::new(split_map(128), 1);
-        let a = world.spawn_unit(centre(2, 2), Fx::ONE);
-        let b = world.spawn_unit(centre(2, 6), Fx::ONE);
-        let c = world.spawn_unit(centre(2, 10), Fx::ONE);
+        let mut world = World::new(rules(), split_map(128), 1);
+        let a = world.spawn_with_speed(centre(2, 2), Fx::ONE);
+        let b = world.spawn_with_speed(centre(2, 6), Fx::ONE);
+        let c = world.spawn_with_speed(centre(2, 10), Fx::ONE);
         world.step(&[
             move_to(&[a, b], centre(120, 2)),
             move_to(&[c], centre(120, 3)),
@@ -1651,8 +1883,8 @@ mod tests {
 
     #[test]
     fn a_unit_pushed_off_its_line_finds_a_new_path() {
-        let mut world = World::new(split_map(12), 1);
-        let id = world.spawn_unit(centre(2, 2), Fx::from_ratio(1, 4));
+        let mut world = World::new(rules(), split_map(12), 1);
+        let id = world.spawn_with_speed(centre(2, 2), Fx::from_ratio(1, 4));
         world.step(&[move_to(&[id], centre(9, 2))]);
         // Pretend it was shoved: a straight leg to the target now crosses the wall.
         let u = world.unit_mut(id).expect("spawned");
@@ -1680,10 +1912,10 @@ mod tests {
     /// A 10×10 map crossed by a broken mountain wall, with four units of different speeds.
     fn lockstep_world(seed: u64) -> World {
         let wall: Vec<(i32, i32)> = (1..9).filter(|&y| y != 5).map(|y| (5, y)).collect();
-        let mut world = World::new(map_with_mountains(10, 10, &wall), seed);
+        let mut world = World::new(rules(), map_with_mountains(10, 10, &wall), seed);
         for (i, speed) in [(1, 8), (1, 5), (1, 3), (2, 1)].into_iter().enumerate() {
             let i = i32::try_from(i).expect("four units");
-            world.spawn_unit(centre(i, 2 * i), Fx::from_ratio(speed.0, speed.1));
+            world.spawn_with_speed(centre(i, 2 * i), Fx::from_ratio(speed.0, speed.1));
         }
         world
     }

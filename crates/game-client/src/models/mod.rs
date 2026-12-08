@@ -9,6 +9,11 @@
 //!   meshes. Parts move on their own: [`TurretYaw`] on the root turns the [`PartName::Turret`]
 //!   part.
 //!
+//! Buildings work the same way: [`spawn_building`] spawns the model of a sim building type
+//! ([`BuildingKind`]); the library builds one per type in the sim's rules at startup, from
+//! its name and footprint ([`structures::blueprint`], placeholders until M2-11). Their root
+//! carries [`BuildingModel`], not [`Model`], so picking does not take them for units.
+//!
 //! Where the meshes come from is the library's business. Today [`designs::blueprint`] builds
 //! them in code with the [`kit`]; a loaded higher-poly glTF model can later fill the same
 //! [`Blueprint`] (one mesh per named part and material slot) and nothing that spawns or
@@ -21,10 +26,14 @@
 
 mod designs;
 pub mod kit;
+mod structures;
 
 use bevy::prelude::*;
+use game_core::BuildingKind;
 
 use kit::PartMeshes;
+
+use crate::sim::Sim;
 
 /// Registers model building and the systems that animate model parts.
 pub struct ModelsPlugin;
@@ -46,7 +55,8 @@ pub enum ModelKind {
 impl ModelKind {
     pub const ALL: [ModelKind; 2] = [ModelKind::Tank, ModelKind::Harvester];
 
-    fn name(self) -> &'static str {
+    /// The unit type name (in `units.ron`) this model is for.
+    pub fn name(self) -> &'static str {
         match self {
             ModelKind::Tank => "tank",
             ModelKind::Harvester => "harvester",
@@ -115,6 +125,13 @@ pub struct Model {
     pub team: TeamColor,
 }
 
+/// The root of a spawned building model.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BuildingModel {
+    pub kind: BuildingKind,
+    pub team: TeamColor,
+}
+
 /// Turret heading relative to the body, in radians counter-clockwise seen from above (0 =
 /// straight ahead).
 #[derive(Component, Clone, Copy, Debug, Default)]
@@ -125,6 +142,8 @@ pub struct TurretYaw(pub f32);
 pub struct ModelLibrary {
     /// Indexed like [`ModelKind::ALL`].
     models: Vec<Vec<PartAsset>>,
+    /// Indexed by [`BuildingKind`]; empty without a [`Sim`] at startup.
+    buildings: Vec<Vec<PartAsset>>,
     fixed_material: Handle<StandardMaterial>,
     /// Indexed like [`TeamColor::ALL`].
     team_materials: Vec<Handle<StandardMaterial>>,
@@ -151,23 +170,35 @@ fn build_library(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    sim: Option<Res<Sim>>,
 ) {
     let mut add = |data: kit::MeshData| (!data.is_empty()).then(|| meshes.add(data.into_mesh()));
+    let mut assets = |blueprint: Blueprint| -> Vec<PartAsset> {
+        blueprint
+            .parts
+            .into_iter()
+            .map(|part| PartAsset {
+                name: part.name,
+                mount: part.mount,
+                fixed: add(part.meshes.fixed),
+                team: add(part.meshes.team),
+            })
+            .collect()
+    };
     let models = ModelKind::ALL
         .into_iter()
-        .map(|kind| {
-            designs::blueprint(kind)
-                .parts
-                .into_iter()
-                .map(|part| PartAsset {
-                    name: part.name,
-                    mount: part.mount,
-                    fixed: add(part.meshes.fixed),
-                    team: add(part.meshes.team),
-                })
-                .collect()
-        })
+        .map(|kind| assets(designs::blueprint(kind)))
         .collect();
+    // Building types come from the sim's rules, which stay the same for the whole run
+    // (R starts a new world with the same rules).
+    let buildings = sim.map_or_else(Vec::new, |sim| {
+        sim.world()
+            .rules()
+            .buildings
+            .iter()
+            .map(|ty| assets(structures::blueprint(&ty.name, ty.width, ty.height)))
+            .collect()
+    });
     // Vertex colours carry the fixed colours, so this material is white.
     let fixed_material = materials.add(StandardMaterial {
         base_color: Color::WHITE,
@@ -186,6 +217,7 @@ fn build_library(
         .collect();
     commands.insert_resource(ModelLibrary {
         models,
+        buildings,
         fixed_material,
         team_materials,
     });
@@ -209,7 +241,42 @@ pub fn spawn_model(
             Visibility::default(),
         ))
         .id();
-    for part in library.parts(kind) {
+    spawn_parts(commands, library, library.parts(kind), team, root);
+    root
+}
+
+/// Spawns the model of a `kind` building in `team` colour at `placement` (the ground point
+/// under the footprint's centre). Returns the root entity, or `None` if the library has no
+/// model for `kind`.
+pub fn spawn_building(
+    commands: &mut Commands,
+    library: &ModelLibrary,
+    kind: BuildingKind,
+    team: TeamColor,
+    placement: Transform,
+) -> Option<Entity> {
+    let parts = library.buildings.get(usize::from(kind.0))?;
+    let root = commands
+        .spawn((
+            Name::new("building"),
+            BuildingModel { kind, team },
+            placement,
+            Visibility::default(),
+        ))
+        .id();
+    spawn_parts(commands, library, parts, team, root);
+    Some(root)
+}
+
+/// Spawns `parts` under `root`, each with its fixed and team meshes.
+fn spawn_parts(
+    commands: &mut Commands,
+    library: &ModelLibrary,
+    parts: &[PartAsset],
+    team: TeamColor,
+    root: Entity,
+) {
+    for part in parts {
         let entity = commands
             .spawn((part.name, part.mount, Visibility::default(), ChildOf(root)))
             .id();
@@ -227,7 +294,6 @@ pub fn spawn_model(
             }
         }
     }
-    root
 }
 
 /// Turns each model's turret part to its [`TurretYaw`].

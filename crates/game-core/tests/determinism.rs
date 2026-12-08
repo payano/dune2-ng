@@ -1,18 +1,52 @@
 //! Determinism test (M1-08): the guard for every later simulation change.
 //!
-//! A scenario is a generated map, a world seed, a set of spawned units and a command log
-//! generated up front from its own seed, like a replay. Two worlds built from the same
+//! A scenario is a rules table, a generated map, a world seed, a construction yard per player,
+//! a set of spawned units and a command log (moves and building placements) generated up front
+//! from its own seed, like a replay. Two worlds built from the same
 //! scenario must agree on [`World::checksum`] after every tick; changing any seed must change
 //! it. A frozen hash of the whole checksum trace catches changes between builds, platforms
 //! and optimisation levels (run the tests with `--release` too).
 //!
 //! Uses only the crate's public API, as a peer or a replay player would.
 
-use game_core::{Command, Fx, FxVec, Map, MapGenParams, Rng, UnitId, World, mapgen};
+use game_core::{
+    BuildingKind, BuildingType, Command, Fx, FxVec, Map, MapGenParams, PlayerId, Rng, Rules,
+    UnitId, UnitKind, UnitType, World, mapgen,
+};
 
 /// More ticks than the 1000 the backlog asks for: 100 s of game time.
 const TICKS: usize = 2000;
 const UNITS: u32 = 40;
+const PLAYERS: u8 = 2;
+
+/// Test rules, written out here so the frozen values do not depend on the shipped data
+/// files: unit types from a crawl to a little over a tile per tick, and three building sizes.
+fn rules() -> Rules {
+    let unit = |name: &str, sixteenths| UnitType {
+        name: name.into(),
+        speed: Fx::from_ratio(sixteenths, 16),
+    };
+    let building = |name: &str, width, height| BuildingType {
+        name: name.into(),
+        width,
+        height,
+    };
+    Rules {
+        units: vec![
+            unit("crawler", 1),
+            unit("slow", 3),
+            unit("medium", 8),
+            unit("fast", 13),
+            unit("racer", 19),
+        ],
+        buildings: vec![
+            building("yard", 3, 3),
+            building("wide", 3, 2),
+            building("small", 2, 2),
+        ],
+        build_distance: 2,
+    }
+}
 
 /// Everything that defines a game run. Peers agree on all of it before the first tick.
 #[derive(Clone)]
@@ -45,9 +79,25 @@ impl Scenario {
     fn build(&self) -> (World, Vec<Vec<Command>>) {
         let map = mapgen::generate(&self.map);
         let (width, height) = (map.width(), map.height());
-        let mut world = World::new(map, self.world_seed);
+        let mut world = World::new(rules(), map, self.world_seed);
         let mut rng = Rng::new(self.script_seed);
 
+        // A yard per player, on the first site that passes the rules from a random start.
+        let mut yards = Vec::new();
+        for player in 0..PLAYERS {
+            let at = loop {
+                let at = (rng.range(0, width - 3), rng.range(0, height - 3));
+                if world
+                    .spawn_building(PlayerId(player), BuildingKind(0), at)
+                    .is_ok()
+                {
+                    break at;
+                }
+            };
+            yards.push(at);
+        }
+
+        let kinds = i32::try_from(world.rules().units.len()).unwrap();
         for _ in 0..UNITS {
             let pos = loop {
                 let pos = random_pos(&mut rng, 0, width, 0, height);
@@ -56,8 +106,9 @@ impl Scenario {
                     break pos;
                 }
             };
-            // From a crawl to a little over a tile per tick.
-            world.spawn_unit(pos, Fx::from_ratio(rng.range(1, 20), 16));
+            let owner = PlayerId(u8::try_from(rng.range(0, i32::from(PLAYERS))).unwrap());
+            let kind = UnitKind(u16::try_from(rng.range(0, kinds)).unwrap());
+            world.spawn_unit(owner, kind, pos);
         }
 
         let log = (0..TICKS)
@@ -70,6 +121,18 @@ impl Scenario {
                 };
                 (0..count)
                     .map(|_| {
+                        let player = rng.range(0, i32::from(PLAYERS));
+                        let owner = PlayerId(u8::try_from(player).unwrap());
+                        // One order in four places a building somewhere around the owner's
+                        // yard: some fit, many break a rule.
+                        if rng.range(0, 4) == 0 {
+                            let (yx, yy) = yards[usize::from(owner.0)];
+                            return Command::PlaceBuilding {
+                                owner,
+                                kind: BuildingKind(u16::try_from(rng.range(0, 3)).unwrap()),
+                                origin: (rng.range(yx - 4, yx + 5), rng.range(yy - 4, yy + 5)),
+                            };
+                        }
                         let group = rng.range(1, 7);
                         // A few ids past the last unit: orders for units that do not exist.
                         // Duplicates within a group happen naturally.
@@ -81,7 +144,12 @@ impl Scenario {
                             .collect();
                         // Some targets lie off the map or on mountains: ignored orders.
                         let target = random_pos(&mut rng, -2, width + 2, -2, height + 2);
-                        Command::Move { units, target }
+                        // Orders name units of either player: only the player's own obey.
+                        Command::Move {
+                            player: owner,
+                            units,
+                            target,
+                        }
                     })
                     .collect()
             })
@@ -130,24 +198,32 @@ fn the_script_exercises_the_rules() {
     let (world, log) = scenario.build();
     let map = world.map();
     let commands = || log.iter().flatten();
-    let target_tile = |command: &Command| match command {
-        Command::Move { target, .. } => target.tile(),
+    let moves = || {
+        commands().filter_map(|c| match c {
+            Command::Move {
+                player,
+                units,
+                target,
+            } => Some((*player, units, target.tile())),
+            Command::PlaceBuilding { .. } => None,
+        })
     };
-    let ignored = commands()
-        .filter(|c| {
-            let (tx, ty) = target_tile(c);
-            !map.is_passable(tx, ty)
-        })
+    let ignored = moves()
+        .filter(|&(_, _, (tx, ty))| !map.is_passable(tx, ty))
         .count();
-    let off_map = commands()
-        .filter(|c| {
-            let (tx, ty) = target_tile(c);
-            !map.in_bounds(tx, ty)
-        })
+    let off_map = moves()
+        .filter(|&(_, _, (tx, ty))| !map.in_bounds(tx, ty))
         .count();
-    let unknown_ids = commands()
-        .flat_map(|Command::Move { units, .. }| units)
+    let unknown_ids = moves()
+        .flat_map(|(_, units, _)| units)
         .filter(|id| world.unit(**id).is_none())
+        .count();
+    let foreign_ids = moves()
+        .flat_map(|(player, units, _)| units.iter().map(move |id| (player, id)))
+        .filter(|&(player, id)| world.unit(*id).is_some_and(|u| u.owner != player))
+        .count();
+    let placements = commands()
+        .filter(|c| matches!(c, Command::PlaceBuilding { .. }))
         .count();
     let busy_ticks = log.iter().filter(|commands| commands.len() > 1).count();
 
@@ -158,16 +234,31 @@ fn the_script_exercises_the_rules() {
         "{ignored} ignored, {off_map} off the map"
     );
     assert!(unknown_ids > 10, "{unknown_ids}");
+    assert!(foreign_ids > 100, "{foreign_ids}");
+    assert!(placements > 40, "{placements}");
     assert!(busy_ticks > 100, "{busy_ticks}");
+    for player in 0..PLAYERS {
+        let units = world.units().iter().filter(|u| u.owner.0 == player);
+        assert!(units.count() > 10, "player {player}");
+    }
 
     // Units keep moving through the whole run; most arrive, others stop short in a crowd.
     let (mut world, _) = scenario.build();
     let (mut moving_ticks, mut arrived, mut short) = (0, 0, 0);
     let (mut climbs, mut detours, mut carried_over, mut path_nodes) = (0, 0, 0, 0);
     let mut order_height = vec![None; world.units().len()];
+    let (mut placed, mut rejected) = (0, 0);
     for commands in &log {
         let before = world.units().to_vec();
+        let buildings_before = world.buildings().len();
+        let tried = commands
+            .iter()
+            .filter(|c| matches!(c, Command::PlaceBuilding { .. }))
+            .count();
         world.step(commands);
+        let added = world.buildings().len() - buildings_before;
+        placed += added;
+        rejected += tried - added;
         if world.units().iter().any(|u| u.pos != u.prev_pos) {
             moving_ticks += 1;
         }
@@ -211,9 +302,13 @@ fn the_script_exercises_the_rules() {
     assert!(path_nodes > 100_000, "{path_nodes}");
     // Some ticks run out of path budget and finish searches in a later tick.
     assert!(carried_over > 50, "{carried_over}");
+    // Bases grow, and many placements break a rule.
+    assert!(placed > 5, "{placed} placed");
+    assert!(rejected > 100, "{rejected} rejected");
     for unit in world.units() {
         let (tx, ty) = unit.pos.tile();
         assert!(world.map().is_passable(tx, ty), "{unit:?}");
+        assert!(world.building_at(tx, ty).is_none(), "{unit:?}");
     }
 }
 
@@ -226,6 +321,7 @@ fn same_scenario_gives_identical_checksums_every_tick() {
         assert_eq!(a, b, "desync at tick {tick}");
     }
     assert_eq!(end_a.units(), end_b.units());
+    assert_eq!(end_a.buildings(), end_b.buildings());
     assert_eq!(end_a.tick(), u64::try_from(TICKS).unwrap());
 }
 
@@ -277,8 +373,8 @@ fn checksum_trace_matches_frozen_value() {
     assert_eq!(trace.len(), TICKS);
     assert_eq!(
         trace.last().copied(),
-        Some(0x011a_496c_27d3_31fd),
+        Some(0x4c4f_b322_8d66_e961),
         "final checksum"
     );
-    assert_eq!(fold(&trace), 0x246d_f55c_0330_76b3, "trace");
+    assert_eq!(fold(&trace), 0x61e6_df78_4f8c_3a80, "trace");
 }

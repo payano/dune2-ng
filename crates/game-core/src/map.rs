@@ -1,5 +1,5 @@
-//! The tile map: a terrain layer and an ore layer per tile, and a height layer per tile corner,
-//! all stored row-major.
+//! The tile map: a terrain layer, an ore layer and a blocked layer per tile, and a height layer
+//! per tile corner, all stored row-major.
 //!
 //! Coordinates are `i32` tile coordinates with `(0, 0)` at the top-left (north-west) corner;
 //! `x` grows east, `y` grows south. Queries take any coordinate and treat out-of-bounds tiles
@@ -15,6 +15,11 @@
 //! cross tiles up to [`Map::MAX_WALK_SLOPE`]: flat ground and ramps. Steeper tiles are cliffs and
 //! block like mountains. A ramp climbs one level over [`Map::STEPS_PER_LEVEL`] tiles; a cliff
 //! does it within one tile. Buildings need flat tiles.
+//!
+//! # Blocked tiles
+//! The blocked layer marks tiles covered by buildings. The [`World`](crate::World) sets it when
+//! a building is placed; it makes a tile impassable ([`Map::is_passable`]) for movement and
+//! pathfinding alike, without changing its terrain (which is what the client draws).
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -79,6 +84,8 @@ pub struct Map {
     height: i32,
     terrain: Vec<Terrain>,
     ore: Vec<u16>,
+    /// Tiles covered by a building.
+    blocked: Vec<bool>,
     /// Corner heights in steps, `(width + 1) * (height + 1)`, row-major.
     heights: Vec<u8>,
 }
@@ -113,6 +120,7 @@ impl Map {
             height,
             terrain: vec![Terrain::Sand; len],
             ore: vec![0; len],
+            blocked: vec![false; len],
             heights: vec![
                 0;
                 (width.unsigned_abs() as usize + 1) * (height.unsigned_abs() as usize + 1)
@@ -147,20 +155,28 @@ impl Map {
         })
     }
 
-    /// Whether ground units may enter `(x, y)`: its terrain is passable and it is no steeper
-    /// than [`Map::MAX_WALK_SLOPE`]. `false` out of bounds.
+    /// Whether ground units may enter `(x, y)`: its terrain is passable, it is no steeper
+    /// than [`Map::MAX_WALK_SLOPE`] and not blocked by a building. `false` out of bounds.
     ///
     /// Two passable tiles that share an edge also share that edge's corner heights, so units
     /// may always cross between them: cliffs block because their tiles are impassable.
     #[must_use]
     pub fn is_passable(&self, x: i32, y: i32) -> bool {
         self.index(x, y).is_some_and(|i| {
-            self.terrain[i].is_passable() && self.slope_unchecked(x, y) <= Self::MAX_WALK_SLOPE
+            self.terrain[i].is_passable()
+                && !self.blocked[i]
+                && self.slope_unchecked(x, y) <= Self::MAX_WALK_SLOPE
         })
     }
 
+    /// Whether `(x, y)` is covered by a building. `false` out of bounds.
+    #[must_use]
+    pub fn is_blocked(&self, x: i32, y: i32) -> bool {
+        self.index(x, y).is_some_and(|i| self.blocked[i])
+    }
+
     /// Whether `(x, y)` allows building: buildable terrain and flat (slope 0). `false` out of
-    /// bounds. Occupancy by units and buildings is the world's concern, not the map's.
+    /// bounds. Ignores the blocked layer: occupancy is checked by the world's placement rules.
     #[must_use]
     pub fn is_buildable(&self, x: i32, y: i32) -> bool {
         self.index(x, y)
@@ -235,6 +251,16 @@ impl Map {
         self.ore[i] = ore;
     }
 
+    /// Marks `(x, y)` as covered by a building or not. Only the world's building placement
+    /// should call this (in a running game it must go through [`World::step`](crate::World::step)).
+    ///
+    /// # Panics
+    /// If `(x, y)` is out of bounds.
+    pub fn set_blocked(&mut self, x: i32, y: i32, blocked: bool) {
+        let i = self.expect_index(x, y);
+        self.blocked[i] = blocked;
+    }
+
     /// Sets the height in steps of corner `(cx, cy)`.
     ///
     /// # Panics
@@ -266,6 +292,12 @@ impl Map {
     #[must_use]
     pub fn ore_layer(&self) -> &[u16] {
         &self.ore
+    }
+
+    /// The blocked layer, row-major: tile `(x, y)` is at index `y * width + x`.
+    #[must_use]
+    pub fn blocked_layer(&self) -> &[bool] {
+        &self.blocked
     }
 
     #[expect(
@@ -607,6 +639,25 @@ mod tests {
         // 4 corners per row.
         assert_eq!(map.height_layer(), [0, 5, 0, 0, 7, 0, 0, 0, 0, 0, 0, 9]);
         assert_eq!(map.corner_height(3, 2), Some(9));
+    }
+
+    #[test]
+    fn blocked_tiles_are_impassable_but_keep_their_terrain() {
+        let mut map = Map::new(3, 2);
+        map.set_terrain(1, 0, Terrain::Rock);
+        assert!(map.is_passable(1, 0) && !map.is_blocked(1, 0));
+        map.set_blocked(1, 0, true);
+        assert!(map.is_blocked(1, 0));
+        assert!(!map.is_passable(1, 0));
+        assert!(map.is_buildable(1, 0), "terrain rule only");
+        assert_eq!(map.get(1, 0).unwrap().terrain, Terrain::Rock);
+        assert_eq!(
+            map.blocked_layer(),
+            [false, true, false, false, false, false]
+        );
+        assert!(!map.is_blocked(-1, 0) && !map.is_blocked(3, 0));
+        map.set_blocked(1, 0, false);
+        assert!(map.is_passable(1, 0));
     }
 
     #[test]

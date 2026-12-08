@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/game-core", "crates/game-client"]
+members = ["crates/game-core", "crates/game-data", "crates/game-client"]
 
 [workspace.package]
 version = "0.1.0"
@@ -9,6 +9,10 @@ publish = false
 
 [workspace.dependencies]
 game-core = { path = "crates/game-core" }
+game-data = { path = "crates/game-data" }
+# Data files: RON through serde. Versions already in the lock file via Bevy.
+serde = { version = "1", features = ["derive"] }
+ron = "0.12"
 # Pinned exactly: Bevy changes its API every release, so upgrades are a deliberate backlog item.
 # Only the 3D renderer and UI: no bevy_audio (audio will use kira), no 2D sprites.
 bevy = { version = "=0.20.1", default-features = false, features = ["3d", "ui"] }

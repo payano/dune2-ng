@@ -69,7 +69,7 @@ impl Plugin for SimPlugin {
     }
 }
 
-fn step_world(mut sim: ResMut<Sim>, mut pending: ResMut<PendingCommands>) {
+pub(crate) fn step_world(mut sim: ResMut<Sim>, mut pending: ResMut<PendingCommands>) {
     let commands = std::mem::take(&mut pending.0);
     sim.world.step(&commands);
 }
@@ -119,7 +119,7 @@ mod tests {
     fn ground_steps_follows_the_map() {
         let mut map = Map::new(4, 4);
         map.set_corner_height(2, 2, 4);
-        let world = World::new(map, 1);
+        let world = World::new(game_core::Rules::default(), map, 1);
         assert_eq!(ground_steps(&world, 2.0, 2.0), 4.0);
         assert_eq!(ground_steps(&world, 0.5, 0.5), 0.0);
         assert_eq!(ground_steps(&world, 1.5, 1.5), 1.0);
@@ -142,12 +142,15 @@ mod tests {
     fn a_tick_consumes_the_pending_commands() {
         use bevy::ecs::system::RunSystemOnce;
         let mut app = App::new();
-        app.add_plugins(SimPlugin)
-            .insert_resource(Sim::new(World::new(Map::new(4, 4), 1), 1));
+        app.add_plugins(SimPlugin).insert_resource(Sim::new(
+            World::new(game_core::Rules::default(), Map::new(4, 4), 1),
+            1,
+        ));
         app.world_mut()
             .resource_mut::<PendingCommands>()
             .0
             .push(Command::Move {
+                player: game_core::PlayerId(0),
                 units: Vec::new(),
                 target: FxVec::new(Fx::ONE, Fx::ONE),
             });

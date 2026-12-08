@@ -39,7 +39,14 @@
 //! with the smallest heuristic distance to the goal. Either way the path ends on the reachable
 //! tile closest to the goal.
 //!
-//! The map must not change while a [`Pathfinder`] built from it is in use: build a new one.
+//! A goal on an impassable tile (one a building was placed on after the order) is treated the
+//! same way: it lies in no region, so the path ends on the nearest reachable tile.
+//!
+//! # Map changes
+//! A [`Pathfinder`] caches tile weights and regions of the map it was built from. When
+//! passability changes (a building is placed), [`Pathfinder::refresh`] recomputes them and
+//! abandons the search in progress; the world then starts that search over, so the result
+//! is again a pure function of the map, start, goal and pops.
 
 use alloc::collections::BinaryHeap;
 use alloc::vec;
@@ -203,6 +210,28 @@ impl Pathfinder {
         }
     }
 
+    /// Recomputes tile weights and regions from `map` (same size as the one this was built
+    /// from), reusing the buffers, and abandons the search in progress: call it whenever
+    /// passability changes.
+    ///
+    /// # Panics
+    /// If `map` has another size.
+    pub fn refresh(&mut self, map: &Map) {
+        assert!(
+            map.width() == self.width && map.height() == self.height,
+            "Pathfinder::refresh with a map of another size"
+        );
+        let mut i = 0;
+        for y in 0..self.height {
+            for x in 0..self.width {
+                self.weights[i] = u8::try_from(tile_weight(map, x, y)).unwrap_or(u8::MAX);
+                i += 1;
+            }
+        }
+        self.regions = label_regions(self.width, self.height, &self.weights);
+        self.search = None;
+    }
+
     /// The paused search, if one is in progress.
     #[must_use]
     pub fn progress(&self) -> Option<SearchProgress> {
@@ -214,15 +243,18 @@ impl Pathfinder {
         self.search = None;
     }
 
-    /// Starts a search from `start` to `goal`, both passable tiles, replacing any search in
-    /// progress. Charges `budget` for the redirect scan if the goal is unreachable; returns
-    /// `false` without starting if `budget` is below [`REDIRECT_MAX_COST`] then.
+    /// Starts a search from `start`, a passable tile, to `goal`, a tile of the map (an
+    /// impassable one counts as unreachable), replacing any search in progress. Charges
+    /// `budget` for the redirect scan if the goal is unreachable; returns `false` without
+    /// starting if `budget` is below [`REDIRECT_MAX_COST`] then.
     ///
     /// # Panics
-    /// If `start` or `goal` is not a passable tile.
+    /// If `start` is not a passable tile or `goal` is off the map.
     pub fn begin(&mut self, start: (i32, i32), goal: (i32, i32), budget: &mut u32) -> bool {
         let s = self.passable_index(start);
-        let mut goal_index = self.passable_index(goal);
+        let mut goal_index = self
+            .index(goal.0, goal.1)
+            .unwrap_or_else(|| panic!("path goal {goal:?} is off the map"));
         let region = self.regions[s as usize];
         if self.regions[goal_index as usize] != region {
             if *budget < REDIRECT_MAX_COST {
@@ -300,7 +332,7 @@ impl Pathfinder {
     /// Runs a whole search without a budget: for tests and tools.
     ///
     /// # Panics
-    /// If `start` or `goal` is not a passable tile.
+    /// If `start` is not a passable tile or `goal` is off the map.
     pub fn find(&mut self, start: (i32, i32), goal: (i32, i32)) -> Vec<(i32, i32)> {
         let mut budget = u32::MAX;
         assert!(self.begin(start, goal, &mut budget));
@@ -784,6 +816,48 @@ mod tests {
         assert!(finder.begin((1, 1), (59, 1), &mut budget));
         // Every ring tile up to the radius, all but the goal itself.
         assert_eq!(u32::MAX - budget, REDIRECT_MAX_COST - 1);
+    }
+
+    #[test]
+    fn an_impassable_goal_ends_next_to_it() {
+        let map = parse(&["......", "...#..", "......"]);
+        let mut finder = Pathfinder::new(&map);
+        let path = finder.find((0, 1), (3, 1));
+        assert_valid(&map, &path);
+        // Four tiles touch it; ties go to the lowest tile index.
+        assert_eq!(path.last(), Some(&(3, 0)));
+    }
+
+    #[test]
+    fn refresh_follows_blocked_tiles_and_drops_the_search() {
+        let mut map = Map::new(10, 5);
+        let mut finder = Pathfinder::new(&map);
+        assert_eq!(finder.find((0, 2), (9, 2)).len(), 10);
+        let mut budget = 3;
+        assert!(finder.begin((0, 2), (9, 2), &mut budget));
+        assert!(finder.advance(&mut budget).is_none());
+        // A wall of blocked tiles with one gap at the top.
+        for y in 1..5 {
+            map.set_blocked(5, y, true);
+        }
+        finder.refresh(&map);
+        assert_eq!(finder.progress(), None);
+        let path = finder.find((0, 2), (9, 2));
+        assert_valid(&map, &path);
+        assert!(path.contains(&(5, 0)), "{path:?}");
+        assert_eq!(
+            Some(path_cost(&map, &path)),
+            reference_costs(&map, (0, 2))[2 * 10 + 9]
+        );
+        // Closing the gap splits the map: the goal is unreachable.
+        map.set_blocked(5, 0, true);
+        finder.refresh(&map);
+        assert_eq!(finder.find((0, 2), (9, 2)).last(), Some(&(4, 2)));
+        // A refreshed finder searches like a new one.
+        assert_eq!(
+            finder.find((0, 0), (4, 4)),
+            Pathfinder::new(&map).find((0, 0), (4, 4))
+        );
     }
 
     #[test]

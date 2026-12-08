@@ -1,0 +1,15 @@
+// Building types. Loaded by the `game-data` crate; the order is the building kind id.
+//
+//   build_distance: the most tiles of gap between a new building and the nearest building of
+//                   the same owner (0 = must touch, edge or corner).
+//   name:           identifier used by maps, missions and the client.
+//   size:           footprint (width, height) in tiles, width along x (east).
+(
+    build_distance: 2,
+    buildings: [
+        (name: "construction_yard", size: (3, 3)),
+        (name: "refinery", size: (3, 2)),
+        (name: "power_plant", size: (2, 2)),
+        (name: "factory", size: (3, 3)),
+    ],
+)

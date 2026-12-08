@@ -389,6 +389,8 @@ mod tests {
     use super::*;
     use crate::command::Command;
     use crate::map::Terrain;
+    use crate::rules::PlayerId;
+    use crate::rules::tests::rules;
     use crate::world::{UnitId, World};
 
     fn centre(x: i32, y: i32) -> FxVec {
@@ -397,6 +399,7 @@ mod tests {
 
     fn move_to(units: &[UnitId], target: FxVec) -> Command {
         Command::Move {
+            player: PlayerId(0),
             units: units.to_vec(),
             target,
         }
@@ -453,9 +456,9 @@ mod tests {
 
     #[test]
     fn stacked_units_spread_out_and_rest() {
-        let mut world = World::new(Map::new(12, 12), 1);
+        let mut world = World::new(rules(), Map::new(12, 12), 1);
         for _ in 0..10 {
-            world.spawn_unit(centre(6, 6), Fx::from_ratio(1, 8));
+            world.spawn_with_speed(centre(6, 6), Fx::from_ratio(1, 8));
         }
         run(&mut world, 200);
         let gap = min_gap(&world);
@@ -465,11 +468,11 @@ mod tests {
 
     #[test]
     fn a_group_sent_to_one_point_settles_around_it() {
-        let mut world = World::new(Map::new(30, 30), 1);
+        let mut world = World::new(rules(), Map::new(30, 30), 1);
         let mut ids = Vec::new();
         for y in 0..4 {
             for x in 0..5 {
-                ids.push(world.spawn_unit(centre(2 + x, 2 + y), Fx::from_ratio(1, 5)));
+                ids.push(world.spawn_with_speed(centre(2 + x, 2 + y), Fx::from_ratio(1, 5)));
             }
         }
         let target = centre(20, 20);
@@ -492,13 +495,13 @@ mod tests {
 
     #[test]
     fn groups_crossing_head_on_get_through() {
-        let mut world = World::new(Map::new(32, 12), 1);
+        let mut world = World::new(rules(), Map::new(32, 12), 1);
         let (mut west, mut east) = (Vec::new(), Vec::new());
         for y in 4..8 {
-            west.push(world.spawn_unit(centre(3, y), Fx::from_ratio(1, 6)));
-            west.push(world.spawn_unit(centre(4, y), Fx::from_ratio(1, 6)));
-            east.push(world.spawn_unit(centre(27, y), Fx::from_ratio(1, 5)));
-            east.push(world.spawn_unit(centre(28, y), Fx::from_ratio(1, 5)));
+            west.push(world.spawn_with_speed(centre(3, y), Fx::from_ratio(1, 6)));
+            west.push(world.spawn_with_speed(centre(4, y), Fx::from_ratio(1, 6)));
+            east.push(world.spawn_with_speed(centre(27, y), Fx::from_ratio(1, 5)));
+            east.push(world.spawn_with_speed(centre(28, y), Fx::from_ratio(1, 5)));
         }
         let (west_goal, east_goal) = (centre(28, 6), centre(3, 6));
         world.step(&[move_to(&west, west_goal), move_to(&east, east_goal)]);
@@ -519,9 +522,9 @@ mod tests {
 
     #[test]
     fn two_units_head_on_pass_each_other_and_arrive_exactly() {
-        let mut world = World::new(Map::new(20, 5), 1);
-        let a = world.spawn_unit(centre(2, 2), Fx::from_ratio(1, 4));
-        let b = world.spawn_unit(centre(17, 2), Fx::from_ratio(1, 4));
+        let mut world = World::new(rules(), Map::new(20, 5), 1);
+        let a = world.spawn_with_speed(centre(2, 2), Fx::from_ratio(1, 4));
+        let b = world.spawn_with_speed(centre(17, 2), Fx::from_ratio(1, 4));
         world.step(&[move_to(&[a], centre(17, 2)), move_to(&[b], centre(2, 2))]);
         let mut closest = Fx::MAX;
         for _ in 0..100 {
@@ -536,13 +539,13 @@ mod tests {
 
     #[test]
     fn a_moving_unit_shoves_through_a_parked_group() {
-        let mut world = World::new(Map::new(20, 9), 1);
+        let mut world = World::new(rules(), Map::new(20, 9), 1);
         for y in 2..7 {
             for x in 9..11 {
-                world.spawn_unit(centre(x, y), Fx::from_ratio(1, 8));
+                world.spawn_with_speed(centre(x, y), Fx::from_ratio(1, 8));
             }
         }
-        let mover = world.spawn_unit(centre(2, 4), Fx::from_ratio(1, 4));
+        let mover = world.spawn_with_speed(centre(2, 4), Fx::from_ratio(1, 4));
         world.step(&[move_to(&[mover], centre(17, 4))]);
         run(&mut world, 200);
         assert_eq!(world.unit(mover).expect("mover").pos, centre(17, 4));
@@ -560,9 +563,9 @@ mod tests {
                 }
             }
         }
-        let mut world = World::new(map, 1);
+        let mut world = World::new(rules(), map, 1);
         let ids: Vec<_> = (0..12)
-            .map(|i| world.spawn_unit(centre(1 + i % 4, 4 + i / 4), Fx::from_ratio(1, 3)))
+            .map(|i| world.spawn_with_speed(centre(1 + i % 4, 4 + i / 4), Fx::from_ratio(1, 3)))
             .collect();
         world.step(&[move_to(&ids, centre(10, 6))]);
         let settled = run(&mut world, 600);

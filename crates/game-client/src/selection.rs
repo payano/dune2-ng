@@ -7,6 +7,10 @@
 //! - Right click on the ground orders the selected units there in a formation
 //!   ([`formation`]): one [`Command::Move`] per unit, each to its own slot.
 //! - Alt with the left button turns the camera (`camera/mod.rs`), so it does not select.
+//! - Only the local player's units ([`LOCAL_PLAYER`]) can be selected and ordered: clicking
+//!   another player's unit counts as clicking the ground, and boxes skip them. Orders carry
+//!   the player, and the sim ignores them for units it does not own.
+//! - While a building is being placed (`placement.rs`) the mouse belongs to placement.
 //!
 //! Selected units get a ring on the ground. Screenshot mode can select with `--select`, a
 //! fixed box ([`ScreenSelect`]), to check the box and the rings in an image.
@@ -23,6 +27,8 @@ use game_core::{Command, UnitId, World};
 
 use crate::models::{Model, ModelKind};
 use crate::picking::{Picker, Pointer};
+use crate::placement::is_placing;
+use crate::scenario::LOCAL_PLAYER;
 use crate::sim::{self, PendingCommands, Sim};
 use crate::units::{UnitView, UnitsSet};
 
@@ -49,7 +55,9 @@ impl Plugin for SelectionPlugin {
                 Update,
                 (
                     forget_missing,
-                    (select, order).run_if(not(resource_exists::<ScreenSelect>)),
+                    (select, order)
+                        .run_if(not(resource_exists::<ScreenSelect>))
+                        .run_if(not(is_placing)),
                     select_on_screen.run_if(resource_exists::<ScreenSelect>),
                     (draw_rings, draw_box),
                 )
@@ -210,17 +218,27 @@ fn open_ground(world: &World) -> impl Fn(Vec2) -> bool + '_ {
     }
 }
 
-/// The move orders for `selection` to `target`: one per unit, in id order.
+/// Whether `id` is a unit of the local player, the only ones that can be selected.
+pub fn selectable(world: &World, id: UnitId) -> bool {
+    world.unit(id).is_some_and(|u| u.owner == LOCAL_PLAYER)
+}
+
+/// The move orders for `selection` to `target`: one per unit of the local player, in id
+/// order.
 pub fn move_orders(world: &World, selection: &BTreeSet<UnitId>, target: Vec2) -> Vec<Command> {
     let units: Vec<(UnitId, Vec2)> = selection
         .iter()
-        .filter_map(|&id| Some((id, sim::to_vec2(world.unit(id)?.pos))))
+        .filter_map(|&id| {
+            let unit = world.unit(id).filter(|u| u.owner == LOCAL_PLAYER)?;
+            Some((id, sim::to_vec2(unit.pos)))
+        })
         .collect();
     let mut slots = formation(&units, target, SPACING, open_ground(world));
     slots.sort_by_key(|&(id, _)| id);
     slots
         .into_iter()
         .map(|(id, slot)| Command::Move {
+            player: LOCAL_PLAYER,
             units: vec![id],
             target: sim::to_fx_vec(slot),
         })
@@ -260,11 +278,13 @@ fn select(
     keys: Res<ButtonInput<KeyCode>>,
     pointer: Res<Pointer>,
     picker: Picker,
+    sim: Res<Sim>,
     views: Query<&UnitView>,
     mut selection: ResMut<Selection>,
     mut shown: ResMut<SelectBox>,
     mut press: Local<Option<Press>>,
 ) {
+    let world = sim.world();
     let alt = keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     if buttons.just_pressed(MouseButton::Left)
@@ -293,13 +313,15 @@ fn select(
             let ids = picker
                 .box_select(held.start, held.last)
                 .into_iter()
-                .filter_map(|entity| views.get(entity).ok().map(|v| v.id));
+                .filter_map(|entity| views.get(entity).ok().map(|v| v.id))
+                .filter(|&id| selectable(world, id));
             select_box(&mut selection.0, ids, shift);
         } else {
             let hit = pointer
                 .pick
                 .unit
-                .and_then(|u| views.get(u.entity).ok().map(|v| v.id));
+                .and_then(|u| views.get(u.entity).ok().map(|v| v.id))
+                .filter(|&id| selectable(world, id));
             click(&mut selection.0, hit, shift);
         }
         shown.set_if_neq(SelectBox(None));
@@ -334,6 +356,7 @@ fn order(
 fn select_on_screen(
     screen: Res<ScreenSelect>,
     picker: Picker,
+    sim: Res<Sim>,
     views: Query<&UnitView>,
     mut selection: ResMut<Selection>,
     mut shown: ResMut<SelectBox>,
@@ -343,7 +366,8 @@ fn select_on_screen(
     let ids = picker
         .box_select(rect.min, rect.max)
         .into_iter()
-        .filter_map(|entity| views.get(entity).ok().map(|v| v.id));
+        .filter_map(|entity| views.get(entity).ok().map(|v| v.id))
+        .filter(|&id| selectable(sim.world(), id));
     let mut next = BTreeSet::new();
     select_box(&mut next, ids, false);
     if next.len() != *logged {
@@ -487,7 +511,7 @@ fn draw_box(shown: Res<SelectBox>, mut node: Single<&mut Node, With<BoxNode>>) {
 
 #[cfg(test)]
 mod tests {
-    use game_core::{Fx, FxVec, Map, Terrain};
+    use game_core::{FxVec, Map, PlayerId, Terrain};
 
     use super::*;
 
@@ -614,16 +638,33 @@ mod tests {
     fn orders_are_one_move_per_unit_to_open_tiles() {
         let mut map = Map::new(16, 16);
         map.set_terrain(8, 8, Terrain::Mountain);
-        let mut world = World::new(map, 0);
+        let rules = game_data::load_shipped_rules().expect("shipped data");
+        let tank = rules.unit_kind("tank").unwrap();
+        let mut world = World::new(rules, map, 0);
         for i in 0..5 {
-            world.spawn_unit(FxVec::tile_center(i, 1), Fx::ONE);
+            world.spawn_unit(LOCAL_PLAYER, tank, FxVec::tile_center(i, 1));
         }
-        let selection = ids(&[0, 2, 3, 4, 99]);
+        let theirs = world.spawn_unit(PlayerId(1), tank, FxVec::tile_center(6, 1));
+        assert!(selectable(&world, UnitId(0)) && !selectable(&world, theirs));
+        assert!(!selectable(&world, UnitId(99)));
+        let selection = ids(&[0, 2, 3, 4, 5, 99]);
         let orders = move_orders(&world, &selection, Vec2::new(8.5, 8.5));
-        assert_eq!(orders.len(), 4, "unknown ids get no order");
+        assert_eq!(
+            orders.len(),
+            4,
+            "unknown ids and other players' units get no order"
+        );
         let mut seen = Vec::new();
         for order in &orders {
-            let Command::Move { units, target } = order;
+            let Command::Move {
+                player,
+                units,
+                target,
+            } = order
+            else {
+                panic!("{order:?}");
+            };
+            assert_eq!(*player, LOCAL_PLAYER);
             assert_eq!(units.len(), 1);
             let (x, y) = target.tile();
             assert!(world.map().is_passable(x, y), "{order:?}");

@@ -2804,12 +2804,22 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "game-core",
+ "game-data",
  "image",
 ]
 
 [[package]]
 name = "game-core"
 version = "0.1.0"
+
+[[package]]
+name = "game-data"
+version = "0.1.0"
+dependencies = [
+ "game-core",
+ "ron",
+ "serde",
+]
 
 [[package]]
 name = "gethostname"

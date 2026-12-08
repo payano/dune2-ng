@@ -13,7 +13,8 @@
 //! derived here from the last tick's movement and eased (game time, so turning pauses with
 //! the game).
 //!
-//! The model's look (kind, team colour) comes from the [`Roster`].
+//! The model comes from the unit's kind and its colour from its owner, through the
+//! [`Roster`].
 
 use bevy::prelude::*;
 use game_core::{UnitId, World};
@@ -136,11 +137,11 @@ fn sync_units(
         if shown.binary_search(&unit.id).is_ok() {
             continue;
         }
-        let look = roster.look(unit.id);
+        let (model, team) = (roster.model(unit.kind), Roster::team(unit.owner));
         let (prev, pos) = (sim::to_vec2(unit.prev_pos), sim::to_vec2(unit.pos));
         let yaw = facing_yaw(pos - prev).unwrap_or(START_YAW);
         let at = placement(world, interpolate(prev, pos, alpha), yaw);
-        let entity = spawn_model(&mut commands, &library, look.kind, look.team, at);
+        let entity = spawn_model(&mut commands, &library, model, team, at);
         commands
             .entity(entity)
             .insert(UnitView { id: unit.id, yaw });
@@ -152,11 +153,10 @@ mod tests {
     use std::f32::consts::{FRAC_PI_2, PI};
 
     use bevy::ecs::system::RunSystemOnce;
-    use game_core::{Fx, FxVec, Map};
+    use game_core::{FxVec, Map, PlayerId};
 
     use super::*;
     use crate::models::{Model, ModelKind, ModelsPlugin, TeamColor};
-    use crate::scenario::Look;
 
     fn close(a: f32, b: f32) -> bool {
         (a - b).abs() < 1e-4
@@ -282,27 +282,28 @@ mod tests {
 
     #[test]
     fn one_model_per_unit_with_its_look_rebuilt_for_a_new_world() {
-        let mut world = World::new(Map::new(8, 8), 0);
-        let a = world.spawn_unit(FxVec::tile_center(2, 3), Fx::ONE);
-        let b = world.spawn_unit(FxVec::tile_center(5, 5), Fx::ONE);
-        let mut roster = Roster::default();
-        let harvester = Look {
-            kind: ModelKind::Harvester,
-            team: TeamColor::Red,
-        };
-        roster.0.insert(b, harvester);
+        let rules = game_data::load_shipped_rules().expect("shipped data");
+        let roster = Roster::new(&rules);
+        let (tank, harvester) = (
+            rules.unit_kind("tank").unwrap(),
+            rules.unit_kind("harvester").unwrap(),
+        );
+        let mut world = World::new(rules.clone(), Map::new(8, 8), 0);
+        let a = world.spawn_unit(PlayerId(0), tank, FxVec::tile_center(2, 3));
+        world.spawn_unit(PlayerId(1), harvester, FxVec::tile_center(5, 5));
         let mut app = app(world, roster);
         let shown = views(&mut app);
         assert_eq!(shown.len(), 2);
         assert_eq!(shown[0].0.id, a);
         assert_eq!(shown[0].1.kind, ModelKind::Tank);
+        assert_eq!(shown[0].1.team, TeamColor::Blue);
         assert_eq!(shown[1].1.kind, ModelKind::Harvester);
         assert_eq!(shown[1].1.team, TeamColor::Red);
         assert!(close(shown[0].2.translation.x, 2.5) && close(shown[0].2.translation.z, 3.5));
 
         // A new world: the old models go, the new world's come.
-        let mut world = World::new(Map::new(8, 8), 0);
-        world.spawn_unit(FxVec::tile_center(7, 7), Fx::ONE);
+        let mut world = World::new(rules, Map::new(8, 8), 0);
+        world.spawn_unit(PlayerId(0), tank, FxVec::tile_center(7, 7));
         app.world_mut().resource_mut::<Sim>().replace(world, 1);
         app.update();
         app.update();

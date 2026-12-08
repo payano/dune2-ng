@@ -23,6 +23,7 @@
 
 extern crate alloc;
 
+pub mod building;
 pub mod command;
 pub mod crowd;
 pub mod fx;
@@ -30,11 +31,14 @@ pub mod map;
 pub mod mapgen;
 pub mod path;
 pub mod rng;
+pub mod rules;
 pub mod world;
 
+pub use building::{Building, BuildingId, PlaceError};
 pub use command::Command;
 pub use fx::{Fx, FxVec};
 pub use map::{Map, Terrain, Tile};
 pub use mapgen::MapGenParams;
 pub use rng::Rng;
+pub use rules::{BuildingKind, BuildingType, PlayerId, Rules, RulesError, UnitKind, UnitType};
 pub use world::{TICKS_PER_SECOND, Unit, UnitId, World};
