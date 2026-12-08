@@ -38,6 +38,8 @@ const TEXT: Color = Color::srgb(0.92, 0.92, 0.9);
 const DIM: Color = Color::srgb(0.65, 0.65, 0.62);
 const FLAG: Color = Color::srgb(0.95, 0.85, 0.2);
 const BUTTON_WIDTH: f32 = 132.0;
+/// Item buttons per row.
+const COLUMNS: usize = 4;
 /// Flag pole height above the ground, world units.
 const POLE_HEIGHT: f32 = 1.4;
 
@@ -340,20 +342,23 @@ fn sync_sections(
                             )],
                         ));
                     });
-                section
-                    .spawn(Node {
-                        flex_direction: FlexDirection::Row,
-                        flex_wrap: FlexWrap::Wrap,
-                        column_gap: px(4.0),
-                        row_gap: px(4.0),
-                        max_width: px(4.0 * (BUTTON_WIDTH + 4.0)),
-                        ..default()
-                    })
-                    .with_children(|row| {
-                        for &item in items {
-                            spawn_item_button(row, rules, *producer, item);
-                        }
-                    });
+                // Explicit rows rather than `FlexWrap`: with a fractional display scale the
+                // wrap point can differ from the width the panel was sized for, and a wrapped
+                // row then hangs below the panel, off the screen.
+                for chunk in items.chunks(COLUMNS) {
+                    section
+                        .spawn(Node {
+                            flex_direction: FlexDirection::Row,
+                            column_gap: px(4.0),
+                            flex_shrink: 0.0,
+                            ..default()
+                        })
+                        .with_children(|row| {
+                            for &item in chunk {
+                                spawn_item_button(row, rules, *producer, item);
+                            }
+                        });
+                }
             })
             .id();
         commands.entity(*sections).add_child(section);
@@ -373,7 +378,9 @@ fn spawn_item_button(
         Hovered::default(),
         Node {
             width: px(BUTTON_WIDTH),
+            min_width: px(BUTTON_WIDTH),
             height: px(42.0),
+            flex_shrink: 0.0,
             flex_direction: FlexDirection::Column,
             padding: UiRect::axes(px(6.0), px(3.0)),
             ..default()
