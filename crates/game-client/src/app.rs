@@ -89,6 +89,9 @@ pub fn build(mode: Mode, rules: game_core::Rules) -> Result<App, String> {
         }
     };
 
+    app.insert_resource(crate::fog::Fog {
+        enabled: !view.no_fog,
+    });
     if let Some(level) = view.terrain_level {
         app.insert_resource(terrain::ForceLevel(level));
     }
@@ -204,7 +207,12 @@ pub fn build(mode: Mode, rules: game_core::Rules) -> Result<App, String> {
             brightness: 380.0,
             ..default()
         })
-        .add_plugins((terrain::TerrainPlugin, ModelsPlugin, PickingPlugin))
+        .add_plugins((
+            terrain::TerrainPlugin,
+            ModelsPlugin,
+            PickingPlugin,
+            crate::fog::FogPlugin,
+        ))
         .add_systems(Startup, (spawn_camera, spawn_sun))
         .add_systems(Update, (camera::apply, fit_sun_cascades).chain());
     Ok(app)

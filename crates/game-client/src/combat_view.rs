@@ -10,14 +10,16 @@
 //!   back and a fill (green, amber below half, red below a quarter), lying along the
 //!   screen's horizontal so they read from any view angle. Drawn as gizmos over everything.
 //!
-//! Explosions on destruction and wrecks are in `wrecks.rs` (M3-03); sounds come later.
+//! All of it only where the local player sees it (see `fog/mod.rs`). Explosions on
+//! destruction and wrecks are in `wrecks.rs` (M3-03); sounds come later.
 
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;
-use game_core::{ProjectileId, World};
+use game_core::{ProjectileId, Target, World};
 
 use crate::camera::MapView;
+use crate::fog::{self, Fog};
 use crate::selection::Selection;
 use crate::sim::{self, Sim};
 use crate::terrain::STEP_HEIGHT;
@@ -148,7 +150,8 @@ fn sync_shells(
     mut materials: ResMut<Assets<StandardMaterial>>,
     fixed: Res<Time<Fixed>>,
     time: Res<Time<Virtual>>,
-    mut shells: Query<(Entity, &ShellView, &mut Transform)>,
+    fog: Option<Res<Fog>>,
+    mut shells: Query<(Entity, &ShellView, &mut Transform, &mut Visibility)>,
     mut gizmos: Gizmos<StreakGizmos>,
     mut last: Local<(Option<u32>, BTreeMap<ProjectileId, Vec2>)>,
 ) {
@@ -163,6 +166,7 @@ fn sync_shells(
         heading.clear();
     }
     let alpha = fixed.overstep_fraction();
+    let fog = fog.as_deref();
     let find = |id: ProjectileId| {
         world
             .projectiles()
@@ -175,6 +179,9 @@ fn sync_shells(
     heading.retain(|&id, aim| {
         if find(id).is_some() {
             return true;
+        }
+        if !fog::sees_point(fog, world, *aim) {
+            return false;
         }
         let (radius, color) = flash_look(0.0);
         let material = materials.add(StandardMaterial {
@@ -196,7 +203,7 @@ fn sync_shells(
     });
 
     let mut shown = Vec::new();
-    for (entity, view, mut transform) in &mut shells {
+    for (entity, view, mut transform, mut visibility) in &mut shells {
         let projectile = if fresh { None } else { find(view.id) };
         let Some(p) = projectile else {
             commands.entity(entity).despawn();
@@ -204,21 +211,31 @@ fn sync_shells(
         };
         shown.push(view.id);
         let (prev, pos) = (sim::to_vec2(p.prev_pos), sim::to_vec2(p.pos));
-        transform.translation = over_ground(world, interpolate(prev, pos, alpha), MUZZLE);
+        let drawn = interpolate(prev, pos, alpha);
+        transform.translation = over_ground(world, drawn, MUZZLE);
+        visibility.set_if_neq(if fog::sees_point(fog, world, drawn) {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
     }
     shown.sort_unstable();
     for p in world.projectiles() {
         heading.insert(p.id, sim::to_vec2(p.aim));
         let (prev, pos) = (sim::to_vec2(p.prev_pos), sim::to_vec2(p.pos));
-        let at = over_ground(world, interpolate(prev, pos, alpha), MUZZLE);
+        let drawn = interpolate(prev, pos, alpha);
+        let seen = fog::sees_point(fog, world, drawn);
+        let at = over_ground(world, drawn, MUZZLE);
         let back = (prev - pos).normalize_or_zero();
         let tail = at + Vec3::new(back.x, 0.0, back.y) * STREAK;
-        gizmos.line_gradient(
-            at,
-            tail,
-            Color::srgba(1.0, 0.35, 0.05, 0.95),
-            Color::srgba(1.0, 0.25, 0.05, 0.0),
-        );
+        if seen {
+            gizmos.line_gradient(
+                at,
+                tail,
+                Color::srgba(1.0, 0.35, 0.05, 0.95),
+                Color::srgba(1.0, 0.25, 0.05, 0.0),
+            );
+        }
         if shown.binary_search(&p.id).is_ok() {
             continue;
         }
@@ -227,6 +244,11 @@ fn sync_shells(
             Mesh3d(assets.ball.clone()),
             MeshMaterial3d(assets.shell.clone()),
             Transform::from_translation(at).with_scale(Vec3::splat(SHELL_RADIUS)),
+            if seen {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            },
         ));
     }
 }
@@ -281,6 +303,7 @@ fn draw_health_bars(
     sim: Res<Sim>,
     selection: Res<Selection>,
     fixed: Res<Time<Fixed>>,
+    fog: Option<Res<Fog>>,
     camera: Query<&GlobalTransform, With<MapView>>,
     mut back: Gizmos<BarBackGizmos>,
     mut fill: Gizmos<BarGizmos>,
@@ -304,7 +327,9 @@ fn draw_health_bars(
         let Some(max) = rules.unit(unit.kind).map(|t| t.health) else {
             continue;
         };
-        if unit.health >= max && !selection.0.contains(&unit.id) {
+        if unit.health >= max && !selection.0.contains(&unit.id)
+            || !fog::sees(fog.as_deref(), world, Target::Unit(unit.id))
+        {
             continue;
         }
         let p = interpolate(sim::to_vec2(unit.prev_pos), sim::to_vec2(unit.pos), alpha);
@@ -318,7 +343,9 @@ fn draw_health_bars(
         let Some(max) = rules.building(building.kind).map(|t| t.health) else {
             continue;
         };
-        if building.health >= max {
+        if building.health >= max
+            || !fog::sees(fog.as_deref(), world, Target::Building(building.id))
+        {
             continue;
         }
         #[expect(clippy::cast_precision_loss, reason = "map coordinates are small")]

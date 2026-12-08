@@ -282,6 +282,7 @@ mod tests {
             .add_plugins(AssetPlugin::default())
             .init_asset::<Mesh>()
             .init_asset::<StandardMaterial>()
+            .init_asset::<crate::fog::FoggedMaterial>()
             .add_plugins((ModelsPlugin, UnitsPlugin))
             .insert_resource(Sim::new(world, 0))
             .insert_resource(roster);

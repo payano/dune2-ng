@@ -77,7 +77,7 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
 ## Client modules today (`crates/game-client/src`)
 - `main.rs`: parses arguments and loads the data files (`game_data::load_shipped_rules`, exit 65 if they fail)
   before Bevy starts, builds the app, maps `AppExit` to the process exit code.
-- `args.rs`: CLI (`--windowed`, `--screenshot <path> [--frames <n>] [--pick <x,y>] [--select <x0,y0,x1,y1>] [--ghost <name,x,y>] [--produce <name,...>] [--rally <x,y>] [--ticks <n>] [--place <name,x,y>]... [--spawn <name,player,x,y>]... [--construct <pct>] [--order <x,y>]...`, `--zoom <distance>`,
+- `args.rs`: CLI (`--windowed`, `--screenshot <path> [--frames <n>] [--pick <x,y>] [--select <x0,y0,x1,y1>] [--ghost <name,x,y>] [--produce <name,...>] [--rally <x,y>] [--ticks <n>] [--place <name,x,y>]... [--spawn <name,player,x,y>]... [--construct <pct>] [--order <x,y>]...`, `--no-fog`, `--zoom <distance>`,
   `--center <x,y>`, `--yaw <deg>`, `--bench`, `--terrain-lod <n>`, `--help`); exit 64 on bad usage. `--zoom`/`--center`/`--yaw` set the camera's starting distance
   (tiles), focus tile and heading.
 - `app.rs`: builds the Bevy app per mode (play: winit window; screenshot: no window, `WinitPlugin` disabled,
@@ -122,6 +122,13 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   `UnitView` when the event arrives; `models::spawn_ruin` is a building's slab and stump), smouldering for
   its first seconds and sinking into the ground in its last. `StartEvents` carries the events of
   `--ticks` into screenshot mode.
+- `fog/`: `FogPlugin` (M3-04): the local player's fog of war. A two-channel texture (`FOG_TEXTURE`, one texel
+  per tile: visible, explored), eased toward the sim's `Vision` each frame and uploaded when it changes; the
+  terrain shader and `FoggedMaterial` (`StandardMaterial` extended with the same fog code, `fogged.wesl`; used by
+  model and ore materials) darken explored ground out of sight and nearly black out unexplored ground, with
+  soft edges (bilinear plus a 4-tap blur). Enemy units out of sight are hidden (so not pickable); buildings
+  shown are the player's own and the remembered enemy ones (`known_buildings`); shells, flashes, explosions,
+  wrecks, smoke, health bars and the minimap only show what is in sight. F2 or `--no-fog` turns it off.
 - `combat_view.rs`: `CombatViewPlugin` (M3-01): a glowing ball with a streak per sim projectile (interpolated
   like units, at muzzle height), a fading fire puff where each vanished projectile was heading, and health
   bars (gizmos over everything, along the screen's horizontal) over damaged units and buildings and selected
@@ -341,6 +348,17 @@ Today (`game-core`):
   nothing. Each removal records an `Event` (`UnitDestroyed`, `BuildingDestroyed`, with the wreck's id) in
   `World::events`, which every step empties first: the step's output for the client, not state, so not in the
   checksum.
+- `vision.rs` (M3-04): fog of war per player. Unit and building types have a `sight` radius in tiles (data
+  files). At the end of each step (and after each setup spawn) every player's `Vision` is recomputed: tiles
+  seen last step fade to explored, then each unit (from its tile) and building (from its footprint's middle
+  tile, plus its own footprint) marks the tiles within `dx² + dy² ≤ r(r+1)` that are in line of sight. Line of
+  sight compares tile ground heights (sum of corners) with the straight line from an eye above the viewer to a
+  point above the far tile, sampled at the tiles the line passes (integer maths; ridges, mountains and plateau
+  rims hide what lies behind them). Rays per radius are precomputed (`Sighting`, derived from rules and map).
+  Enemy buildings in sight are recorded as last seen (`Vision::remembered`) and forgotten once seen gone. The
+  explored tiles and remembered buildings are in the checksum; visibility follows from the hashed state.
+  Armed units only pick targets their owner sees (`World::sees`); an `Attack` order needs a visible target
+  when given.
 - `crowd.rs`: separation (units are discs 0.7 tiles wide, pushed apart along the line between them, capped
   per tick, never into impassable tiles or out of sight of their next waypoint), keep-right side steps for
   oncoming units, waypoint skipping when the one after is in sight, and arrival rules for groups (stop on
@@ -392,7 +410,7 @@ Later:
   The maths is pure and unit tested; the camera follows terrain height. It can be driven by player input or by a
   script (cutscene timelines, "look here" moments), with smooth blends between the two.
 - **Fog of war:** per-tile visibility grid from the sim, uploaded as a texture that the terrain and model shaders
-  read (soft edges, explored areas darkened and desaturated).
+  read (soft edges, explored areas darkened and desaturated); see `fog/` below.
 - Interpolated positions for smooth motion at any refresh rate.
 - **Screenshots:** render to an offscreen image and save a PNG, so it also works without a visible window.
 

@@ -17,6 +17,7 @@ use crate::power::Power;
 use crate::production::{self, Item, Production, QUEUE_LIMIT};
 use crate::rng::Rng;
 use crate::rules::{BuildingKind, PlayerId, Rules, UnitKind};
+use crate::vision::{Sight, Sighting, Vision};
 
 /// Simulation ticks per second of game time at 1× speed. Game speed changes how many ticks run
 /// per real second, never what a tick does.
@@ -124,6 +125,11 @@ pub struct World {
     pub(crate) next_wreck_id: u32,
     /// What happened during the last step (see [`destruction`](crate::destruction)); output, not state.
     pub(crate) events: Vec<Event>,
+    /// What each player has explored and sees, indexed by [`PlayerId`] (see
+    /// [`vision`](crate::vision)); grows when a player beyond it first owns something.
+    pub(crate) visions: Vec<Vision>,
+    /// Ground heights and sight shapes for line of sight; fixed, derived from rules and map.
+    pub(crate) sighting: Sighting,
 }
 
 impl World {
@@ -140,6 +146,8 @@ impl World {
         World {
             tick: 0,
             rules_hash: rules.hash(),
+            sighting: Sighting::new(&rules, &map),
+            visions: Vec::new(),
             rules,
             pathfinder: Pathfinder::new(&map),
             map,
@@ -183,7 +191,9 @@ impl World {
             self.rules.unit(kind).is_some(),
             "spawn_unit with unknown kind {kind:?}"
         );
-        self.add_unit(owner, kind, pos)
+        let id = self.add_unit(owner, kind, pos);
+        self.update_vision();
+        id
     }
 
     /// Adds an idle `kind` unit of `owner` at `pos`, with its type's speed and health;
@@ -268,7 +278,9 @@ impl World {
             self.tick, 0,
             "spawn_building is for setup before the first step"
         );
-        self.place(owner, kind, origin, false)
+        let placed = self.place(owner, kind, origin, false);
+        self.update_vision();
+        placed
     }
 
     /// Whether `owner` may place a `kind` building with its north-west tile at `origin` now,
@@ -521,6 +533,7 @@ impl World {
         }
         self.run_projectiles();
         self.remove_dead();
+        self.update_vision();
         self.tick += 1;
     }
 
@@ -567,6 +580,11 @@ impl World {
     ///    id (`u32`), owner (`u8`), what it was (`u8` `0` and the unit kind (`u16`), or `1`,
     ///    the building kind (`u16`), origin x and y and width and height (`i32`)), `pos`
     ///    (x then y) and the tick it expires (`u64`).
+    /// 10. The vision: the number of players with one (`u64`), then per player its explored
+    ///     tiles row-major, eight to a `u8`, the first tile in the lowest bit (the last byte
+    ///     padded with zeros), then its remembered buildings: the count (`u64`) and each one's
+    ///     id (`u32`), owner (`u8`), kind (`u16`), origin x and y and width and height
+    ///     (`i32`). What is visible now follows from the state above.
     ///
     /// The last step's [`World::events`] are output, not state, and are not included.
     ///
@@ -623,6 +641,27 @@ impl World {
         hash.u64(self.wrecks.len() as u64);
         for wreck in &self.wrecks {
             hash_wreck(&mut hash, wreck);
+        }
+        hash.u64(self.visions.len() as u64);
+        for vision in &self.visions {
+            for chunk in vision.tiles().chunks(8) {
+                let bits = chunk
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, s)| **s != Sight::Unexplored)
+                    .fold(0u8, |acc, (i, _)| acc | 1 << i);
+                hash.u8(bits);
+            }
+            hash.u64(vision.remembered().len() as u64);
+            for r in vision.remembered() {
+                hash.u32(r.id.0);
+                hash.u8(r.owner.0);
+                hash.u16(r.kind.0);
+                hash.i32(r.origin.0);
+                hash.i32(r.origin.1);
+                hash.i32(r.size.0);
+                hash.i32(r.size.1);
+            }
         }
         hash.finish()
     }
@@ -768,7 +807,7 @@ impl World {
     /// attack-move to or guard, a refinery of the owner's to unload at, an enemy to attack.
     fn order_valid(&self, owner: PlayerId, order: Order) -> bool {
         match order {
-            Order::Attack(target) => self.is_enemy(owner, target),
+            Order::Attack(target) => self.is_enemy(owner, target) && self.sees(owner, target),
             Order::Move(target) | Order::AttackMove(target) | Order::Guard(target) => {
                 let (x, y) = target.tile();
                 self.map.is_passable(x, y)
@@ -2443,7 +2482,7 @@ mod tests {
                 expires: 90,
             }]
         );
-        assert_eq!(world.checksum(), 0xee1b_ca0d_cc45_9863);
+        assert_eq!(world.checksum(), 0xace5_505c_3301_092e);
     }
 
     /// Half a tile in raw units.
@@ -2460,7 +2499,7 @@ mod tests {
     fn checksum_changes_when_any_piece_of_state_changes() {
         type Mutation = (&'static str, fn(&mut World));
         let base = small_scenario();
-        let mutations: [Mutation; 93] = [
+        let mutations: [Mutation; 96] = [
             ("health", |w| w.units[0].health -= 1),
             ("cooldown", |w| w.units[0].cooldown += 1),
             ("aim cleared", |w| w.units[0].aim = None),
@@ -2522,6 +2561,28 @@ mod tests {
                 w.projectiles[0].target = Target::Building(BuildingId(1));
             }),
             ("projectile aim", |w| w.projectiles[0].aim.x += Fx::EPSILON),
+            ("vision count", |w| {
+                w.visions.pop();
+            }),
+            ("remembered building", |w| {
+                let remembered = &mut w.visions[0].remembered;
+                if remembered.pop().is_none() {
+                    remembered.push(crate::vision::Remembered {
+                        id: BuildingId(7),
+                        owner: PlayerId(1),
+                        kind: BuildingKind(0),
+                        origin: (0, 0),
+                        size: (1, 1),
+                    });
+                }
+            }),
+            ("explored tile", |w| {
+                let tile = &mut w.visions[0].tiles[0];
+                *tile = match *tile {
+                    Sight::Unexplored => Sight::Explored,
+                    _ => Sight::Unexplored,
+                };
+            }),
             ("tick", |w| w.tick += 1),
             ("rng", |w| {
                 w.rng.next_u32();

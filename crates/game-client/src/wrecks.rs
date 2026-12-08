@@ -11,6 +11,8 @@
 //!   a while; in its last seconds it sinks into the ground and is gone when the sim clears it.
 //!
 //! Every look is a function of age in game time, so effects pause and speed up with the game.
+//! Explosions, wrecks and smoke show only where the local player sees them (see
+//! `fog/mod.rs`).
 
 use std::collections::BTreeMap;
 use std::f32::consts::TAU;
@@ -19,6 +21,7 @@ use bevy::prelude::*;
 use game_core::{Event, TICKS_PER_SECOND, UnitId, World, Wreck, WreckId, Wrecked};
 
 use crate::buildings::{footprint_centre, footprint_placement};
+use crate::fog::{self, Fog};
 use crate::models::{ModelLibrary, spawn_ruin, spawn_wreck};
 use crate::scenario::Roster;
 use crate::sim::{self, Sim, SimEvents};
@@ -237,11 +240,13 @@ fn explode(
     mut materials: ResMut<Assets<StandardMaterial>>,
     fixed: Res<Time<Fixed>>,
     time: Res<Time<Virtual>>,
+    fog: Option<Res<Fog>>,
 ) {
     let Some(assets) = assets else {
         return;
     };
     let world = sim.world();
+    let fog = fog.as_deref();
     let now = time.elapsed_secs();
     // The latest tick ran `overstep` of a tick ago; earlier ones a whole tick more each.
     let ago = |tick: u64| {
@@ -259,6 +264,9 @@ fn explode(
         match *event {
             Event::UnitDestroyed { unit, pos, .. } => {
                 let p = sim::to_vec2(pos);
+                if !fog::sees_point(fog, world, p) {
+                    continue;
+                }
                 blast(
                     &mut commands,
                     &assets,
@@ -280,6 +288,10 @@ fn explode(
                 let mut i = 0;
                 for dy in 0..size.1 {
                     for dx in 0..size.0 {
+                        if !fog::sees_tile(fog, world, origin.0 + dx, origin.1 + dy) {
+                            i += 3;
+                            continue;
+                        }
                         #[expect(clippy::cast_precision_loss, reason = "tile coordinates")]
                         let tile = Vec2::new((origin.0 + dx) as f32, (origin.1 + dy) as f32);
                         let p = tile + Vec2::new(jitter(seed, i), jitter(seed, i + 1));
@@ -415,8 +427,9 @@ fn sync_wrecks(
     roster: Res<Roster>,
     library: Option<Res<ModelLibrary>>,
     fixed: Res<Time<Fixed>>,
+    fog: Option<Res<Fog>>,
     mut poses: ResMut<WreckPoses>,
-    mut views: Query<(Entity, &WreckView, &mut Transform)>,
+    mut views: Query<(Entity, &WreckView, &mut Transform, &mut Visibility)>,
     mut generation: Local<Option<u32>>,
 ) {
     let Some(library) = library else {
@@ -439,13 +452,19 @@ fn sync_wrecks(
     };
 
     let mut shown = Vec::new();
-    for (entity, view, mut transform) in &mut views {
+    let seen = |wreck: &Wreck| fog::sees_point(fog.as_deref(), world, sim::to_vec2(wreck.pos));
+    for (entity, view, mut transform, mut visibility) in &mut views {
         let wreck = if fresh { None } else { find(view.id) };
         let Some(wreck) = wreck else {
             commands.entity(entity).despawn();
             continue;
         };
         shown.push(view.id);
+        visibility.set_if_neq(if seen(wreck) {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
         let mut at = view.rest;
         at.translation.y -= depth_of(wreck) * sink(left(wreck));
         if *transform != at {
@@ -474,9 +493,14 @@ fn sync_wrecks(
             Wrecked::Building { kind, .. } => spawn_ruin(&mut commands, &library, kind, rest),
         };
         if let Some(entity) = entity {
+            let visibility = if seen(wreck) {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
             commands
                 .entity(entity)
-                .insert(WreckView { id: wreck.id, rest });
+                .insert((WreckView { id: wreck.id, rest }, visibility));
         }
     }
     // Poses of wrecks that never showed up (cleared at once, or none left).
@@ -486,12 +510,17 @@ fn sync_wrecks(
 
 /// Smoke puffs from fresh wrecks, every [`SMOULDER_EVERY`] seconds for their first
 /// [`SMOULDER_SECONDS`].
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a Bevy system: one parameter per resource it reads"
+)]
 fn smoulder(
     mut commands: Commands,
     sim: Res<Sim>,
     assets: Option<Res<WreckAssets>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     time: Res<Time<Virtual>>,
+    fog: Option<Res<Fog>>,
     views: Query<&WreckView>,
     mut next: Local<BTreeMap<WreckId, f32>>,
 ) {
@@ -521,6 +550,9 @@ fn smoulder(
             continue;
         }
         live.push(view.id);
+        if !fog::sees_point(fog.as_deref(), world, sim::to_vec2(wreck.pos)) {
+            continue;
+        }
         let due = next.entry(view.id).or_insert(now);
         if now < *due {
             continue;

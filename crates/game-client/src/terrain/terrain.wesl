@@ -15,6 +15,8 @@ struct TerrainParams {
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> params: TerrainParams;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var layers: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var layers_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(103) var fog_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(104) var fog_sampler: sampler;
 
 const SAND: i32 = 0;
 const DUNES: i32 = 1;
@@ -32,6 +34,32 @@ const BUMP: f32 = 0.05;
 
 fn srgb(c: vec3<f32>) -> vec3<f32> {
     return pow(c, vec3(2.2));
+}
+
+// Fog of war: the same as in `fog/fogged.wesl`; keep them alike.
+
+/// Visible and explored (0 to 1) at map point `p` (tile units): four taps half a tile apart,
+/// so tile steps blur into soft edges.
+fn fog_at(p: vec2<f32>) -> vec2<f32> {
+    let size = vec2<f32>(textureDimensions(fog_texture));
+    let d = 0.45;
+    var s = textureSample(fog_texture, fog_sampler, (p + vec2(-d, -d)) / size).rg;
+    s += textureSample(fog_texture, fog_sampler, (p + vec2(d, -d)) / size).rg;
+    s += textureSample(fog_texture, fog_sampler, (p + vec2(-d, d)) / size).rg;
+    s += textureSample(fog_texture, fog_sampler, (p + vec2(d, d)) / size).rg;
+    return s * 0.25;
+}
+
+/// `color` as fogged at map point `p`: unexplored near black, explored but out of sight
+/// darkened and desaturated.
+fn apply_fog(color: vec3<f32>, p: vec2<f32>) -> vec3<f32> {
+    let f = fog_at(p);
+    let visible = smoothstep(0.05, 0.95, f.r);
+    let explored = smoothstep(0.05, 0.95, f.g);
+    let grey = vec3(dot(color, vec3(0.3, 0.55, 0.15)));
+    let remembered = mix(color, grey, 0.6) * 0.12;
+    let shroud = grey * 0.012;
+    return mix(shroud, mix(remembered, color, visible), explored);
 }
 
 fn layer(index: i32, uv: vec2<f32>) -> vec4<f32> {
@@ -136,6 +164,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr_input);
+    out.color = vec4(apply_fog(out.color.rgb, p.xz), out.color.a);
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
     return out;
 }

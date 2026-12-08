@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 
 use game_core::{
     ArmourKind, BuildingId, BuildingKind, BuildingType, Command, Event, Fx, FxVec, HarvesterStats,
-    Item, Job, Map, MapGenParams, Order, PlayerId, Recipe, Rng, Rules, Target, Unit, UnitId,
+    Item, Job, Map, MapGenParams, Order, PlayerId, Recipe, Rng, Rules, Sight, Target, Unit, UnitId,
     UnitKind, UnitType, WeaponKind, WeaponType, World, WreckId, mapgen,
 };
 
@@ -57,6 +57,7 @@ fn rules() -> Rules {
         health,
         armour,
         weapon,
+        sight: 4 + sixteenths / 4,
     };
     let building = |name: &str, width, height, cost, power| BuildingType {
         name: name.into(),
@@ -67,6 +68,7 @@ fn rules() -> Rules {
         recipe: made(YARD, cost, 40),
         health: 500,
         armour: structure,
+        sight: 3 + width,
     };
     Rules {
         units: vec![
@@ -744,6 +746,20 @@ fn the_script_exercises_the_rules() {
         world.wrecks().len()
     );
     assert!(attacks > 10, "{attacks} attack orders started");
+    // Each player has explored more than it sees now, and not the whole map.
+    for player in 0..PLAYERS {
+        let vision = world.vision(PlayerId(player)).expect("owns things");
+        let count = |s: Sight| vision.tiles().iter().filter(|&&t| t == s).count();
+        let (unexplored, explored, visible) = (
+            count(Sight::Unexplored),
+            count(Sight::Explored),
+            count(Sight::Visible),
+        );
+        assert!(
+            visible > 100 && explored > visible && unexplored > 100,
+            "player {player}: {visible} visible, {explored} explored, {unexplored} unexplored"
+        );
+    }
     assert!(attack_moves > 5, "{attack_moves} attack-moves started");
     assert!(guards > 10, "{guards} guards started");
     assert!(chasing > 1000, "{chasing} unit-ticks chasing");
@@ -826,8 +842,8 @@ fn checksum_trace_matches_frozen_value() {
     assert_eq!(trace.len(), TICKS);
     assert_eq!(
         trace.last().copied(),
-        Some(0xd648_fa14_abd8_b71f),
+        Some(0xae42_c8a5_300b_0ebd),
         "final checksum"
     );
-    assert_eq!(fold(&trace), 0x7aea_7a18_c784_f3c1, "trace");
+    assert_eq!(fold(&trace), 0x3eff_e3e2_96e3_4b73, "trace");
 }

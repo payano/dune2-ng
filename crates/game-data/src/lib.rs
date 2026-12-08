@@ -69,6 +69,8 @@ pub struct UnitDef {
     /// Name of the weapon it fires, from `weapons.ron`; absent for unarmed units.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weapon: Option<String>,
+    /// How far it sees, in tiles.
+    pub sight: i32,
 }
 
 /// How a unit or building type is produced (see [`Recipe`]).
@@ -127,6 +129,8 @@ pub struct BuildingDef {
     pub health: u32,
     /// Name of its armour type in `weapons.ron`.
     pub armour: String,
+    /// How far it sees from the middle of its footprint, in tiles.
+    pub sight: i32,
 }
 
 /// `weapons.ron`.
@@ -354,6 +358,7 @@ pub fn to_rules(
                 health: def.health,
                 armour: armour(UNITS_FILE, &def.name, &def.armour)?,
                 weapon: weapon_kind(&def.name, &def.weapon)?,
+                sight: def.sight,
             })
         })
         .collect::<Result<Vec<_>, DataError>>()?;
@@ -401,6 +406,7 @@ pub fn to_rules(
                     recipe: recipe(BUILDINGS_FILE, &def.name, &def.build)?,
                     health: def.health,
                     armour: armour(BUILDINGS_FILE, &def.name, &def.armour)?,
+                    sight: def.sight,
                 })
             })
             .collect::<Result<Vec<_>, DataError>>()?,
@@ -659,27 +665,27 @@ mod tests {
 
     #[test]
     fn mistakes_are_reported() {
-        let buildings = r#"(build_distance: 2, low_power_min_speed: 25, buildings: [(name: "a", size: (2, 2), health: 10, armour: "a")])"#;
+        let buildings = r#"(build_distance: 2, low_power_min_speed: 25, buildings: [(name: "a", size: (2, 2), health: 10, sight: 3, armour: "a")])"#;
         // Unknown and missing fields.
         assert!(parse_units(r#"(units: [(name: "t", speed: "1", colour: 3)])"#).is_err());
         assert!(parse_units(r#"(units: [(name: "t")])"#).is_err());
         // Out of range for the simulation.
-        let units = r#"(units: [(name: "t", speed: "-1", health: 10, armour: "a")])"#;
+        let units = r#"(units: [(name: "t", speed: "-1", health: 10, sight: 3, armour: "a")])"#;
         assert!(matches!(
             rules_from_str(units, buildings, WEAPONS),
             Err(DataError::Rules {
                 error: RulesError::NegativeSpeed(_)
             })
         ));
-        let units = r#"(units: [(name: "t", speed: "1", health: 10, armour: "a"), (name: "t", speed: "2", health: 10, armour: "a")])"#;
+        let units = r#"(units: [(name: "t", speed: "1", health: 10, sight: 3, armour: "a"), (name: "t", speed: "2", health: 10, sight: 3, armour: "a")])"#;
         assert!(matches!(
             rules_from_str(units, buildings, WEAPONS),
             Err(DataError::Rules {
                 error: RulesError::DuplicateName(_)
             })
         ));
-        let units = r#"(units: [(name: "t", speed: "1", health: 10, armour: "a")])"#;
-        let bad = r#"(build_distance: 2, low_power_min_speed: 25, buildings: [(name: "a", size: (0, 2), health: 10, armour: "a")])"#;
+        let units = r#"(units: [(name: "t", speed: "1", health: 10, sight: 3, armour: "a")])"#;
+        let bad = r#"(build_distance: 2, low_power_min_speed: 25, buildings: [(name: "a", size: (0, 2), health: 10, sight: 3, armour: "a")])"#;
         assert!(matches!(
             rules_from_str(units, bad, WEAPONS),
             Err(DataError::Rules {
@@ -687,7 +693,7 @@ mod tests {
             })
         ));
         assert!(rules_from_str(units, buildings, WEAPONS).is_ok());
-        let idle = r#"#![enable(implicit_some)] (units: [(name: "h", speed: "1", health: 10, armour: "a",
+        let idle = r#"#![enable(implicit_some)] (units: [(name: "h", speed: "1", health: 10, sight: 3, armour: "a",
             harvester: (capacity: 10, gather_rate: 0, unload_rate: 5))])"#;
         assert!(matches!(
             rules_from_str(idle, buildings, WEAPONS),
@@ -698,7 +704,7 @@ mod tests {
         // Production: an unknown producer, a time under one tick.
         let made = |at: &str, time: &str| {
             format!(
-                r#"#![enable(implicit_some)] (units: [(name: "t", speed: "1", health: 10, armour: "a",
+                r#"#![enable(implicit_some)] (units: [(name: "t", speed: "1", health: 10, sight: 3, armour: "a",
                     build: (at: "{at}", cost: 5, time: "{time}"))])"#
             )
         };
@@ -711,9 +717,9 @@ mod tests {
         let rules = rules_from_str(&made("a", "2.57"), buildings, WEAPONS).unwrap();
         assert_eq!(rules.units[0].recipe.unwrap().ticks, 51);
         // Power out of range; a missing floor.
-        let units = r#"(units: [(name: "t", speed: "1", health: 10, armour: "a")])"#;
+        let units = r#"(units: [(name: "t", speed: "1", health: 10, sight: 3, armour: "a")])"#;
         let bad = r#"(build_distance: 2, low_power_min_speed: 25,
-            buildings: [(name: "a", size: (2, 2), power: -200000, health: 10, armour: "a")])"#;
+            buildings: [(name: "a", size: (2, 2), power: -200000, health: 10, sight: 3, armour: "a")])"#;
         assert!(matches!(
             rules_from_str(units, bad, WEAPONS),
             Err(DataError::Rules {
@@ -735,11 +741,11 @@ mod tests {
     #[test]
     fn combat_mistakes_are_reported() {
         let buildings = r#"(build_distance: 2, low_power_min_speed: 25,
-            buildings: [(name: "b", size: (2, 2), health: 10, armour: "a")])"#;
+            buildings: [(name: "b", size: (2, 2), health: 10, sight: 3, armour: "a")])"#;
         let unit = |rest: &str| {
             format!(
                 r#"#![enable(implicit_some)]
-                (units: [(name: "t", speed: "1", health: 10, {rest})])"#
+                (units: [(name: "t", speed: "1", health: 10, sight: 3, {rest})])"#
             )
         };
         let ok = unit(r#"armour: "a", weapon: "w""#);
@@ -794,7 +800,9 @@ mod tests {
             })
         ));
         // Health and armour are required.
-        assert!(parse_units(r#"(units: [(name: "t", speed: "1", armour: "a")])"#).is_err());
+        assert!(
+            parse_units(r#"(units: [(name: "t", speed: "1", sight: 3, armour: "a")])"#).is_err()
+        );
         assert!(
             parse_buildings(
                 r#"(build_distance: 2, low_power_min_speed: 25,

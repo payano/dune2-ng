@@ -153,7 +153,8 @@ pub fn smart_orders(
     };
 
     let (x, y) = sim::to_fx_vec(point).tile();
-    // On an enemy unit, or else building: armed units attack it, the rest go there.
+    // On an enemy unit, or else building, in sight: armed units attack it, the rest go
+    // there. (The sim ignores attacks on what the player does not see.)
     let enemy = match unit.and_then(|id| world.unit(id)) {
         Some(u) if u.owner != LOCAL_PLAYER => Some((Target::Unit(u.id), sim::to_vec2(u.pos))),
         Some(_) => None,
@@ -161,7 +162,8 @@ pub fn smart_orders(
             .building_at(x, y)
             .filter(|b| b.owner != LOCAL_PLAYER)
             .map(|b| (Target::Building(b.id), point)),
-    };
+    }
+    .filter(|&(target, _)| world.sees(LOCAL_PLAYER, target));
     if let Some((target, at)) = enemy {
         let (armed, unarmed): (BTreeSet<UnitId>, BTreeSet<UnitId>) =
             own.iter().partition(|&&id| is_armed(world, id));
@@ -577,6 +579,16 @@ mod tests {
         (world, ids)
     }
 
+    /// Puts a harvester of the local player where it sees the enemy's yard and tank.
+    fn spot_enemies(world: &mut World) {
+        let harvester = world.rules().unit_kind("harvester").expect("a harvester");
+        world.spawn_unit(
+            LOCAL_PLAYER,
+            harvester,
+            game_core::FxVec::tile_center(18, 6),
+        );
+    }
+
     fn orders(commands: &[Command]) -> Vec<(Vec<UnitId>, Order, bool)> {
         commands
             .iter()
@@ -639,7 +651,12 @@ mod tests {
 
     #[test]
     fn right_click_on_an_enemy_attacks_it_and_foreign_units_get_no_orders() {
-        let (world, [tank, h1, _, enemy]) = world();
+        let (mut world, [tank, h1, _, enemy]) = world();
+        // Out of sight, an enemy is just ground to move to.
+        let all = BTreeSet::from([tank]);
+        let (intent, _) = smart_orders(&world, &all, Vec2::new(3.0, 3.0), Some(enemy), false);
+        assert_eq!(intent, Intent::Move);
+        spot_enemies(&mut world);
         let (intent, commands) = smart_orders(
             &world,
             &BTreeSet::from([tank, enemy]),
@@ -672,8 +689,12 @@ mod tests {
 
     #[test]
     fn right_click_on_an_enemy_building_attacks_it() {
-        let (world, [tank, h1, _, _]) = world();
+        let (mut world, [tank, h1, _, _]) = world();
         let yard = world.building_at(20, 1).unwrap().id;
+        let all = BTreeSet::from([tank]);
+        let (intent, _) = smart_orders(&world, &all, Vec2::new(20.5, 1.5), None, false);
+        assert_eq!(intent, Intent::Move, "out of sight");
+        spot_enemies(&mut world);
         let (intent, commands) = smart_orders(
             &world,
             &BTreeSet::from([tank, h1]),

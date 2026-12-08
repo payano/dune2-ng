@@ -38,7 +38,9 @@
 //!
 //! A unit keeps its aim while that still qualifies, otherwise picks the nearest enemy that
 //! does: units before buildings, ties to the lower id. Enemies are everything of another
-//! player. A unit chasing an aim out of range drives to it (a unit's position, or the
+//! player; outside an attack order, only those its owner sees qualify (see
+//! [`vision`](crate::vision)). An attack order needs a target the player sees when it is
+//! given, but is then followed out of sight. A unit chasing an aim out of range drives to it (a unit's position, or the
 //! passable tile next to a building nearest to the chaser) and asks for a new path when its
 //! quarry has moved more than a tile from where it was heading; in range, it stops.
 
@@ -157,12 +159,16 @@ impl World {
             .is_some_and(|owner| owner != player)
     }
 
-    /// The nearest enemy of `player` within `reach` of `centre`: units first, then buildings;
-    /// ties to the lower id.
+    /// The nearest enemy of `player` sees within `reach` of `centre`: units first, then
+    /// buildings; ties to the lower id.
     fn nearest_enemy(&self, player: PlayerId, centre: FxVec, reach: Fx) -> Option<Target> {
         let limit = square(reach);
         let mut best: Option<(i64, Target)> = None;
-        for unit in self.units.iter().filter(|u| u.owner != player) {
+        for unit in self
+            .units
+            .iter()
+            .filter(|u| u.owner != player && self.sees(player, Target::Unit(u.id)))
+        {
             let d = distance_sq(centre, unit.pos);
             if d <= limit && best.is_none_or(|(b, _)| d < b) {
                 best = Some((d, Target::Unit(unit.id)));
@@ -171,7 +177,11 @@ impl World {
         if best.is_some() {
             return best.map(|(_, t)| t);
         }
-        for building in self.buildings.iter().filter(|b| b.owner != player) {
+        for building in self
+            .buildings
+            .iter()
+            .filter(|b| b.owner != player && self.sees(player, Target::Building(b.id)))
+        {
             let d = distance_sq(centre, nearest_point(building, centre));
             if d <= limit && best.is_none_or(|(b, _)| d < b) {
                 best = Some((d, Target::Building(building.id)));
@@ -224,6 +234,7 @@ impl World {
             let keep_or_find = |centre: FxVec, reach: Fx| {
                 let kept = unit.aim.filter(|&t| {
                     self.is_enemy(owner, t)
+                        && self.sees(owner, t)
                         && self
                             .target_point(t, centre)
                             .is_some_and(|p| in_range(centre, p, reach))
@@ -464,6 +475,8 @@ mod tests {
         let mut w = world(24, 5);
         let gun = w.spawn_unit(P0, GUN, at(1, 2));
         let victim = w.spawn_unit(P1, HARVESTER, at(18, 2));
+        // An attack order needs a target in sight.
+        w.spawn_unit(P0, HARVESTER, at(21, 4));
         w.step(&[
             order(P0, &[gun], Order::Attack(Target::Unit(victim)), false),
             order(P0, &[gun], Order::Move(at(2, 4)), true),
@@ -516,6 +529,7 @@ mod tests {
         let post = w
             .spawn_building(P1, BuildingKind(2), (12, 2))
             .expect("on rock");
+        w.spawn_unit(P0, HARVESTER, at(14, 5));
         assert!(w.map().is_blocked(12, 2));
         // Three hits of 5 (heavy armour) are left.
         w.buildings[0].health = 15;

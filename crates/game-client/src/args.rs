@@ -81,6 +81,8 @@ pub struct View {
     /// Screenshot mode only: tiles to right-click in turn once the `select` box is selected,
     /// all but the first queued (as with Shift).
     pub orders: Vec<(i32, i32)>,
+    /// Start with the fog of war off (F2 switches it).
+    pub no_fog: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -239,6 +241,7 @@ Options:
   --yaw <DEG>           Start looking DEG degrees clockwise from north (default 0, north)
   --terrain-lod <N>     Draw all terrain at detail level N, 0 (finest) to {max_level}, instead
                         of choosing by distance
+  --no-fog              Start with the fog of war off: the whole map shows (F2 switches it)
   --pick <X,Y>          With --screenshot: pick at pixel X,Y as if the cursor were there,
                         mark the terrain point (yellow) or unit (magenta) hit and log it
   --select <X0,Y0,X1,Y1>
@@ -299,6 +302,7 @@ Keys:
   Q / E                 Turn the view left / right
   Alt+drag              Turn the view (left or middle button)
   Home                  Face north again
+  F2                    Debug: fog of war off and on (off shows the whole map)
   F3                    Show or hide the debug overlay: frame times, tick, speed, seed,
                         checksum, selection, credits, terrain triangles
   F4                    Debug: mark the terrain point or unit under the cursor
@@ -328,6 +332,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
             Some("-h" | "--help") => return Ok(Command::Help),
             Some("--windowed") => windowed = true,
             Some("--bench") => bench = true,
+            Some("--no-fog") => view.no_fog = true,
             Some("--screenshot") => {
                 const FLAG: &str = "--screenshot";
                 let path = PathBuf::from(value(&mut args, FLAG)?);
@@ -786,11 +791,24 @@ mod tests {
             "--center",
             "--yaw",
             "--pick",
+            "--no-fog",
             "--help",
         ] {
             assert!(text.contains(option), "usage is missing {option}");
         }
         assert!(text.contains("5 to 150 (default 40)"), "{text}");
+    }
+
+    #[test]
+    fn no_fog_switches_the_fog_off_in_any_mode() {
+        let Mode::Play { view, .. } = run(&["--no-fog"]) else {
+            panic!("play mode");
+        };
+        assert!(view.no_fog);
+        let Mode::Play { view, .. } = run(&[]) else {
+            panic!("play mode");
+        };
+        assert!(!view.no_fog);
     }
 
     #[test]
@@ -811,6 +829,7 @@ mod tests {
             spawn: Vec::new(),
             construct: None,
             orders: Vec::new(),
+            no_fog: false,
         };
         assert_eq!(
             run(&["--zoom", "12.5", "--center", "40,-3"]),

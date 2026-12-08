@@ -35,6 +35,7 @@ use game_core::BuildingKind;
 
 use kit::PartMeshes;
 
+use crate::fog::{FoggedMaterial, fogged};
 use crate::sim::Sim;
 
 /// Registers model building and the systems that animate model parts.
@@ -154,11 +155,11 @@ pub struct ModelLibrary {
     models: Vec<Vec<PartAsset>>,
     /// Indexed by [`BuildingKind`]; empty without a [`Sim`] at startup.
     buildings: Vec<Vec<PartAsset>>,
-    fixed_material: Handle<StandardMaterial>,
+    fixed_material: Handle<FoggedMaterial>,
     /// Indexed like [`TeamColor::ALL`].
-    team_materials: Vec<Handle<StandardMaterial>>,
+    team_materials: Vec<Handle<FoggedMaterial>>,
     /// Burnt black-brown, for every part of a wreck or ruin.
-    charred_material: Handle<StandardMaterial>,
+    charred_material: Handle<FoggedMaterial>,
 }
 
 struct PartAsset {
@@ -195,7 +196,7 @@ impl ModelLibrary {
 fn build_library(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<FoggedMaterial>>,
     sim: Option<Res<Sim>>,
 ) {
     let mut add = |data: kit::MeshData| (!data.is_empty()).then(|| meshes.add(data.into_mesh()));
@@ -226,27 +227,27 @@ fn build_library(
             .collect()
     });
     // Vertex colours carry the fixed colours, so this material is white.
-    let fixed_material = materials.add(StandardMaterial {
+    let fixed_material = materials.add(fogged(StandardMaterial {
         base_color: Color::WHITE,
         perceptual_roughness: 0.75,
         ..default()
-    });
+    }));
     let team_materials = TeamColor::ALL
         .into_iter()
         .map(|team| {
-            materials.add(StandardMaterial {
+            materials.add(fogged(StandardMaterial {
                 base_color: team.color(),
                 perceptual_roughness: 0.55,
                 ..default()
-            })
+            }))
         })
         .collect();
     // Multiplies the vertex colours, so the fixed colours stay faintly visible in the soot.
-    let charred_material = materials.add(StandardMaterial {
+    let charred_material = materials.add(fogged(StandardMaterial {
         base_color: Color::srgb(0.1, 0.09, 0.08),
         perceptual_roughness: 0.95,
         ..default()
-    });
+    }));
     commands.insert_resource(ModelLibrary {
         models,
         buildings,
@@ -426,8 +427,8 @@ pub fn set_construction(
 /// The materials a model's meshes are drawn with.
 #[derive(Clone, Copy)]
 struct Paint<'a> {
-    fixed: &'a Handle<StandardMaterial>,
-    team: &'a Handle<StandardMaterial>,
+    fixed: &'a Handle<FoggedMaterial>,
+    team: &'a Handle<FoggedMaterial>,
 }
 
 /// Spawns `parts` under `root`, each with its fixed and team meshes in `paint`, posed for
@@ -494,6 +495,7 @@ mod tests {
             .add_plugins(AssetPlugin::default())
             .init_asset::<Mesh>()
             .init_asset::<StandardMaterial>()
+            .init_asset::<FoggedMaterial>()
             .add_systems(Startup, build_library)
             .add_systems(Update, aim_turrets);
         app.update();
@@ -552,7 +554,7 @@ mod tests {
                     let w = app.world();
                     (
                         w.get::<Mesh3d>(c).unwrap().0.id(),
-                        w.get::<MeshMaterial3d<StandardMaterial>>(c).unwrap().0.id(),
+                        w.get::<MeshMaterial3d<FoggedMaterial>>(c).unwrap().0.id(),
                     )
                 })
                 .collect::<Vec<_>>()

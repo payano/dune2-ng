@@ -85,6 +85,8 @@ pub struct UnitType {
     pub armour: ArmourKind,
     /// What it fires, if it is armed. Harvesters are never armed.
     pub weapon: Option<WeaponKind>,
+    /// How far it sees, in tiles (see [`vision`](crate::vision)). `1..=`[`Rules::MAX_SIGHT`].
+    pub sight: i32,
 }
 
 /// How a unit or building type is produced (see [`production`](crate::production)).
@@ -131,6 +133,9 @@ pub struct BuildingType {
     pub health: u32,
     /// What it is hit as.
     pub armour: ArmourKind,
+    /// How far it sees from the middle of its footprint, in tiles (see
+    /// [`vision`](crate::vision)). `1..=`[`Rules::MAX_SIGHT`].
+    pub sight: i32,
 }
 
 /// All rule tables.
@@ -195,6 +200,8 @@ pub enum RulesError {
     BadWeapon(String),
     /// `chase_range` outside `0..=MAX_RANGE`.
     BadChaseRange,
+    /// A unit or building whose sight is outside `1..=MAX_SIGHT`.
+    BadSight(String),
 }
 
 impl fmt::Display for RulesError {
@@ -246,6 +253,9 @@ impl fmt::Display for RulesError {
                 "chase_range must be 0..={} tiles",
                 Rules::MAX_RANGE.to_int_floor()
             ),
+            RulesError::BadSight(name) => {
+                write!(f, "`{name}`: sight must be 1..={} tiles", Rules::MAX_SIGHT)
+            }
             RulesError::BadBuildDistance(d) => write!(
                 f,
                 "build_distance {d} outside 0..={}",
@@ -268,6 +278,8 @@ impl Rules {
     pub const MAX_RANGE: Fx = Fx::from_int(16);
     /// The highest damage percentage against an armour type.
     pub const MAX_VERSUS: u32 = 1000;
+    /// The farthest a unit or building sees, in tiles.
+    pub const MAX_SIGHT: i32 = 16;
 
     /// Checks the tables for values the simulation cannot work with.
     ///
@@ -318,6 +330,16 @@ impl Rules {
         }
         if self.low_power_min_speed > 100 {
             return Err(RulesError::BadLowPowerSpeed(self.low_power_min_speed));
+        }
+        let sight = 1..=Self::MAX_SIGHT;
+        if let Some(name) = self
+            .units
+            .iter()
+            .map(|u| (&u.name, u.sight))
+            .chain(self.buildings.iter().map(|b| (&b.name, b.sight)))
+            .find_map(|(name, s)| (!sight.contains(&s)).then_some(name))
+        {
+            return Err(RulesError::BadSight(name.clone()));
         }
         self.validate_combat()
     }
@@ -448,10 +470,10 @@ impl Rules {
     /// as little-endian bytes: the unit count (`u64`), then per unit its name (length as
     /// `u64`, then UTF-8 bytes), speed (raw `i32`) and harvester stats (`u8` `0` for none, or
     /// `1` followed by capacity, gather and unload rate as `u32`), recipe, health (`u32`),
-    /// armour (`u16`) and weapon (`u8` `0` for none, or `1` and the kind as `u16`); the
-    /// building count (`u64`), then per building its name, footprint width and height
-    /// (`i32`), refinery flag (`u8`), power (`i32`), recipe, health (`u32`) and armour
-    /// (`u16`); then `build_distance` (`i32`) and `low_power_min_speed` (`u32`); the armour
+    /// armour (`u16`), weapon (`u8` `0` for none, or `1` and the kind as `u16`) and sight
+    /// (`i32`); the building count (`u64`), then per building its name, footprint width and
+    /// height (`i32`), refinery flag (`u8`), power (`i32`), recipe, health (`u32`), armour
+    /// (`u16`) and sight (`i32`); then `build_distance` (`i32`) and `low_power_min_speed` (`u32`); the armour
     /// count (`u64`) and each name; the weapon count (`u64`), then per weapon its name, damage
     /// (`u32`), range, reload (`u32`), projectile speed, the versus count (`u64`) and each
     /// percentage (`u32`); then `chase_range`, `wreck_ticks` and `ruin_ticks` (`u32`). A recipe is `u8` `0`
@@ -482,6 +504,7 @@ impl Rules {
                     hash.u16(w.0);
                 }
             }
+            hash.i32(unit.sight);
         }
         hash.u64(self.buildings.len() as u64);
         for building in &self.buildings {
@@ -493,6 +516,7 @@ impl Rules {
             hash_recipe(&mut hash, building.recipe);
             hash.u32(building.health);
             hash.u16(building.armour.0);
+            hash.i32(building.sight);
         }
         hash.i32(self.build_distance);
         hash.u32(self.low_power_min_speed);
@@ -585,6 +609,7 @@ pub(crate) mod tests {
                     health: 100,
                     armour: ArmourKind(0),
                     weapon: Some(WeaponKind(0)),
+                    sight: 5,
                 },
                 UnitType {
                     name: "harvester".to_string(),
@@ -598,6 +623,7 @@ pub(crate) mod tests {
                     health: 200,
                     armour: ArmourKind(1),
                     weapon: None,
+                    sight: 4,
                 },
             ],
             buildings: vec![
@@ -610,6 +636,7 @@ pub(crate) mod tests {
                     recipe: None,
                     health: 500,
                     armour: ArmourKind(1),
+                    sight: 4,
                 },
                 BuildingType {
                     name: "plant".to_string(),
@@ -620,6 +647,7 @@ pub(crate) mod tests {
                     recipe: at_yard(300, 5),
                     health: 500,
                     armour: ArmourKind(1),
+                    sight: 4,
                 },
                 BuildingType {
                     name: "post".to_string(),
@@ -630,6 +658,7 @@ pub(crate) mod tests {
                     recipe: at_yard(50, 2),
                     health: 500,
                     armour: ArmourKind(1),
+                    sight: 4,
                 },
             ],
             build_distance: 2,
@@ -759,6 +788,12 @@ pub(crate) mod tests {
         let mut r = rules();
         r.armours[1] = "light".into();
         assert_eq!(r.validate(), Err(RulesError::DuplicateName("light".into())));
+        let mut r = rules();
+        r.units[1].sight = 0;
+        assert_eq!(r.validate(), Err(RulesError::BadSight("harvester".into())));
+        let mut r = rules();
+        r.buildings[2].sight = Rules::MAX_SIGHT + 1;
+        assert_eq!(r.validate(), Err(RulesError::BadSight("post".into())));
     }
 
     #[test]

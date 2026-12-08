@@ -13,6 +13,7 @@ mod camera;
 mod combat_view;
 mod diag;
 mod display;
+mod fog;
 mod groups;
 mod hud;
 mod models;

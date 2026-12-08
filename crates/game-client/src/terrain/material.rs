@@ -1,5 +1,6 @@
 //! The terrain material: `StandardMaterial` lighting with a fragment shader that blends
-//! ground textures by the per-vertex weights, maps cliffs triplanar, and marks ramps and ore.
+//! ground textures by the per-vertex weights, maps cliffs triplanar, and marks ramps and ore;
+//! then the fog of war darkens it (see `fog/mod.rs`).
 //!
 //! The textures are made in code at startup (tileable fractal noise), one layer each in a 2D
 //! array texture with mipmaps.
@@ -52,6 +53,10 @@ pub struct TerrainExtension {
     #[texture(101, dimension = "2d_array")]
     #[sampler(102)]
     pub layers: Handle<Image>,
+    /// The fog of war ([`crate::fog::FOG_TEXTURE`]).
+    #[texture(103)]
+    #[sampler(104)]
+    pub fog: Handle<Image>,
 }
 
 #[derive(ShaderType, Reflect, Debug, Clone, Copy)]
@@ -99,6 +104,7 @@ pub fn create(
                 map_size: map_size.extend(1.0).extend(0.0),
             },
             layers,
+            fog: crate::fog::FOG_TEXTURE,
         },
     })
 }

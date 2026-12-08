@@ -16,7 +16,8 @@
 //! a unit could be sent to by mistake: those tiles are impassable either way.
 //!
 //! # Units
-//! Every entity with a [`Model`] is a unit. Its bounds are the box around the bounding boxes
+//! Every entity with a [`Model`] is a unit; hidden ones (enemies out of sight, see
+//! `fog/mod.rs`) cannot be picked. Its bounds are the box around the bounding boxes
 //! ([`Aabb`]) of all the meshes under it, in the model's own space, so they follow whatever
 //! the model is built from (today [`crate::models`]' kit, later glTF) and turn with it.
 
@@ -115,7 +116,7 @@ pub struct Picker<'w, 's> {
     sim: Res<'w, Sim>,
     camera:
         Query<'w, 's, (&'static Camera, &'static Transform, &'static Projection), With<MapView>>,
-    units: Query<'w, 's, (Entity, &'static GlobalTransform), With<Model>>,
+    units: Query<'w, 's, (Entity, &'static GlobalTransform, &'static Visibility), With<Model>>,
     children: Query<'w, 's, &'static Children>,
     meshes: Query<'w, 's, (&'static Aabb, &'static GlobalTransform)>,
 }
@@ -172,38 +173,44 @@ impl Picker<'_, '_> {
         ray::box_select(&eye, viewport, a, b, centres)
     }
 
-    /// Every unit with its bounds; units whose meshes have no bounds yet are left out.
+    /// Every unit with its bounds; units whose meshes have no bounds yet, and hidden ones
+    /// (enemies out of sight), are left out.
     pub fn unit_bounds(&self) -> impl Iterator<Item = (Entity, Bounds)> + '_ {
-        self.units.iter().filter_map(|(entity, placement)| {
-            let world = placement.affine();
-            let to_local = world.inverse();
-            let corners = self
-                .children
-                .iter_descendants(entity)
-                .filter_map(|part| self.meshes.get(part).ok())
-                .flat_map(|(aabb, mesh)| {
-                    let local = to_local * mesh.affine();
-                    let (min, max) = (Vec3::from(aabb.min()), Vec3::from(aabb.max()));
-                    (0..8).map(move |i| {
-                        let pick =
-                            |bit: usize, lo: f32, hi: f32| if i & bit == 0 { lo } else { hi };
-                        local.transform_point3(Vec3::new(
-                            pick(1, min.x, max.x),
-                            pick(2, min.y, max.y),
-                            pick(4, min.z, max.z),
-                        ))
-                    })
-                });
-            let local = Aabb::enclosing(corners)?;
-            Some((
-                entity,
-                Bounds {
-                    world,
-                    min: local.min().into(),
-                    max: local.max().into(),
-                },
-            ))
-        })
+        self.units
+            .iter()
+            .filter_map(|(entity, placement, visibility)| {
+                if visibility == Visibility::Hidden {
+                    return None;
+                }
+                let world = placement.affine();
+                let to_local = world.inverse();
+                let corners = self
+                    .children
+                    .iter_descendants(entity)
+                    .filter_map(|part| self.meshes.get(part).ok())
+                    .flat_map(|(aabb, mesh)| {
+                        let local = to_local * mesh.affine();
+                        let (min, max) = (Vec3::from(aabb.min()), Vec3::from(aabb.max()));
+                        (0..8).map(move |i| {
+                            let pick =
+                                |bit: usize, lo: f32, hi: f32| if i & bit == 0 { lo } else { hi };
+                            local.transform_point3(Vec3::new(
+                                pick(1, min.x, max.x),
+                                pick(2, min.y, max.y),
+                                pick(4, min.z, max.z),
+                            ))
+                        })
+                    });
+                let local = Aabb::enclosing(corners)?;
+                Some((
+                    entity,
+                    Bounds {
+                        world,
+                        min: local.min().into(),
+                        max: local.max().into(),
+                    },
+                ))
+            })
     }
 }
 

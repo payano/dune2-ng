@@ -2,8 +2,9 @@
 //!
 //! Drawn into an image on the CPU: the terrain once per map (sand, dunes, rock, mountains,
 //! shaded by height so plateaus and ridges read), ore on top (rebuilt every second, so fields
-//! shrink as they are mined), then each refresh the buildings and units in their owners'
-//! colours (selected units white), the pings and the ground the camera sees.
+//! shrink as they are mined), then each refresh the fog of war (unexplored ground dark,
+//! explored ground out of sight dimmed), the buildings and units the local player knows of in
+//! their owners' colours (selected units white), the pings and the ground the camera sees.
 //!
 //! - Left click or drag: the camera looks at that point.
 //! - Right click: the selected units move there (as a right click on the ground does).
@@ -13,14 +14,15 @@ use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::ui::RelativeCursorPosition;
-use game_core::{Map, Terrain, World};
+use game_core::{Map, Sight, Target, Terrain, Vision, World};
 
 use super::pings::{self, PING_COLOR, Pings};
 use super::style::{MARGIN, PANEL_BG};
 use super::{HudBlock, HudInput, HudPanels};
 use crate::camera::{Lens, MapView};
+use crate::fog::{self, Fog};
 use crate::models::TeamColor;
-use crate::scenario::Roster;
+use crate::scenario::{LOCAL_PLAYER, Roster};
 use crate::selection::{Selection, move_orders};
 use crate::sim::{self, PendingCommands, Sim};
 
@@ -40,6 +42,8 @@ const MOUNTAIN: [f32; 3] = [0.36, 0.31, 0.26];
 const ORE: [f32; 3] = [0.16, 0.68, 0.64];
 const SELECTED: [u8; 4] = [255, 255, 255, 255];
 const VIEW: [u8; 4] = [255, 255, 255, 230];
+/// Ground never seen.
+const SHROUD: [u8; 4] = [14, 12, 11, 255];
 
 pub struct MinimapPlugin;
 
@@ -49,7 +53,10 @@ impl Plugin for MinimapPlugin {
             Update,
             (
                 input.in_set(HudInput).in_set(HudPanels),
-                redraw.after(HudInput).after(crate::camera::apply),
+                redraw
+                    .after(HudInput)
+                    .after(crate::camera::apply)
+                    .after(fog::FogSet),
             ),
         );
     }
@@ -401,6 +408,7 @@ fn redraw(
     sim: Res<Sim>,
     selection: Option<Res<Selection>>,
     pings: Res<Pings>,
+    fog: Option<Res<Fog>>,
     minimap: Option<ResMut<Minimap>>,
     mut images: Option<ResMut<Assets<Image>>>,
     mut nodes: Query<&mut Node, With<MinimapView>>,
@@ -448,8 +456,16 @@ fn redraw(
         height: minimap.base.height,
         pixels: minimap.base.pixels.clone(),
     };
+    let fog = fog.as_deref();
+    if fog.is_some_and(|f| f.enabled)
+        && let Some(vision) = world.vision(LOCAL_PLAYER)
+    {
+        fog_pixels(&mut canvas, vision, map.width(), minimap.scale);
+    } else if fog.is_some_and(|f| f.enabled) {
+        canvas.pixels.fill(SHROUD);
+    }
     let selected = selection.map(|s| s.0.clone()).unwrap_or_default();
-    draw_world(&mut canvas, world, minimap.scale, &selected);
+    draw_world(&mut canvas, world, fog, minimap.scale, &selected);
     let now = time.elapsed_secs();
     for ping in &pings.0 {
         if let Some((size, alpha)) = pings::ring(ping.age(now)) {
@@ -478,17 +494,56 @@ fn redraw(
     }
 }
 
+/// Fogs the terrain layer as the local player knows it: unexplored pixels [`SHROUD`],
+/// explored ones out of sight darkened and greyed (as on the ground).
+pub fn fog_pixels(canvas: &mut Canvas, vision: &Vision, map_width: i32, scale: f32) {
+    let tiles = vision.tiles();
+    let height = i32::try_from(tiles.len()).unwrap_or(0) / map_width.max(1);
+    for py in 0..canvas.height {
+        for px in 0..canvas.width {
+            let tile = |p: u32, side: i32| {
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_precision_loss,
+                    reason = "pixel to tile, both small"
+                )]
+                let t = ((p as f32 + 0.5) / scale).floor() as i32;
+                t.clamp(0, side - 1)
+            };
+            let (x, y) = (tile(px, map_width), tile(py, height));
+            let i = (py * canvas.width + px) as usize;
+            let pixel = &mut canvas.pixels[i];
+            match vision.sight(x, y) {
+                Sight::Visible => {}
+                Sight::Explored => {
+                    let grey = (u32::from(pixel[0]) * 3
+                        + u32::from(pixel[1]) * 5
+                        + u32::from(pixel[2]) * 2)
+                        / 10;
+                    for c in pixel.iter_mut().take(3) {
+                        let mixed = (u32::from(*c) * 2 + grey * 3) / 5;
+                        *c = u8::try_from(mixed * 45 / 100).unwrap_or(0);
+                    }
+                }
+                Sight::Unexplored => *pixel = SHROUD,
+            }
+        }
+    }
+}
+
 /// Buildings as their footprints and units as small squares, in their owners' colours;
-/// selected units white.
+/// selected units white. Only what the local player knows of: their own, enemy units in
+/// sight and enemy buildings as last seen.
 fn draw_world(
     canvas: &mut Canvas,
     world: &World,
+    fog: Option<&Fog>,
     scale: f32,
     selected: &std::collections::BTreeSet<game_core::UnitId>,
 ) {
     let team = |owner| rgba(TeamColor::color(Roster::team(owner)));
     let px_of = |tiles: f32| to_px(Vec2::splat(tiles * scale)).0;
-    for b in world.buildings() {
+    for b in fog::known_buildings(fog, world) {
         let (x, y) = b.origin;
         let (w, h) = b.size;
         #[expect(clippy::cast_precision_loss, reason = "tile coordinates")]
@@ -503,6 +558,9 @@ fn draw_world(
     // Units: a square of about a tile and a half, at least two pixels.
     let half = (scale * 0.75).max(1.0);
     for unit in world.units() {
+        if !fog::sees(fog, world, Target::Unit(unit.id)) {
+            continue;
+        }
         let p = sim::to_vec2(unit.pos) * scale;
         let colour = if selected.contains(&unit.id) {
             SELECTED
@@ -586,6 +644,39 @@ mod tests {
             pixels.last().copied(),
             Some(terrain_colour(Terrain::Rock, 0, 1, shade(&map, 3, 1)))
         );
+    }
+
+    #[test]
+    fn fog_darkens_what_is_out_of_sight_and_hides_the_unexplored() {
+        let rules = game_data::load_shipped_rules().expect("shipped data");
+        let tank = rules.unit_kind("tank").expect("a tank");
+        let mut world = World::new(rules, Map::new(30, 10), 1);
+        let id = world.spawn_unit(LOCAL_PLAYER, tank, game_core::FxVec::tile_center(3, 5));
+        world.step(&[game_core::Command::move_to(
+            LOCAL_PLAYER,
+            vec![id],
+            game_core::FxVec::tile_center(20, 5),
+        )]);
+        for _ in 0..200 {
+            world.step(&[]);
+        }
+        let vision = world.vision(LOCAL_PLAYER).expect("owns a tank");
+        // One pixel per tile.
+        let sand = terrain_colour(Terrain::Sand, 0, 1, 1.0);
+        let mut canvas = Canvas {
+            width: 30,
+            height: 10,
+            pixels: vec![sand; 300],
+        };
+        fog_pixels(&mut canvas, vision, 30, 1.0);
+        let at = |x: usize, y: usize| canvas.pixels[y * 30 + x];
+        assert_eq!(at(20, 5), sand, "in sight");
+        let explored = at(3, 5);
+        assert!(
+            explored[0] < sand[0] / 2 && explored != SHROUD,
+            "{explored:?}"
+        );
+        assert_eq!(at(29, 0), SHROUD, "never seen");
     }
 
     #[test]

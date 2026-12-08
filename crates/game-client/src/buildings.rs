@@ -1,6 +1,8 @@
-//! Draws the simulation's buildings (M2-05): one model per [`World`] building, in its
-//! owner's colour, standing on the ground under its footprint. Buildings never move, so
-//! models are only spawned (new building) and despawned (building gone, or a new world).
+//! Draws the simulation's buildings (M2-05): one model per [`World`] building the local player
+//! knows of, in its owner's colour, standing on the ground under its footprint. Enemy
+//! buildings show once seen and stay as last seen while out of sight (see `fog/mod.rs`).
+//! Buildings never move, so models are only spawned (new or first seen) and despawned
+//! (known to be gone, or a new world).
 //!
 //! # Construction (M2-11)
 //! A building placed during play goes up before the player's eyes: scaffold first, then the
@@ -12,6 +14,7 @@
 use bevy::prelude::*;
 use game_core::{BuildingId, World};
 
+use crate::fog::{self, Fog};
 use crate::models::{ModelLibrary, PartName, set_construction, spawn_building};
 use crate::scenario::Roster;
 use crate::sim::{self, Sim};
@@ -24,7 +27,12 @@ pub struct BuildingsPlugin;
 
 impl Plugin for BuildingsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, (sync_buildings, animate_construction).chain());
+        app.add_systems(
+            Update,
+            (sync_buildings, animate_construction)
+                .chain()
+                .after(fog::FogSet),
+        );
     }
 }
 
@@ -70,40 +78,51 @@ pub fn footprint_placement(world: &World, origin: (i32, i32), size: (i32, i32)) 
     Transform::from_xyz(c.x, sim::ground_steps(world, c.x, c.y) * STEP_HEIGHT, c.y)
 }
 
+/// Keeps one model per building the local player knows of ([`fog::known_buildings`]: their
+/// own, and enemy buildings as last seen): spawns the new, despawns the forgotten.
 fn sync_buildings(
     mut commands: Commands,
     sim: Res<Sim>,
     library: Option<Res<ModelLibrary>>,
     screen: Option<Res<ScreenConstruct>>,
+    fog: Option<Res<Fog>>,
     views: Query<(Entity, &BuildingView)>,
-    mut generation: Local<Option<u32>>,
+    mut last: Local<(Option<u32>, Option<BuildingId>)>,
 ) {
     let Some(library) = library else {
         return;
     };
     let world = sim.world();
+    let (generation, newest) = &mut *last;
     let fresh = generation.replace(sim.generation()) != Some(sim.generation());
+    if fresh {
+        *newest = None;
+    }
+    let known = fog::known_buildings(fog.as_deref(), world);
     let mut shown = Vec::new();
     for (entity, view) in &views {
-        if fresh || world.building(view.0).is_none() {
+        if fresh || known.binary_search_by_key(&view.0, |r| r.id).is_err() {
             commands.entity(entity).despawn();
         } else {
             shown.push(view.0);
         }
     }
     shown.sort_unstable();
-    for building in world.buildings() {
-        if shown.binary_search(&building.id).is_ok() {
+    for building in &known {
+        let id = building.id;
+        if shown.binary_search(&id).is_ok() {
             continue;
         }
         let at = footprint_placement(world, building.origin, building.size);
         let team = Roster::team(building.owner);
         let held = screen
             .as_ref()
-            .filter(|s| s.buildings.contains(&building.id))
+            .filter(|s| s.buildings.contains(&id))
             .map(|s| s.progress);
-        // Seen first in a running world: placed just now.
-        let rising = (!fresh).then_some(0.0);
+        // Placed since the last frame in a running world: shown going up. (Enemy buildings
+        // first seen later are shown as they stand.)
+        let placed_now = !fresh && newest.is_none_or(|n| id > n);
+        let rising = placed_now.then_some(0.0);
         let construction = held.or(rising);
         if let Some(entity) = spawn_building(
             &mut commands,
@@ -113,13 +132,16 @@ fn sync_buildings(
             at,
             construction,
         ) {
-            commands.entity(entity).insert(BuildingView(building.id));
+            commands.entity(entity).insert(BuildingView(id));
             if held.is_none() && rising.is_some() {
                 commands.entity(entity).insert(Construction {
                     start: world.tick(),
                 });
             }
         }
+    }
+    if let Some(last) = world.buildings().last() {
+        *newest = Some(newest.map_or(last.id, |n| n.max(last.id)));
     }
 }
 
@@ -225,6 +247,7 @@ mod tests {
             .add_plugins(AssetPlugin::default())
             .init_asset::<Mesh>()
             .init_asset::<StandardMaterial>()
+            .init_asset::<fog::FoggedMaterial>()
             .insert_resource(Sim::new(rock_world(), 0))
             .init_resource::<PendingCommands>()
             .init_resource::<SimEvents>()

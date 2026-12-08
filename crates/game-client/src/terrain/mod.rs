@@ -31,6 +31,7 @@ use bevy::math::IRect;
 use bevy::prelude::*;
 use game_core::{Map, Terrain};
 
+use crate::fog::{self, FoggedMaterial};
 use crate::sim::Sim;
 pub use material::TerrainMaterial;
 use material::TerrainMaterialPlugin;
@@ -97,7 +98,7 @@ struct TerrainView {
     surface: Surface,
     seen: Seen,
     chunks: Vec<Chunk>,
-    ore_material: Handle<StandardMaterial>,
+    ore_material: Handle<FoggedMaterial>,
 }
 
 struct Chunk {
@@ -131,7 +132,7 @@ struct Ore {
 fn spawn_ore(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
-    material: &Handle<StandardMaterial>,
+    material: &Handle<FoggedMaterial>,
     map: &Map,
     surface: &Surface,
     tiles: IRect,
@@ -202,7 +203,7 @@ fn spawn(
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
     mut terrain_materials: ResMut<Assets<TerrainMaterial>>,
-    mut standard_materials: ResMut<Assets<StandardMaterial>>,
+    mut fogged_materials: ResMut<Assets<FoggedMaterial>>,
 ) {
     let started = Instant::now();
     let world = sim.world();
@@ -213,13 +214,13 @@ fn spawn(
         &mut images,
         &mut terrain_materials,
     );
-    let ore_material = standard_materials.add(StandardMaterial {
+    let ore_material = fogged_materials.add(fog::fogged(StandardMaterial {
         base_color: Color::WHITE,
         emissive: LinearRgba::rgb(0.02, 0.09, 0.07),
         perceptual_roughness: 0.3,
         reflectance: 0.6,
         ..default()
-    });
+    }));
 
     let mut chunks = Vec::new();
     let mut ore_triangles = 0;

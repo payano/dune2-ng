@@ -37,6 +37,7 @@ pub mod power;
 pub mod production;
 pub mod rng;
 pub mod rules;
+pub mod vision;
 pub mod world;
 
 pub use building::{Building, BuildingId, PlaceError};
@@ -54,4 +55,5 @@ pub use rules::{
     ArmourKind, BuildingKind, BuildingType, HarvesterStats, PlayerId, Recipe, Rules, RulesError,
     UnitKind, UnitType, WeaponKind, WeaponType,
 };
+pub use vision::{Remembered, Sight, Vision};
 pub use world::{TICKS_PER_SECOND, Unit, UnitId, World};

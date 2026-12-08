@@ -11,6 +11,8 @@
 //                   (it is otherwise the supplied share of the use).
 //   health:         hit points.
 //   armour:         armour type, from weapons.ron.
+//   sight:          how far it sees from the middle of its footprint, in tiles (1..=16). Ridges
+//                   and cliffs block sight; see game-core's `vision` module.
 //   build:          how the building is produced (leave out for buildings only placed by maps):
 //     at:   the building type whose queue makes it; once finished it waits there until its
 //           owner places it.
@@ -27,6 +29,7 @@
             power: 20,
             health: 1500,
             armour: "structure",
+            sight: 7,
         ),
         (
             name: "refinery",
@@ -35,6 +38,7 @@
             power: -20,
             health: 1000,
             armour: "structure",
+            sight: 5,
             build: (at: "construction_yard", cost: 1200, time: "20"),
         ),
         (
@@ -43,6 +47,7 @@
             power: 100,
             health: 600,
             armour: "structure",
+            sight: 4,
             build: (at: "construction_yard", cost: 300, time: "8"),
         ),
         (
@@ -51,6 +56,7 @@
             power: -30,
             health: 1200,
             armour: "structure",
+            sight: 5,
             build: (at: "construction_yard", cost: 800, time: "15"),
         ),
     ],

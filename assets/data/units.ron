@@ -13,6 +13,8 @@
 //   (Ore fields hold 300 ore units a tile at the rim to 900 in the middle.)
 //   health:    hit points.
 //   armour:    armour type, from weapons.ron.
+//   sight:     how far it sees, in tiles (1..=16). Ridges and cliffs block sight; see
+//              game-core's `vision` module.
 //   weapon:    the weapon it fires, from weapons.ron (leave out for unarmed units; harvesters
 //              are never armed).
 //   build:     how the unit is produced (leave out for units only placed by maps):
@@ -28,6 +30,7 @@
             health: 250,
             armour: "heavy",
             weapon: "cannon",
+            sight: 7,
             build: (at: "factory", cost: 400, time: "10"),
         ),
         (
@@ -35,6 +38,7 @@
             speed: "1.5",
             health: 600,
             armour: "heavy",
+            sight: 5,
             harvester: (capacity: 700, gather_rate: 50, unload_rate: 200),
             build: (at: "factory", cost: 1000, time: "16"),
         ),
