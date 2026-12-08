@@ -6,6 +6,7 @@
 //   build_order:     buildings to have, in the order they are built, by name; a name listed
 //                    twice is built twice. Lost buildings are rebuilt. A power plant comes
 //                    first whenever the next building would leave the player short of power.
+//                    Armed buildings (gun turrets) go by the refinery or yard with the fewest.
 //   harvesters_per_refinery: harvesters it keeps per refinery.
 //   first_wave:      armed units gathered at home before the first attack.
 //   wave_growth:     how many more units each later attack waits for.
@@ -15,7 +16,7 @@
 //   rally_distance:  how far from its base toward the map centre its units gather (tiles).
 (
     think_interval: "0.5",
-    build_order: ["power_plant", "factory", "refinery", "refinery", "power_plant"],
+    build_order: ["power_plant", "factory", "refinery", "gun_turret", "refinery", "power_plant", "gun_turret"],
     harvesters_per_refinery: 2,
     first_wave: 6,
     wave_growth: 2,

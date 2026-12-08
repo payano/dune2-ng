@@ -29,7 +29,7 @@
 //! range plus [`Rules::threat_margin`] wide. Threats are noted when
 //! - a harvester is hit: around the point the shot was fired from, seen or not;
 //! - the owner of a harvester gathering or returning sees an armed enemy whose circle covers
-//!   that harvester.
+//!   that harvester: a unit, or an armed building (around the middle of its footprint).
 //!
 //! A threat noted within a tile of an older one of the same player replaces it. It is
 //! forgotten [`Rules::threat_ticks`] after it was last noted. Threats act in two ways:
@@ -833,16 +833,29 @@ mod tests {
     /// A 40×8 sand map with a rock pad at x 10..14 holding player 0's base and a 2×2 refinery
     /// at (11, 3); harvesters of player 0 at the listed tiles; ore on the listed tiles.
     fn outpost(ore: &[((i32, i32), u16)], harvesters: &[(i32, i32)]) -> (World, Vec<UnitId>) {
+        outpost_with(rules(), &[], ore, harvesters)
+    }
+
+    /// [`outpost`] with `rules` and rock on the tiles `rock` too.
+    fn outpost_with(
+        rules: Rules,
+        rock: &[(i32, i32)],
+        ore: &[((i32, i32), u16)],
+        harvesters: &[(i32, i32)],
+    ) -> (World, Vec<UnitId>) {
         let mut map = Map::new(40, 8);
         for y in 0..8 {
             for x in 10..14 {
                 map.set_terrain(x, y, Terrain::Rock);
             }
         }
+        for &(x, y) in rock {
+            map.set_terrain(x, y, Terrain::Rock);
+        }
         for &((x, y), amount) in ore {
             map.set_ore(x, y, amount);
         }
-        let mut world = World::new(rules(), map, 7);
+        let mut world = World::new(rules, map, 7);
         world
             .spawn_building(P0, BuildingKind(2), (10, 0))
             .expect("rock pad");
@@ -1035,6 +1048,39 @@ mod tests {
             "{} ore taken by the gun",
             2000 - guarded_ore(&world)
         );
+    }
+
+    #[test]
+    fn harvesters_keep_away_from_an_armed_building_they_see() {
+        // M3-16: as above, but an enemy turret on a rock tile guards the nearest field. Its
+        // gun reaches 3 tiles, its threat 4, and harvesters see 4: they spot it before it
+        // can fire, so none is ever hit.
+        let guarded: Vec<_> = (23..27).map(|x| ((x, 4), 500)).collect();
+        let safe: Vec<_> = (0..4).map(|x| ((x, 4), 500)).collect();
+        let ore_tiles: Vec<_> = guarded.iter().chain(&safe).copied().collect();
+        let rules = crate::rules::tests::with_turret();
+        let rock = [(27, 4), (30, 4)];
+        let (mut world, ids) = outpost_with(rules, &rock, &ore_tiles, &[(16, 3), (16, 5)]);
+        // A turret, and a post to power it.
+        let turret =
+            (world.spawn_building(PlayerId(1), crate::rules::tests::TURRET, (27, 4))).unwrap();
+        world
+            .spawn_building(PlayerId(1), BuildingKind(2), (30, 4))
+            .unwrap();
+        let mut spotted = 0;
+        for _ in 0..3000 {
+            world.step(&[]);
+            spotted += usize::from(world.threats().iter().any(|t| {
+                t.owner == P0 && t.centre == FxVec::tile_center(27, 4) && t.seen == world.tick() - 1
+            }));
+            for &id in &ids {
+                let health = world.unit(id).map(|u| u.health);
+                assert_eq!(health, Some(200), "{id:?} hit at tick {}", world.tick());
+            }
+        }
+        assert!(world.building(turret).is_some());
+        assert!(spotted > 0, "never spotted");
+        assert!(world.credits(P0) >= 1000, "{} credits", world.credits(P0));
     }
 
     #[test]

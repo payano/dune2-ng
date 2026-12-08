@@ -43,12 +43,25 @@
 //! given, but is then followed out of sight. A unit chasing an aim out of range drives to it (a unit's position, or the
 //! passable tile next to a building nearest to the chaser) and asks for a new path when its
 //! quarry has moved more than a tile from where it was heading; in range, it stops.
+//!
+//! # Armed buildings
+//! A building whose type has a weapon ([`BuildingType::weapon`](crate::BuildingType::weapon))
+//! fights like a unit without orders, from the middle of its footprint ([`muzzle`]): after
+//! the units, in id order, it keeps its aim ([`Building::aim`]) while that is an enemy its
+//! owner sees within range, else picks the nearest such enemy (units before buildings, ties
+//! to the lower id), and fires when the aim is in range and its cooldown
+//! ([`Building::cooldown`]) is zero. It needs power: while its owner is short
+//! ([`Power::is_short`](crate::Power::is_short), counted when it aims) it has no aim and
+//! does not fire, though its weapon still reloads.
+
+use alloc::vec::Vec;
 
 use crate::building::{Building, BuildingId, Footprint};
 use crate::command::Order;
 use crate::crowd;
 use crate::economy::{self, Threat};
 use crate::fx::{Fx, FxVec};
+use crate::power::Power;
 #[cfg(doc)]
 use crate::rules::WeaponType;
 use crate::rules::{PlayerId, Rules, WeaponKind};
@@ -117,6 +130,15 @@ pub fn nearest_point(building: &Building, from: FxVec) -> FxVec {
         from.x.clamp(Fx::from_int(x), Fx::from_int(x + w)),
         from.y.clamp(Fx::from_int(y), Fx::from_int(y + h)),
     )
+}
+
+/// Where an armed building fires from and measures its range from: the middle of its
+/// footprint.
+#[must_use]
+pub fn muzzle(building: &Building) -> FxVec {
+    let (x, y) = building.origin;
+    let (w, h) = building.size;
+    FxVec::new(Fx::from_ratio(2 * x + w, 2), Fx::from_ratio(2 * y + h, 2))
 }
 
 /// How an armed unit looks for targets this tick (see the module docs).
@@ -314,6 +336,63 @@ impl World {
         }
     }
 
+    /// One tick of every armed building's targeting and firing, in id order (see the module
+    /// docs).
+    pub(crate) fn run_building_combat(&mut self) {
+        // Owners' power, counted once each per tick: (owner, short).
+        let mut short: Vec<(PlayerId, bool)> = Vec::new();
+        for i in 0..self.buildings.len() {
+            let building = &self.buildings[i];
+            let Some(kind) = self.rules.building(building.kind).and_then(|t| t.weapon) else {
+                continue;
+            };
+            let weapon = self.rules.weapon(kind).expect("validated rules");
+            let (range, reload) = (weapon.range, weapon.reload);
+            let (owner, from) = (building.owner, muzzle(building));
+            let is_short = match short.iter().find(|(p, _)| *p == owner) {
+                Some(&(_, s)) => s,
+                None => {
+                    let s = Power::of(&self.rules, &self.buildings, owner).is_short();
+                    short.push((owner, s));
+                    s
+                }
+            };
+            let aim = if is_short {
+                None
+            } else {
+                building
+                    .aim
+                    .filter(|&t| {
+                        self.is_enemy(owner, t)
+                            && self.sees(owner, t)
+                            && self
+                                .target_point(t, from)
+                                .is_some_and(|p| in_range(from, p, range))
+                    })
+                    .or_else(|| self.nearest_enemy(owner, from, range))
+            };
+            let point = aim.and_then(|t| self.target_point(t, from));
+            let id = self.next_projectile_id;
+            let building = &mut self.buildings[i];
+            building.aim = aim;
+            building.cooldown = building.cooldown.saturating_sub(1);
+            if let (Some(target), Some(point), 0) = (aim, point, building.cooldown) {
+                building.cooldown = reload;
+                self.next_projectile_id += 1;
+                self.projectiles.push(Projectile {
+                    id: ProjectileId(id),
+                    owner,
+                    weapon: kind,
+                    from,
+                    pos: from,
+                    prev_pos: from,
+                    target,
+                    aim: point,
+                });
+            }
+        }
+    }
+
     /// Moves every projectile one tick, in id order, and applies the hits (see the module
     /// docs).
     pub(crate) fn run_projectiles(&mut self) {
@@ -389,7 +468,7 @@ mod tests {
     use super::*;
     use crate::command::Command;
     use crate::map::{Map, Terrain};
-    use crate::rules::tests::rules;
+    use crate::rules::tests::{TURRET, rules, with_turret};
     use crate::rules::{BuildingKind, UnitKind};
 
     const P0: PlayerId = PlayerId(0);
@@ -735,5 +814,111 @@ mod tests {
         );
         assert_eq!(w.target_owner(Target::Building(id)), Some(P1));
         assert_eq!(w.target_point(Target::Unit(UnitId(0)), p(0, 0)), None);
+    }
+
+    /// A `width`×`height` rock map with the test turret type ([`with_turret`]).
+    fn turret_world(width: i32, height: i32) -> World {
+        let mut map = Map::new(width, height);
+        for y in 0..height {
+            for x in 0..width {
+                map.set_terrain(x, y, Terrain::Rock);
+            }
+        }
+        World::new(with_turret(), map, 1)
+    }
+
+    /// The 1×1 building of the test rules that supplies 30 power.
+    const POST: BuildingKind = BuildingKind(2);
+
+    #[test]
+    fn an_armed_building_fires_at_enemies_in_range_only() {
+        let mut w = turret_world(12, 6);
+        let turret = w.spawn_building(P0, TURRET, (1, 1)).unwrap();
+        w.spawn_building(P0, POST, (8, 4)).unwrap();
+        // From the middle of (1, 1): exactly 3 tiles (in range), just past 3 tiles, and an
+        // own unit nearer still.
+        let near = w.spawn_unit(P1, HARVESTER, at(4, 1));
+        let far = w.spawn_unit(
+            P1,
+            HARVESTER,
+            FxVec::new(Fx::from_ratio(3, 2), Fx::from_ratio(9, 2) + Fx::EPSILON),
+        );
+        let own = w.spawn_unit(P0, HARVESTER, at(2, 1));
+        let mut hits = Vec::new();
+        for tick in 0..30 {
+            let before = health(&w, near).expect("alive");
+            w.step(&[]);
+            if health(&w, near).expect("alive") < before {
+                hits.push(tick);
+            }
+        }
+        // Fired at once and every 5 ticks, 3 tiles at half a tile per tick.
+        assert_eq!(hits, [5, 10, 15, 20, 25]);
+        let b = w.building(turret).unwrap();
+        assert_eq!(b.aim, Some(Target::Unit(near)));
+        assert_eq!(health(&w, far), Some(200));
+        assert_eq!(health(&w, own), Some(200));
+        assert!(w.projectiles().iter().all(|p| p.from == muzzle(b)));
+        assert_eq!(
+            muzzle(b),
+            FxVec::new(Fx::from_ratio(3, 2), Fx::from_ratio(3, 2))
+        );
+    }
+
+    #[test]
+    fn an_armed_building_turns_to_buildings_with_no_unit_in_range() {
+        let mut w = turret_world(12, 6);
+        let turret = w.spawn_building(P0, TURRET, (1, 1)).unwrap();
+        w.spawn_building(P0, POST, (1, 4)).unwrap();
+        // A tile's gap: 2 tiles from the turret's middle to the post's nearest edge.
+        let post = w.spawn_building(P1, POST, (4, 1)).unwrap();
+        let unit = w.spawn_unit(P1, HARVESTER, at(9, 1));
+        w.step(&[]);
+        assert_eq!(
+            w.building(turret).unwrap().aim,
+            Some(Target::Building(post))
+        );
+        // Like a unit's, a kept aim stays while it qualifies, even with a unit now in range.
+        w.step(&[order(P1, &[unit], Order::Move(at(5, 2)), false)]);
+        run_until(&mut w, 100, |w| {
+            w.unit(unit).is_some_and(|u| u.pos == at(5, 2))
+        });
+        assert_eq!(
+            w.building(turret).unwrap().aim,
+            Some(Target::Building(post))
+        );
+    }
+
+    #[test]
+    fn an_armed_building_holds_fire_while_its_owner_is_short_of_power() {
+        let mut w = turret_world(12, 6);
+        // The yard supplies 20, three turrets use 30.
+        let yard = w.spawn_building(P0, BuildingKind(0), (8, 0)).unwrap();
+        let turret = w.spawn_building(P0, TURRET, (1, 1)).unwrap();
+        w.spawn_building(P0, TURRET, (1, 4)).unwrap();
+        w.spawn_building(P0, TURRET, (4, 4)).unwrap();
+        w.set_credits(P0, 100);
+        let near = w.spawn_unit(P1, HARVESTER, at(3, 1));
+        w.step(&[Command::Queue {
+            player: P0,
+            producer: yard,
+            item: crate::production::Item::Building(POST),
+        }]);
+        for _ in 0..20 {
+            w.step(&[]);
+        }
+        assert!(w.power(P0).is_short());
+        assert_eq!(health(&w, near), Some(200));
+        assert!(w.projectiles().is_empty());
+        assert_eq!(w.building(turret).unwrap().aim, None);
+        // A post (30 power) placed ends the shortage: the turret fires in that tick.
+        w.step(&[Command::PlaceBuilding {
+            owner: P0,
+            kind: POST,
+            origin: (8, 4),
+        }]);
+        assert!(!w.power(P0).is_short());
+        assert_eq!(w.building(turret).unwrap().aim, Some(Target::Unit(near)));
+        assert_eq!(w.projectiles().len(), 1);
     }
 }

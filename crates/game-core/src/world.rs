@@ -363,6 +363,8 @@ impl World {
             size,
             production: Production::default(),
             health,
+            aim: None,
+            cooldown: 0,
         });
         Ok(id)
     }
@@ -489,7 +491,8 @@ impl World {
     ///    stops.
     /// 5. **Combat**, in id order: every armed unit settles its aim, chases or stops for it
     ///    or heads back to its order's point (joining the path queue), and fires if the aim
-    ///    is in range and the weapon has reloaded ([`combat`]).
+    ///    is in range and the weapon has reloaded; then every armed building, in id order,
+    ///    settles its aim and fires likewise if its owner is not short of power ([`combat`]).
     /// 6. **Paths**: serves the path queue from the front with a budget of
     ///    [`PATH_NODES_PER_TICK`] node pops; a search that runs out pauses and resumes next
     ///    tick (see [`path`]). A search runs from the unit's tile to its target's
@@ -532,6 +535,7 @@ impl World {
         self.run_production();
         self.run_economy();
         self.run_combat();
+        self.run_building_combat();
         self.find_paths();
 
         let before: Vec<_> = self.units.iter().map(crowd::remaining).collect();
@@ -590,7 +594,7 @@ impl World {
     ///    (`i32`), then its production: the queue length (`u64`), each item (`u8` `0` and the
     ///    unit kind or `1` and the building kind, as `u16`), the progress and credits spent
     ///    (`u32`), and the rally point (`u8` `0` for none, or `1` followed by x and y); then
-    ///    its health (`u32`).
+    ///    its health and cooldown (`u32`) and its aim (as a unit's).
     /// 6. The credits: the number of entries (`u64`), then each player's (`u32`) by id.
     /// 7. The path queue: its length (`u64`) and each unit id (`u32`) from the front; then the
     ///    paused search (`u8` `0` for none, or `1` followed by its start, goal and node count
@@ -640,6 +644,8 @@ impl World {
             hash.i32(building.size.1);
             hash_production(&mut hash, &building.production);
             hash.u32(building.health);
+            hash.u32(building.cooldown);
+            hash_aim(&mut hash, building.aim);
         }
         hash.u64(self.credits.len() as u64);
         for &credits in &self.credits {
@@ -1173,27 +1179,36 @@ impl World {
         }
     }
 
-    /// Notes a threat for the owner of harvester `i` around every armed enemy unit they see
-    /// whose weapon range plus the threat margin covers the harvester, in id order (see
+    /// Notes a threat for the owner of harvester `i` around every armed enemy unit, then
+    /// every armed enemy building (around its [`muzzle`](combat::muzzle)), that they see
+    /// and whose weapon range plus the threat margin covers the harvester, in id order (see
     /// [`economy`]).
     fn spot_threats(&mut self, i: usize) {
         let (owner, pos) = (self.units[i].owner, self.units[i].pos);
         let margin = self.rules.threat_margin;
-        let spotted: Vec<Threat> = self
-            .units
-            .iter()
+        let threat = |centre, range, seen: bool| {
+            let threat = Threat {
+                owner,
+                centre,
+                reach: range + margin,
+                seen: self.tick,
+            };
+            (threat.covers(pos) && seen).then_some(threat)
+        };
+        let units = (self.units.iter())
             .filter(|u| u.owner != owner)
             .filter_map(|u| {
-                let reach = self.rules.unit_weapon(u.kind)?.range + margin;
-                let threat = Threat {
-                    owner,
-                    centre: u.pos,
-                    reach,
-                    seen: self.tick,
-                };
-                (threat.covers(pos) && self.sees(owner, Target::Unit(u.id))).then_some(threat)
-            })
-            .collect();
+                let range = self.rules.unit_weapon(u.kind)?.range;
+                threat(u.pos, range, self.sees(owner, Target::Unit(u.id)))
+            });
+        let buildings = (self.buildings.iter())
+            .filter(|b| b.owner != owner)
+            .filter_map(|b| {
+                let range = self.rules.building_weapon(b.kind)?.range;
+                let seen = self.sees(owner, Target::Building(b.id));
+                threat(combat::muzzle(b), range, seen)
+            });
+        let spotted: Vec<Threat> = units.chain(buildings).collect();
         for threat in spotted {
             economy::note_threat(&mut self.threats, threat);
         }
@@ -1634,7 +1649,13 @@ fn hash_unit(hash: &mut Fnv1a, unit: &Unit) {
     }
     hash.u32(unit.health);
     hash.u32(unit.cooldown);
-    match unit.aim {
+    hash_aim(hash, unit.aim);
+}
+
+/// Feeds an aim into `hash`: `u8` `0` for none, or `1` followed by the target
+/// ([`hash_target`]).
+fn hash_aim(hash: &mut Fnv1a, aim: Option<Target>) {
+    match aim {
         None => hash.u8(0),
         Some(target) => {
             hash.u8(1);
@@ -2675,7 +2696,7 @@ mod tests {
                 expires: 90,
             }]
         );
-        assert_eq!(world.checksum(), 0xa46d_a05c_af6e_309b);
+        assert_eq!(world.checksum(), 0x2ac8_0be3_2193_edfe);
     }
 
     /// Half a tile in raw units.
@@ -2692,7 +2713,7 @@ mod tests {
     fn checksum_changes_when_any_piece_of_state_changes() {
         type Mutation = (&'static str, fn(&mut World));
         let base = small_scenario();
-        let mutations: [Mutation; 106] = [
+        let mutations: [Mutation; 109] = [
             ("health", |w| w.units[0].health -= 1),
             ("cooldown", |w| w.units[0].cooldown += 1),
             ("aim cleared", |w| w.units[0].aim = None),
@@ -2715,6 +2736,13 @@ mod tests {
                 w.units[0].order = Some(Order::Guard(raw_vec(half(), TILE + half())));
             }),
             ("building health", |w| w.buildings[0].health -= 1),
+            ("building cooldown", |w| w.buildings[0].cooldown += 1),
+            ("building aim unit", |w| {
+                w.buildings[0].aim = Some(Target::Unit(UnitId(0)));
+            }),
+            ("building aim building", |w| {
+                w.buildings[0].aim = Some(Target::Building(BuildingId(1)));
+            }),
             ("standing count", |w| w.standings.push(Standing::Absent)),
             ("standing defeated", |w| {
                 w.standings[0] = Standing::Defeated { tick: 0 };

@@ -136,6 +136,9 @@ pub struct BuildingType {
     /// How far it sees from the middle of its footprint, in tiles (see
     /// [`vision`](crate::vision)). `1..=`[`Rules::MAX_SIGHT`].
     pub sight: i32,
+    /// The weapon it fires, from the middle of its footprint, at enemies in range while its
+    /// owner has power to spare (see [`combat`](crate::combat)); `None` for unarmed buildings.
+    pub weapon: Option<WeaponKind>,
 }
 
 /// All rule tables.
@@ -199,7 +202,7 @@ pub enum RulesError {
     BadHealth(String),
     /// A unit or building with an armour type that does not exist.
     BadArmour(String),
-    /// A unit with a weapon that does not exist, or an armed harvester.
+    /// A unit or building with a weapon that does not exist, or an armed harvester.
     BadArmament(String),
     /// A weapon with a value out of range, or not one `versus` entry per armour type.
     BadWeapon(String),
@@ -243,10 +246,9 @@ impl fmt::Display for RulesError {
                 write!(f, "`{name}`: health must be 1..={}", Rules::MAX_HEALTH)
             }
             RulesError::BadArmour(name) => write!(f, "`{name}`: unknown armour type"),
-            RulesError::BadArmament(name) => write!(
-                f,
-                "unit `{name}`: unknown weapon, or a harvester with a weapon"
-            ),
+            RulesError::BadArmament(name) => {
+                write!(f, "`{name}`: unknown weapon, or a harvester with a weapon")
+            }
             RulesError::BadWeapon(name) => write!(
                 f,
                 "weapon `{name}`: damage 1..={}, range up to {} tiles, positive reload and \
@@ -396,6 +398,12 @@ impl Rules {
         }) {
             return Err(RulesError::BadArmament(unit.name.clone()));
         }
+        if let Some(building) = (self.buildings.iter()).find(|b| {
+            b.weapon
+                .is_some_and(|w| usize::from(w.0) >= self.weapons.len())
+        }) {
+            return Err(RulesError::BadArmament(building.name.clone()));
+        }
         if self.chase_range < Fx::ZERO || self.chase_range > Self::MAX_RANGE {
             return Err(RulesError::BadChaseRange);
         }
@@ -415,6 +423,12 @@ impl Rules {
     #[must_use]
     pub fn unit_weapon(&self, kind: UnitKind) -> Option<&WeaponType> {
         self.weapon(self.unit(kind)?.weapon?)
+    }
+
+    /// The weapon a `kind` building fires, if it exists and is armed.
+    #[must_use]
+    pub fn building_weapon(&self, kind: BuildingKind) -> Option<&WeaponType> {
+        self.weapon(self.building(kind)?.weapon?)
     }
 
     /// The unit type of `kind`, if it exists.
@@ -488,7 +502,7 @@ impl Rules {
     /// armour (`u16`), weapon (`u8` `0` for none, or `1` and the kind as `u16`) and sight
     /// (`i32`); the building count (`u64`), then per building its name, footprint width and
     /// height (`i32`), refinery flag (`u8`), power (`i32`), recipe, health (`u32`), armour
-    /// (`u16`) and sight (`i32`); then `build_distance` (`i32`) and `low_power_min_speed` (`u32`); the armour
+    /// (`u16`), sight (`i32`) and weapon (as a unit's); then `build_distance` (`i32`) and `low_power_min_speed` (`u32`); the armour
     /// count (`u64`) and each name; the weapon count (`u64`), then per weapon its name, damage
     /// (`u32`), range, reload (`u32`), projectile speed, the versus count (`u64`) and each
     /// percentage (`u32`); then `chase_range`, `wreck_ticks` and `ruin_ticks` (`u32`), `threat_margin` and
@@ -513,13 +527,7 @@ impl Rules {
             hash_recipe(&mut hash, unit.recipe);
             hash.u32(unit.health);
             hash.u16(unit.armour.0);
-            match unit.weapon {
-                None => hash.u8(0),
-                Some(w) => {
-                    hash.u8(1);
-                    hash.u16(w.0);
-                }
-            }
+            hash_weapon(&mut hash, unit.weapon);
             hash.i32(unit.sight);
         }
         hash.u64(self.buildings.len() as u64);
@@ -533,6 +541,7 @@ impl Rules {
             hash.u32(building.health);
             hash.u16(building.armour.0);
             hash.i32(building.sight);
+            hash_weapon(&mut hash, building.weapon);
         }
         hash.i32(self.build_distance);
         hash.u32(self.low_power_min_speed);
@@ -558,6 +567,16 @@ impl Rules {
         hash.fx(self.threat_margin);
         hash.u32(self.threat_ticks);
         hash.finish()
+    }
+}
+
+fn hash_weapon(hash: &mut crate::world::Fnv1a, weapon: Option<WeaponKind>) {
+    match weapon {
+        None => hash.u8(0),
+        Some(w) => {
+            hash.u8(1);
+            hash.u16(w.0);
+        }
     }
 }
 
@@ -609,6 +628,32 @@ pub(crate) mod tests {
     /// `gun` (10 damage, half against heavy, 3 tiles, every 5 ticks, shells at half a tile
     /// per tick); the harvester has 200 points of heavy armour, buildings 500. Units chase
     /// 2 tiles beyond their range.
+    /// The kind of the turret [`with_turret`] adds.
+    pub(crate) const TURRET: BuildingKind = BuildingKind(3);
+
+    /// [`rules`] with a fourth building type, an armed `turret`: 1×1, made at the yard (100
+    /// credits), uses 10 power, fires the `gun`; sees 4 tiles.
+    pub(crate) fn with_turret() -> Rules {
+        let mut rules = rules();
+        rules.buildings.push(BuildingType {
+            name: "turret".to_string(),
+            width: 1,
+            height: 1,
+            refinery: false,
+            power: -10,
+            recipe: Some(Recipe {
+                made_at: BuildingKind(0),
+                cost: 100,
+                ticks: 4,
+            }),
+            health: 500,
+            armour: ArmourKind(1),
+            sight: 4,
+            weapon: Some(WeaponKind(0)),
+        });
+        rules
+    }
+
     pub(crate) fn rules() -> Rules {
         let at_yard = |cost, ticks| {
             Some(Recipe {
@@ -655,6 +700,7 @@ pub(crate) mod tests {
                     health: 500,
                     armour: ArmourKind(1),
                     sight: 4,
+                    weapon: None,
                 },
                 BuildingType {
                     name: "plant".to_string(),
@@ -666,6 +712,7 @@ pub(crate) mod tests {
                     health: 500,
                     armour: ArmourKind(1),
                     sight: 4,
+                    weapon: None,
                 },
                 BuildingType {
                     name: "post".to_string(),
@@ -677,6 +724,7 @@ pub(crate) mod tests {
                     health: 500,
                     armour: ArmourKind(1),
                     sight: 4,
+                    weapon: None,
                 },
             ],
             build_distance: 2,

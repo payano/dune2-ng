@@ -396,7 +396,9 @@ pub fn construction_pose(name: PartName, progress: f32) -> Transform {
             // Smoothstep: starts and settles gently.
             t * t * (3.0 - 2.0 * t)
         }
-        PartName::Foundation | PartName::Turret => 1.0,
+        // A building's gun goes on last, as the body tops out.
+        PartName::Turret => ((p - 0.85) / 0.15).clamp(0.0, 1.0),
+        PartName::Foundation => 1.0,
     };
     Transform::from_scale(Vec3::new(1.0, rise.max(0.01), 1.0))
 }

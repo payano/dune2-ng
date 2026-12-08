@@ -149,7 +149,9 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   ground at the footprint's centre in its owner's colour; spawned and despawned by building id. Construction
   (M2-11, view only: the sim building is complete when placed): a building first seen in a running world gets
   `Construction { start }` and goes up over `CONSTRUCT_TICKS` sim ticks (scaffold, then the body rises), so it
-  pauses and speeds with the game; buildings present when a world is first shown stand finished. `ScreenConstruct`
+  pauses and speeds with the game; buildings present when a world is first shown stand finished. Armed buildings
+  (M3-16) get a `TurretYaw` on their root; `aim_building_turrets` turns it toward the sim building's `aim` (seen
+  from `combat::muzzle`) at `TURRET_RATE`, while the local player sees the building. `ScreenConstruct`
   (`--place` + `--construct`) holds placed buildings at a fixed progress for screenshots.
 - `placement.rs`: `PlacementPlugin` (M2-05): placing a building production made ready. The panel sets
   `Placement`; a ghost box over the footprint under the cursor is green or red by `World::can_place`, left click
@@ -188,7 +190,7 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   `spawn`, `control` (input → target) and `apply` (ease, sample terrain via `sim::ground_steps`, write `Transform`).
 - `models/`: `ModelsPlugin`, low-poly models made in code. `kit.rs` builds meshes from primitives (flat or soft
   normals, linear vertex colours, a faction-colour slot as a separate mesh); `designs.rs` holds a `Blueprint` (named
-  parts with mounts and meshes) per `ModelKind`; `structures.rs` the building models (parts `Foundation`, `Body`, `Scaffold`; `spawn_building`, `construction_pose`, `set_construction`); `mod.rs` turns blueprints into a `ModelLibrary` of shared meshes and
+  parts with mounts and meshes) per `ModelKind`; `structures.rs` the building models (parts `Foundation`, `Body`, `Scaffold`, and `Turret` for the gun turret, which goes on last while it is built; `spawn_building`, `construction_pose`, `set_construction`); `mod.rs` turns blueprints into a `ModelLibrary` of shared meshes and
   per-faction materials, `spawn_model` builds the entity hierarchy, `aim_turrets` applies `TurretYaw`. A glTF loader
   can later fill the same blueprints.
 - `picking/`: `PickingPlugin`. `ray.rs` is pure maths (glam only, tested): `Eye` (screen point ↔ ray), `Ground` (ray
@@ -329,8 +331,8 @@ Today (`game-core`):
   group spreads over a field. Harvester stats (`HarvesterStats`) and the refinery flag come from the data files.
   Threats (M3-12): `World::threats` (in the checksum) remembers per player where its harvesters met an armed
   enemy: a circle of the enemy's weapon range plus `threat_margin` around the shooter of a shell that hit a
-  harvester (`Projectile::from`), or around an armed enemy the player sees covering a harvester that is
-  gathering or returning;
+  harvester (`Projectile::from`), or around an armed enemy (a unit, or an armed building around its muzzle) the
+  player sees covering a harvester that is gathering or returning;
   forgotten `threat_ticks` after last noted (both from `weapons.ron`). The ore search skips ore in or reachable
   only through a threat (one tile of clearance; inside a threat it starts in, a search steps only outward); a
   gathering harvester in a threat noted this tick or the last heads for a refinery, and a returning one whose
@@ -360,7 +362,11 @@ Today (`game-core`):
   their target's current point and hit it on arrival (`damage_to` its armour); then units and buildings at 0
   health are removed (`destruction.rs`). An `Attack` ends when
   its target is gone, an `AttackMove` when the unit stops with no aim, a `Guard` when an order is queued
-  after it. Only armed units take these orders; harvesters are never armed.
+  after it. Only armed units take these orders; harvesters are never armed. Armed buildings (M3-16:
+  `BuildingType::weapon`, the gun turret) fight after the units, in id order, like units without orders: from
+  `muzzle` (the footprint's middle), keep their `Building::aim` while it is an enemy in sight and range, else take
+  the nearest (units first), and fire when `Building::cooldown` is 0 (both in the checksum); while their owner is
+  short of power they have no aim and hold fire.
 - `destruction.rs` (M3-03): at the end of each step, wrecks whose time is up are cleared, then units and then
   buildings at 0 health are removed in id order (a building's tiles are unblocked, the pathfinder refreshed).
   Each leaves a `Wreck` (sorted by id, in the checksum: what it was, owner, position, expiry tick) lasting the
@@ -390,8 +396,10 @@ Today (`game-core`):
   world, and it knows only what its player sees (`World::sees`, `Vision::remembered`) plus the terrain. Call
   `Ai::think` before every step, for each AI in player order, and append its commands to the tick's: every
   peer then issues the same ones. It decides every `think_interval` ticks, offset by player id: places ready
-  buildings (`Ai::find_site`: nearest site that keeps a lane and cuts no ground near the base off from the
-  map, by a flood fill over a square around the base), queues the next missing building of the build order
+  buildings (`Ai::find_site`: nearest site that keeps a lane, cuts no ground near the base off from the
+  map, by a flood fill over a square around the base, and does not split the open ground around its footprint
+  into more groups, as a one-tile neck would; armed buildings by `Ai::guard_site`: beside the refinery, else
+  the yard, with the fewest armed buildings within `GUARD_RADIUS`, toward the map centre), queues the next missing building of the build order
   (a power plant first when it would be short), keeps harvesters at a share per refinery and otherwise makes
   armed units, sets each factory's rally point to its doorstep on ground that reaches the far side, sends
   units at home against enemies near its buildings, and launches growing attack waves at the nearest

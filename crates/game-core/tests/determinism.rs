@@ -30,11 +30,13 @@ const START_CREDITS: u32 = 3000;
 const YARD: BuildingKind = BuildingKind(0);
 const REFINERY: BuildingKind = BuildingKind(1);
 const FACTORY: BuildingKind = BuildingKind(3);
+const TURRET: BuildingKind = BuildingKind(4);
 
 /// Test rules, written out here so the frozen values do not depend on the shipped data
 /// files: unit types from a crawl to a little over a tile per tick, one of them a harvester,
-/// all made at the factory; four building types, the 3×2 one a refinery, the 3×2 and 2×2
-/// made at the yard. Power: the yard supplies 30, the refinery and factory use 20 and 30, so
+/// all made at the factory; five building types, the 3×2 one a refinery, the 3×2, 2×2 and
+/// 1×1 made at the yard, the 1×1 a turret with the `gun` that uses no power (players here
+/// stay short of it for long stretches, and a turret short of power never fires). Power: the yard supplies 30, the refinery and factory use 20 and 30, so
 /// every player starts short (production at 60%) until they place a 2×2, which supplies 40.
 /// Combat: light, heavy and structure armour; a quick light `gun` and a slow, long `cannon`;
 /// the fast unit type and the harvester are unarmed. Units chase 3 tiles beyond range.
@@ -69,6 +71,7 @@ fn rules() -> Rules {
         health: 500,
         armour: structure,
         sight: 3 + width,
+        weapon: None,
     };
     Rules {
         units: vec![
@@ -102,6 +105,11 @@ fn rules() -> Rules {
             BuildingType {
                 recipe: None,
                 ..building("factory", 3, 3, 0, -30)
+            },
+            BuildingType {
+                health: 300,
+                weapon: gun,
+                ..building("turret", 1, 1, 120, 0)
             },
         ],
         build_distance: 2,
@@ -486,6 +494,7 @@ fn the_script_exercises_the_rules() {
     let (mut short_ticks, mut powered_up) = (0, 0);
     let (mut queued, mut queue_started, mut harvest_orders, mut unload_orders) = (0, 0, 0, 0);
     let (mut produced, mut shots, mut hits, mut units_lost, mut buildings_lost) = (0, 0, 0, 0, 0);
+    let mut turret_shots = 0;
     let (mut attacks, mut attack_moves, mut guards, mut chasing) = (0, 0, 0, 0);
     let (mut wrecks_cleared, mut wrecks_left, mut defeats) = (0, 0, 0);
     let (mut threatened, mut fled) = (0, 0);
@@ -533,10 +542,17 @@ fn the_script_exercises_the_rules() {
             }
         }
         // Combat: shots, hits on units and buildings, losses.
-        shots += world
-            .projectiles()
-            .iter()
-            .filter(|p| projectiles_before.binary_search(&p.id.0).is_err())
+        let new_shots = || {
+            (world.projectiles().iter())
+                .filter(|p| projectiles_before.binary_search(&p.id.0).is_err())
+        };
+        shots += new_shots().count();
+        // Shots fired from a turret's tile (units never stand on a building).
+        turret_shots += new_shots()
+            .filter(|p| {
+                let (x, y) = p.from.tile();
+                world.building_at(x, y).is_some_and(|b| b.kind == TURRET)
+            })
             .count();
         for unit in world.units() {
             if let Some(was) = was(unit) {
@@ -761,6 +777,8 @@ fn the_script_exercises_the_rules() {
     // Units fight: shots fly and hit, units and buildings are destroyed, and players' attack,
     // attack-move and guard orders take effect, some of them chasing.
     assert!(shots > 400, "{shots} shots");
+    // Turrets are placed and fire (M3-16).
+    assert!(turret_shots > 10, "{turret_shots} turret shots");
     assert!(hits > shots / 2, "{hits} hits");
     assert!(units_lost > 20, "{units_lost} units destroyed");
     assert!(buildings_lost > 0, "no building destroyed");
@@ -878,8 +896,8 @@ fn checksum_trace_matches_frozen_value() {
     assert_eq!(trace.len(), TICKS);
     assert_eq!(
         trace.last().copied(),
-        Some(0xe408_fcd3_676b_e807),
+        Some(0x5365_aa8d_bafe_1e32),
         "final checksum"
     );
-    assert_eq!(fold(&trace), 0xe46d_7507_a519_62cc, "trace");
+    assert_eq!(fold(&trace), 0xd78d_49a6_40e9_6452, "trace");
 }

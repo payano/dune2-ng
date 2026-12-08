@@ -22,6 +22,7 @@
 
 use core::fmt;
 
+use crate::combat::Target;
 use crate::map::Map;
 use crate::production::Production;
 use crate::rules::{BuildingKind, PlayerId, Rules};
@@ -50,6 +51,11 @@ pub struct Building {
     /// Hit points left; positive (a building at zero is removed in the step that took them;
     /// see [`combat`](crate::combat)).
     pub health: u32,
+    /// What an armed building aims at (see [`combat`](crate::combat)); always `None` for an
+    /// unarmed one.
+    pub aim: Option<Target>,
+    /// Ticks until an armed building's weapon has reloaded; `0` when ready.
+    pub cooldown: u32,
 }
 
 impl Building {

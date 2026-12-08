@@ -227,6 +227,8 @@ mod tests {
             size: (3, 2),
             production: Production::default(),
             health: 1,
+            aim: None,
+            cooldown: 0,
         }
     }
 

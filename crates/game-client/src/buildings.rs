@@ -10,18 +10,31 @@
 //! view: the sim's building is complete (powered, producing) from the tick it is placed.
 //! Counting sim ticks, not seconds, makes it pause with the game and follow its speed.
 //! Buildings already standing when a world is first shown (the start) are shown finished.
+//!
+//! # Turrets (M3-16)
+//! An armed building's model has a turret part. It turns toward what the building aims at
+//! ([`game_core::Building::aim`], seen from its muzzle) at [`TURRET_RATE`] (game time), and
+//! holds its heading when it aims at nothing. Enemy turrets turn only while the local player
+//! sees them; out of sight they stay as last seen.
 
 use bevy::prelude::*;
-use game_core::{BuildingId, World};
+use game_core::{BuildingId, Target, World};
 
 use crate::fog::{self, Fog};
-use crate::models::{ModelLibrary, PartName, set_construction, spawn_building};
+use crate::models::{ModelLibrary, PartName, TurretYaw, set_construction, spawn_building};
 use crate::scenario::Roster;
 use crate::sim::{self, Sim};
 use crate::terrain::STEP_HEIGHT;
+use crate::units::{facing_yaw, turn_towards};
 
 /// How long the construction animation runs, in sim ticks (2.5 s at 1x).
 pub const CONSTRUCT_TICKS: u64 = 50;
+
+/// How fast a building's turret turns, in radians per second of game time.
+pub const TURRET_RATE: f32 = 4.0;
+
+/// Heading of a new building's turret: facing south, toward the default camera.
+const START_YAW: f32 = std::f32::consts::PI;
 
 pub struct BuildingsPlugin;
 
@@ -29,7 +42,7 @@ impl Plugin for BuildingsPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             Update,
-            (sync_buildings, animate_construction)
+            (sync_buildings, animate_construction, aim_building_turrets)
                 .chain()
                 .after(fog::FogSet),
         );
@@ -133,6 +146,9 @@ fn sync_buildings(
             construction,
         ) {
             commands.entity(entity).insert(BuildingView(id));
+            if world.rules().building_weapon(building.kind).is_some() {
+                commands.entity(entity).insert(TurretYaw(START_YAW));
+            }
             if held.is_none() && rising.is_some() {
                 commands.entity(entity).insert(Construction {
                     start: world.tick(),
@@ -142,6 +158,37 @@ fn sync_buildings(
     }
     if let Some(last) = world.buildings().last() {
         *newest = Some(newest.map_or(last.id, |n| n.max(last.id)));
+    }
+}
+
+/// Turns each armed building's turret toward its aim (see the module docs).
+fn aim_building_turrets(
+    sim: Res<Sim>,
+    fog: Option<Res<Fog>>,
+    time: Res<Time<Virtual>>,
+    mut turrets: Query<(&BuildingView, &mut TurretYaw)>,
+) {
+    let world = sim.world();
+    let max_step = TURRET_RATE * time.delta_secs();
+    for (view, mut yaw) in &mut turrets {
+        let Some(building) = world.building(view.0) else {
+            continue;
+        };
+        if !fog::sees(fog.as_deref(), world, Target::Building(view.0)) {
+            continue;
+        }
+        let muzzle = game_core::combat::muzzle(building);
+        let Some(aim) = building
+            .aim
+            .and_then(|t| world.target_point(t, muzzle))
+            .and_then(|p| facing_yaw(sim::to_vec2(p) - sim::to_vec2(muzzle)))
+        else {
+            continue;
+        };
+        let turned = turn_towards(yaw.0, aim, max_step);
+        if (turned - yaw.0).abs() > 1e-6 {
+            yaw.0 = turned;
+        }
     }
 }
 
@@ -238,6 +285,72 @@ mod tests {
             .expect("query");
         out.sort_by_key(|(v, _, _)| v.0);
         out
+    }
+
+    #[test]
+    fn an_armed_buildings_turret_turns_to_its_aim() {
+        use bevy::time::TimeUpdateStrategy;
+        use std::time::Duration;
+
+        let mut world = rock_world();
+        let rules = world.rules().clone();
+        let turret = rules.building_kind("gun_turret").unwrap();
+        // The yard supplies 20, the turret uses 15. A tank 4 tiles east of its middle.
+        let id = world.spawn_building(PlayerId(0), turret, (6, 3)).unwrap();
+        let tank = rules.unit_kind("tank").unwrap();
+        world.spawn_unit(PlayerId(1), tank, game_core::FxVec::tile_center(10, 3));
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(AssetPlugin::default())
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<fog::FoggedMaterial>()
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+                50,
+            )))
+            .insert_resource(Sim::new(world, 0))
+            .init_resource::<PendingCommands>()
+            .init_resource::<SimEvents>()
+            .add_plugins((ModelsPlugin, BuildingsPlugin));
+        app.update();
+        app.update();
+        let yaw = |app: &mut App| {
+            app.world_mut()
+                .run_system_once(move |q: Query<(&BuildingView, &TurretYaw)>| {
+                    q.iter().find(|(v, _)| v.0 == id).map(|(_, y)| y.0)
+                })
+                .expect("query")
+        };
+        // Built with its gun to the south; only the turret has a turret part.
+        assert_eq!(yaw(&mut app), Some(START_YAW));
+        let has_turret = |names: &[PartName]| names.contains(&PartName::Turret);
+        let all = parts(&mut app);
+        assert!(
+            all.iter()
+                .all(|(b, _, names)| has_turret(names) == (*b == id))
+        );
+        // Once it aims at the tank, the gun swings round to the east, a step a frame.
+        app.world_mut().run_system_once(step_world).expect("step");
+        let aim = app
+            .world()
+            .resource::<Sim>()
+            .world()
+            .building(id)
+            .unwrap()
+            .aim;
+        assert!(aim.is_some());
+        app.update();
+        let first = yaw(&mut app).unwrap();
+        assert!(
+            first != START_YAW && first > -std::f32::consts::FRAC_PI_2,
+            "{first}"
+        );
+        for _ in 0..40 {
+            app.update();
+        }
+        let east = facing_yaw(Vec2::X).unwrap();
+        let end = yaw(&mut app).unwrap();
+        assert!((end - east).abs() < 1e-4, "{end} vs {east}");
     }
 
     #[test]

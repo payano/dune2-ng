@@ -740,7 +740,7 @@ mod tests {
         assert_eq!(layout.len(), 1, "the yard; the other player's is not shown");
         assert_eq!(layout[0].0, BuildingId(0));
         let names: Vec<_> = layout[0].1.iter().map(|&i| item_name(rules, i)).collect();
-        assert_eq!(names, ["Refinery", "Power plant", "Factory"]);
+        assert_eq!(names, ["Refinery", "Power plant", "Factory", "Gun turret"]);
     }
 
     #[test]

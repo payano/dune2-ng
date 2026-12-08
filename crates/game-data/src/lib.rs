@@ -153,6 +153,9 @@ pub struct BuildingDef {
     pub armour: String,
     /// How far it sees from the middle of its footprint, in tiles.
     pub sight: i32,
+    /// Name of the weapon it fires, from `weapons.ron`; absent for unarmed buildings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weapon: Option<String>,
 }
 
 /// `weapons.ron`.
@@ -327,7 +330,7 @@ pub fn to_rules(
                 message: format!("`{name}`: unknown armour `{armour}`"),
             })
     };
-    let weapon_kind = |name: &str, weapon: &Option<String>| -> Result<_, DataError> {
+    let weapon_kind = |file: &str, name: &str, weapon: &Option<String>| -> Result<_, DataError> {
         let Some(weapon) = weapon else {
             return Ok(None);
         };
@@ -338,8 +341,8 @@ pub fn to_rules(
             .and_then(|i| u16::try_from(i).ok())
             .map(|i| Some(WeaponKind(i)))
             .ok_or_else(|| DataError::Value {
-                file: UNITS_FILE.into(),
-                message: format!("unit `{name}`: unknown weapon `{weapon}`"),
+                file: file.into(),
+                message: format!("`{name}`: unknown weapon `{weapon}`"),
             })
     };
     let recipe = |file: &str, name: &str, build: &Option<BuildDef>| -> Result<_, DataError> {
@@ -383,7 +386,7 @@ pub fn to_rules(
                 recipe: recipe(UNITS_FILE, &def.name, &def.build)?,
                 health: def.health,
                 armour: armour(UNITS_FILE, &def.name, &def.armour)?,
-                weapon: weapon_kind(&def.name, &def.weapon)?,
+                weapon: weapon_kind(UNITS_FILE, &def.name, &def.weapon)?,
                 sight: def.sight,
             })
         })
@@ -433,6 +436,7 @@ pub fn to_rules(
                     health: def.health,
                     armour: armour(BUILDINGS_FILE, &def.name, &def.armour)?,
                     sight: def.sight,
+                    weapon: weapon_kind(BUILDINGS_FILE, &def.name, &def.weapon)?,
                 })
             })
             .collect::<Result<Vec<_>, DataError>>()?,
@@ -688,7 +692,19 @@ mod tests {
             assert_eq!(def.power, ty.power);
             assert_eq!(def.health, ty.health);
             assert_eq!(weapons.armours[usize::from(ty.armour.0)], def.armour);
+            let weapon = ty.weapon.map(|w| rules.weapon(w).unwrap().name.clone());
+            assert_eq!(weapon, def.weapon, "{}", def.name);
         }
+        // The gun turret is armed, uses power and outranges the tank.
+        let turret = rules.building_kind("gun_turret").unwrap();
+        let range = |w: &WeaponType| w.range;
+        assert!(power("gun_turret") < 0);
+        assert!(
+            rules.building_weapon(turret).map(range)
+                > rules
+                    .unit_weapon(rules.unit_kind("tank").unwrap())
+                    .map(range)
+        );
         // Combat: the tank fires the cannon; the harvester is unarmed; everything has health.
         for (def, ty) in units.units.iter().zip(&rules.units) {
             assert_eq!(def.health, ty.health);

@@ -9,8 +9,11 @@
 //!
 //! Each type has a silhouette of its own, readable from above at a few pixels: the yard a
 //! tower crane over a long hall, the refinery a row of round silos, the power plant a big
-//! cooling tower, the factory a saw-tooth roof. The large roofs are in team colour. Unknown
-//! types get a plain block. Fronts (doors, bays) face south, toward the default camera.
+//! cooling tower, the factory a saw-tooth roof, the gun turret a squat armoured drum with a
+//! long barrel. The large roofs are in team colour. Unknown types get a plain block.
+//!
+//! An armed building has a fourth part, [`PartName::Turret`]: the gun housing and barrel,
+//! which turns to its aim like a tank's turret (see `buildings.rs`). It faces -Z at yaw 0. Fronts (doors, bays) face south, toward the default camera.
 //! The origin is the ground point under the footprint's centre; one world unit is one tile,
 //! +X east, +Z south.
 
@@ -49,17 +52,24 @@ pub fn blueprint(name: &str, width: i32, height: i32) -> Blueprint {
         Shading::Flat,
     );
     let mut body = MeshBuilder::new();
+    let mut turret = None;
     match name {
         "construction_yard" => yard(&mut base, &mut body, w, d),
         "refinery" => refinery(&mut base, &mut body, w, d),
         "power_plant" => power_plant(&mut body, w, d),
         "factory" => factory(&mut base, &mut body, w, d),
+        "gun_turret" => turret = Some(gun_turret(&mut body, w, d)),
         _ => {
             block(&mut body, Vec3::ZERO, Vec2::new(w, d) - 2.0 * INSET, 0.6);
         }
     }
     let body = body.build();
     let top = body.bounds().map_or(0.5, |(_, hi)| hi.y).min(SCAFFOLD_MAX);
+    let turret = turret.map(|(mount, meshes)| PartBlueprint {
+        name: PartName::Turret,
+        mount,
+        meshes: meshes.build(),
+    });
     Blueprint {
         parts: vec![
             PartBlueprint {
@@ -77,8 +87,92 @@ pub fn blueprint(name: &str, width: i32, height: i32) -> Blueprint {
                 mount: Transform::IDENTITY,
                 meshes: scaffold(w, d, top),
             },
-        ],
+        ]
+        .into_iter()
+        .chain(turret)
+        .collect(),
     }
+}
+
+/// Height of a gun turret's drum above the slab; its turret part is mounted on top.
+const DRUM: f32 = 0.24;
+
+/// A gun turret: a squat eight-sided armoured drum with a team band and a darker foot.
+/// Returns the mount (on top of the drum) and meshes of its turning part: a low armoured
+/// housing, team-coloured on top, with a long barrel and a muzzle brake toward -Z, at the
+/// height shells fly at.
+fn gun_turret(m: &mut MeshBuilder, w: f32, d: f32) -> (Transform, MeshBuilder) {
+    let r = w.min(d) * 0.4;
+    m.prism(
+        at(0.0, SLAB, 0.0),
+        8,
+        r + 0.03,
+        r + 0.03,
+        0.05,
+        DARK,
+        Shading::Flat,
+    );
+    m.prism(
+        at(0.0, SLAB, 0.0),
+        8,
+        r,
+        r * 0.86,
+        DRUM,
+        WALL_DARK,
+        Shading::Flat,
+    );
+    m.prism(
+        at(0.0, SLAB + DRUM * 0.55, 0.0),
+        8,
+        r * 0.925,
+        r * 0.9,
+        0.06,
+        Paint::TEAM,
+        Shading::Flat,
+    );
+    // Firing slits round the drum.
+    for i in 0..4 {
+        #[expect(clippy::cast_precision_loss, reason = "four slits")]
+        let a = std::f32::consts::FRAC_PI_4 + i as f32 * std::f32::consts::FRAC_PI_2;
+        let (x, z) = (a.sin() * r * 0.9, a.cos() * r * 0.9);
+        m.cuboid(
+            at(x, SLAB + DRUM * 0.3, z).with_rotation(Quat::from_rotation_y(a)),
+            Vec3::new(0.12, 0.03, 0.04),
+            DARK,
+        );
+    }
+
+    let mut t = MeshBuilder::new();
+    t.prism(
+        at(0.0, 0.0, 0.0),
+        8,
+        r * 0.78,
+        r * 0.7,
+        0.05,
+        METAL,
+        Shading::Flat,
+    );
+    t.bevel_box(
+        at(0.0, 0.1, 0.03),
+        Vec3::new(0.34, 0.11, 0.38),
+        0.035,
+        WALL,
+        Shading::Flat,
+    );
+    t.bevel_box(
+        at(0.0, 0.16, 0.05),
+        Vec3::new(0.26, 0.03, 0.26),
+        0.01,
+        Paint::TEAM,
+        Shading::Flat,
+    );
+    // Barrel along -Z (local +Y turned forward), with a sleeve and a muzzle brake.
+    let forward = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+    let gun = |z: f32| Transform::from_xyz(0.0, 0.1, z).with_rotation(forward);
+    t.cylinder(gun(-0.14), 8, 0.05, 0.12, DARK);
+    t.cylinder(gun(-0.2), 8, 0.03, 0.42, METAL);
+    t.cylinder(gun(-0.6), 8, 0.042, 0.07, DARK);
+    (at(0.0, SLAB + DRUM, 0.0), t)
 }
 
 /// A walled block of `size` (x, z) and wall `height` on the slab at `centre`, with a

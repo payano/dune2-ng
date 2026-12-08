@@ -13,7 +13,10 @@
 //! different ticks), in this order:
 //! - **Build**: places a ready building at the free site nearest its base, preferring sites
 //!   that keep a lane of one tile around every building ([`Ai::find_site`]); cancels it if
-//!   there is none. With nothing queued at its builder, queues the next building of
+//!   there is none. An armed building (a gun turret) goes instead by the refinery, else the
+//!   building-maker (the yard), with the fewest armed buildings of its own within
+//!   [`GUARD_RADIUS`] tiles, refineries first on a tie: at the free site nearest the point
+//!   [`GUARD_OFFSET`] tiles from its middle toward the map centre ([`Ai::guard_site`]). With nothing queued at its builder, queues the next building of
 //!   [`AiConfig::build_order`] it lacks (lost ones are rebuilt), or a power plant first when
 //!   that building would leave it short of power; once the order is complete, only power
 //!   plants, when short.
@@ -97,6 +100,14 @@ const POCKET: u32 = 8;
 
 /// How far around its ideal point a rally point is sought, in tiles.
 const RALLY_SEARCH: i32 = 10;
+
+/// Armed buildings within this many tiles of a refinery or yard's middle guard it
+/// ([`Ai::guard_site`]).
+pub const GUARD_RADIUS: i32 = 6;
+
+/// How far from the middle of the building it guards, toward the map centre, an armed
+/// building is sought, in tiles ([`Ai::guard_site`]).
+pub const GUARD_OFFSET: i32 = 3;
 
 /// A wave's goal moves this many tiles before the wave is sent to the new one.
 const REGOAL_TILES: i32 = 3;
@@ -209,7 +220,12 @@ impl Ai {
         for producer in self.own_buildings(world) {
             if let Some(kind) = producer.production.ready_building(rules) {
                 let item = Item::Building(kind);
-                out.push(match self.find_site(world, kind, home) {
+                let site = if rules.building_weapon(kind).is_some() {
+                    self.guard_site(world, kind, home)
+                } else {
+                    self.find_site(world, kind, home)
+                };
+                out.push(match site {
                     Some(origin) => Command::PlaceBuilding {
                         owner: me,
                         kind,
@@ -278,7 +294,7 @@ impl Ai {
     /// that pass [`World::can_place`]: the one whose footprint centre is nearest `home` (ties
     /// to the lower row, then column) that leaves a free tile between it and every other
     /// building and cuts no ground near the base off from the rest of the map (pockets under
-    /// [`POCKET`] tiles aside); else the nearest that cuts nothing off; else the one that cuts
+    /// [`POCKET`] tiles aside) nor splits the open ground around it (a one-tile neck); else the nearest that cuts nothing off; else the one that cuts
     /// least off. Rock is scarce on some maps.
     #[must_use]
     pub fn find_site(
@@ -315,6 +331,14 @@ impl Ai {
                 area.outside(Some((origin, (w, h)))) + area.covered(origin, (w, h)),
             );
             let split = if cut < POCKET { 0 } else { cut };
+            // Splitting the ground around it is as bad as cutting off the whole square.
+            let split = if area.ring_groups(origin, (w, h), true)
+                > area.ring_groups(origin, (w, h), false)
+            {
+                split.max(area.open.len().try_into().unwrap_or(u32::MAX))
+            } else {
+                split
+            };
             if lane && split == 0 {
                 return Some(origin);
             }
@@ -323,6 +347,48 @@ impl Ai {
             }
         }
         fallback.map(|(_, origin)| origin)
+    }
+
+    /// Where to put an armed `kind` building (see the module docs): by the refinery, else the
+    /// building that makes buildings, with the fewest of the player's armed buildings within
+    /// [`GUARD_RADIUS`] of its middle (refineries first, then by id), at the site
+    /// [`Ai::find_site`] picks around the point [`GUARD_OFFSET`] tiles from that middle toward
+    /// the map centre; else around `home`.
+    #[must_use]
+    pub fn guard_site(
+        &self,
+        world: &World,
+        kind: BuildingKind,
+        home: (i32, i32),
+    ) -> Option<(i32, i32)> {
+        let rules = world.rules();
+        let armed: Vec<(i32, i32)> = self
+            .own_buildings(world)
+            .filter(|b| rules.building_weapon(b.kind).is_some())
+            .map(centre)
+            .collect();
+        let refinery = |b: &&Building| rules.building(b.kind).is_some_and(|t| t.refinery);
+        let builder = |b: &&Building| {
+            (rules.made_at(b.kind).iter()).any(|item| matches!(item, Item::Building(_)))
+        };
+        let guards = |b: &Building| {
+            let r2 = GUARD_RADIUS * GUARD_RADIUS;
+            armed.iter().filter(|&&t| dist2(t, centre(b)) <= r2).count()
+        };
+        let guarded = (self.own_buildings(world).filter(refinery))
+            .chain(self.own_buildings(world).filter(builder))
+            .enumerate()
+            .min_by_key(|&(rank, b)| (guards(b), rank))
+            .map(|(_, b)| centre(b));
+        let point = guarded.map(|(x, y)| {
+            let map = world.map();
+            let (dx, dy) = (map.width() / 2 - x, map.height() / 2 - y);
+            let len = isqrt(dx * dx + dy * dy).max(1);
+            (x + dx * GUARD_OFFSET / len, y + dy * GUARD_OFFSET / len)
+        });
+        point
+            .and_then(|point| self.find_site(world, kind, point))
+            .or_else(|| self.find_site(world, kind, home))
     }
 
     /// Queues a unit at each idle unit producer (one that makes no buildings: those are
@@ -634,6 +700,50 @@ impl Area {
         count
     }
 
+    /// Into how many groups the open tiles around the footprint `(origin, size)` (touching it
+    /// at an edge or corner, inside the square) fall, joined by edges through open tiles of
+    /// the square, with the footprint itself closed if `closed`. More groups once closed than
+    /// open means the building would split the ground around it, even where every part still
+    /// reaches the square's edge (a one-tile neck between a base and its ore).
+    fn ring_groups(&self, (ox, oy): (i32, i32), (w, h): (i32, i32), closed: bool) -> u32 {
+        let side = self.side;
+        let inside = |i: i32, j: i32| (0..side).contains(&i) && (0..side).contains(&j);
+        let mut open = self.open.clone();
+        if closed {
+            for y in oy..oy + h {
+                for x in ox..ox + w {
+                    let (i, j) = (x - self.x0, y - self.y0);
+                    if inside(i, j) {
+                        open[index(i, j, side)] = false;
+                    }
+                }
+            }
+        }
+        let ring = ((oy - 1)..=(oy + h))
+            .flat_map(|y| ((ox - 1)..=(ox + w)).map(move |x| (x, y)))
+            .filter(|&(x, y)| !(ox..ox + w).contains(&x) || !(oy..oy + h).contains(&y));
+        let mut groups = 0;
+        let mut stack = Vec::new();
+        for (x, y) in ring {
+            let (i, j) = (x - self.x0, y - self.y0);
+            if !inside(i, j) || !open[index(i, j, side)] {
+                continue;
+            }
+            groups += 1;
+            open[index(i, j, side)] = false;
+            stack.push((i, j));
+            while let Some((i, j)) = stack.pop() {
+                for (ni, nj) in [(i - 1, j), (i + 1, j), (i, j - 1), (i, j + 1)] {
+                    if inside(ni, nj) && open[index(ni, nj, side)] {
+                        open[index(ni, nj, side)] = false;
+                        stack.push((ni, nj));
+                    }
+                }
+            }
+        }
+        groups
+    }
+
     /// How many of the footprint's tiles are open.
     fn covered(&self, (ox, oy): (i32, i32), (w, h): (i32, i32)) -> u32 {
         let mut n = 0;
@@ -871,6 +981,69 @@ mod tests {
         let kinds: Vec<_> = world.buildings().iter().map(|b| b.kind).collect();
         assert_eq!(kinds, [YARD, REFINERY, REFINERY, POST, REFINERY]);
         assert!(!world.power(P0).is_short());
+    }
+
+    #[test]
+    fn armed_buildings_guard_the_refinery_then_the_yard() {
+        // The test rules plus a 1×1 turret (kind 4) made at the yard, using 5 power.
+        let mut rules = rules();
+        let turret = BuildingKind(4);
+        rules.buildings.push(BuildingType {
+            name: "turret".to_string(),
+            power: -5,
+            weapon: Some(crate::rules::WeaponKind(0)),
+            ..rules.buildings[usize::from(POST.0)].clone()
+        });
+        let mut world = World::new(rules, rock_map(40, 40), 1);
+        world.spawn_building(P0, YARD, (4, 4)).expect("rock");
+        // Ten tiles east of the yard: its guards do not count for the yard.
+        world.spawn_building(P0, REFINERY, (14, 4)).expect("rock");
+        world.set_credits(P0, 100_000);
+        let mut ai = Ai::new(P0, config(&[turret, turret, turret]));
+        for _ in 0..400 {
+            let commands = ai.think(&world);
+            world.step(&commands);
+        }
+        let turrets: Vec<(i32, i32)> = (world.buildings().iter())
+            .filter(|b| b.kind == turret)
+            .map(|b| b.origin)
+            .collect();
+        assert_eq!(turrets.len(), 3, "{:?}", world.buildings());
+        let near = |t: (i32, i32), c: (i32, i32)| dist2(t, c) <= GUARD_RADIUS * GUARD_RADIUS;
+        let (yard, refinery) = ((5, 5), (15, 5));
+        // First the refinery, then the yard, then the refinery again (a tie, refinery first);
+        // each on the side toward the map centre (20, 20).
+        assert!(
+            near(turrets[0], refinery) && !near(turrets[0], yard),
+            "{turrets:?}"
+        );
+        assert!(
+            near(turrets[1], yard) && !near(turrets[1], refinery),
+            "{turrets:?}"
+        );
+        assert!(near(turrets[2], refinery), "{turrets:?}");
+        assert!(
+            turrets[0].1 > 5 && turrets[1].0 > 5 && turrets[1].1 > 5,
+            "{turrets:?}"
+        );
+    }
+
+    #[test]
+    fn sites_never_close_a_one_tile_neck() {
+        // A mountain wall at x = 10 with one gap at (10, 5), beside the yard: both sides
+        // still reach the edge of the search square, but a post in the gap would part them.
+        let mut map = rock_map(40, 40);
+        for y in (0..40).filter(|&y| y != 5) {
+            map.set_terrain(10, y, Terrain::Mountain);
+        }
+        let mut world = World::new(rules(), map, 1);
+        world.spawn_building(P0, YARD, (6, 4)).expect("rock");
+        let ai = Ai::new(P0, config(&[]));
+        let site = ai.find_site(&world, POST, (10, 5)).expect("room");
+        assert_ne!(site, (10, 5));
+        world.spawn_building(P0, POST, site).expect("valid");
+        let pathfinder = crate::path::Pathfinder::new(world.map());
+        assert_eq!(pathfinder.region(5, 20), pathfinder.region(20, 20));
     }
 
     #[test]

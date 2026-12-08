@@ -12,7 +12,7 @@
 //                  or saw one in reach): they pick ore away from it meanwhile.
 //   armours:     armour type names. Units and buildings name one in `armour`.
 //   weapons:
-//     name:             identifier units name in `weapon`.
+//     name:             identifier units and buildings name in `weapon`.
 //     damage:           hit points a hit takes before armour.
 //     range:            tiles, from the shooter to a unit's centre or the nearest edge of a
 //                       building.
@@ -33,6 +33,15 @@
             range: "5",
             reload: "1.5",
             projectile_speed: "14",
+            versus: {"light": 100, "heavy": 75, "structure": 50},
+        ),
+        (
+            // Gun turrets: outranges the tank's cannon by a tile and hits harder.
+            name: "turret_cannon",
+            damage: 50,
+            range: "6",
+            reload: "1.5",
+            projectile_speed: "16",
             versus: {"light": 100, "heavy": 75, "structure": 50},
         ),
     ],
