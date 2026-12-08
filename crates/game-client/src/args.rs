@@ -62,6 +62,9 @@ pub struct View {
     /// Screenshot mode only: run the simulation this many ticks (no orders) before the first
     /// frame, to show the game some time after the start.
     pub ticks: Option<u64>,
+    /// Screenshot mode only: players who play by the computer opponent's rules while `ticks`
+    /// run (the rest stay idle).
+    pub ai: Vec<u8>,
     /// Screenshot mode only: unit and building type names to queue for player 0 at the start
     /// (each at its first producer that makes it), before `ticks` run.
     pub produce: Option<Vec<String>>,
@@ -115,6 +118,8 @@ pub enum ArgError {
     OrderWithoutSelect,
     InvalidTicks(String),
     TicksWithoutScreenshot,
+    InvalidAi(String),
+    AiWithoutTicks,
     InvalidProduce(String),
     ProduceWithoutScreenshot,
     InvalidRally(String),
@@ -203,6 +208,11 @@ impl fmt::Display for ArgError {
                 write!(f, "--ticks must be a non-negative integer, got '{value}'")
             }
             Self::TicksWithoutScreenshot => write!(f, "--ticks only applies to --screenshot"),
+            Self::InvalidAi(value) => write!(
+                f,
+                "--ai must be player numbers separated by commas like 0 or 0,1, got '{value}'"
+            ),
+            Self::AiWithoutTicks => write!(f, "--ai needs --ticks"),
             Self::InvalidProduce(value) => write!(
                 f,
                 "--produce must be type names separated by commas like power_plant,tank, got '{value}'"
@@ -255,6 +265,9 @@ Options:
                         player 0 may build there, red if not
   --ticks <N>           With --screenshot: run the simulation N ticks (20 per second of
                         game time, no orders) before rendering
+  --ai <P,...>          With --ticks: these players play as computer opponents while the
+                        ticks run (for example --ai 1 --ticks 12000 plays a game against
+                        an idle player 0 to its end)
   --produce <NAME,...>  With --screenshot: queue these units and buildings for player 0 at
                         the start, before --ticks run
   --rally <X,Y>         With --screenshot: set the rally point of player 0's first producer
@@ -391,6 +404,17 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
                     .ok_or_else(|| ArgError::InvalidTicks(raw.to_string_lossy().into_owned()))?;
                 set_once(&mut view.ticks, ticks, FLAG)?;
             }
+            Some("--ai") => {
+                const FLAG: &str = "--ai";
+                if !view.ai.is_empty() {
+                    return Err(ArgError::Repeated(FLAG));
+                }
+                let raw = value(&mut args, FLAG)?;
+                view.ai = raw
+                    .to_str()
+                    .and_then(|s| s.split(',').map(|p| p.parse::<u8>().ok()).collect())
+                    .ok_or_else(|| ArgError::InvalidAi(raw.to_string_lossy().into_owned()))?;
+            }
             Some("--produce") => {
                 const FLAG: &str = "--produce";
                 let raw = value(&mut args, FLAG)?;
@@ -463,6 +487,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
     }
     if view.ticks.is_some() && screenshot.is_none() {
         return Err(ArgError::TicksWithoutScreenshot);
+    }
+    if !view.ai.is_empty() && view.ticks.is_none() {
+        return Err(ArgError::AiWithoutTicks);
     }
     if view.produce.is_some() && screenshot.is_none() {
         return Err(ArgError::ProduceWithoutScreenshot);
@@ -839,6 +866,7 @@ mod tests {
             select: None,
             ghost: None,
             ticks: None,
+            ai: Vec::new(),
             produce: None,
             rally: None,
             ping: None,
@@ -1088,6 +1116,43 @@ mod tests {
         assert_eq!(
             parse_strs(&["--ticks", "5"]),
             Err(ArgError::TicksWithoutScreenshot)
+        );
+    }
+
+    #[test]
+    fn ai_players_play_while_the_ticks_run() {
+        let Mode::Screenshot { view, .. } =
+            run(&["--screenshot", "a.png", "--ticks", "9", "--ai", "1,0"])
+        else {
+            panic!("screenshot mode");
+        };
+        assert_eq!(view.ai, [1, 0]);
+        for bad in ["", "1,", "x", "256", "-1"] {
+            let result = parse_strs(&["--screenshot", "a.png", "--ticks", "9", "--ai", bad]);
+            assert!(
+                matches!(
+                    result,
+                    Err(ArgError::InvalidAi(_) | ArgError::MissingValue(_))
+                ),
+                "--ai {bad}: {result:?}"
+            );
+        }
+        assert_eq!(
+            parse_strs(&["--screenshot", "a.png", "--ai", "1"]),
+            Err(ArgError::AiWithoutTicks)
+        );
+        assert_eq!(
+            parse_strs(&[
+                "--screenshot",
+                "a.png",
+                "--ticks",
+                "9",
+                "--ai",
+                "1",
+                "--ai",
+                "0"
+            ]),
+            Err(ArgError::Repeated("--ai"))
         );
     }
 

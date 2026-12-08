@@ -9,6 +9,7 @@
 //! - Pings ([`pings`]): a marker on the map and the minimap for a few seconds. Ctrl+click on
 //!   the ground or the minimap, or G with the cursor on the ground; Space jumps the camera to
 //!   the latest.
+//! - The end screen ([`end_screen`]): victory, defeat or draw, over the dimmed map.
 //!
 //! # The map does not see clicks on the interface
 //! Every interface panel carries [`HudBlock`]. While the cursor is over one ([`HudHover`]), the
@@ -16,6 +17,7 @@
 //! buttons' presses, so placement and selection, which run after, never see them; the wheel
 //! does not zoom the camera either.
 
+pub mod end_screen;
 pub mod minimap;
 pub mod pings;
 pub mod selection_panel;
@@ -46,6 +48,7 @@ impl Plugin for HudPlugin {
                 minimap::MinimapPlugin,
                 selection_panel::SelectionPanelPlugin,
                 pings::PingsPlugin,
+                end_screen::EndScreenPlugin,
             ));
     }
 }

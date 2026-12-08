@@ -186,8 +186,14 @@ pub fn build(mode: Mode, rules: game_core::Rules, ai: &game_core::AiConfig) -> R
         }]);
     }
     let mut start_events = Vec::new();
+    let mut ais: Vec<_> = view
+        .ai
+        .iter()
+        .map(|&p| game_core::Ai::new(game_core::PlayerId(p), ai.clone()))
+        .collect();
     for _ in 0..view.ticks.unwrap_or(0) {
-        world.step(&[]);
+        let commands: Vec<_> = ais.iter_mut().flat_map(|a| a.think(&world)).collect();
+        world.step(&commands);
         let tick = world.tick() - 1;
         start_events.extend(world.events().iter().map(|e| (tick, e.clone())));
     }

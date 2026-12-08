@@ -55,7 +55,7 @@ fn think(sim: Res<Sim>, mut ais: ResMut<AiPlayers>, mut pending: ResMut<PendingC
 mod tests {
     use super::*;
     use crate::scenario;
-    use game_core::{Command, World};
+    use game_core::{Command, Outcome, World};
 
     fn shipped() -> (game_core::Rules, AiConfig) {
         let rules = game_data::load_shipped_rules().expect("shipped data");
@@ -63,13 +63,8 @@ mod tests {
         (rules, ai)
     }
 
-    /// Whether `player` still owns a building.
-    fn standing(world: &World, player: PlayerId) -> bool {
-        world.buildings().iter().any(|b| b.owner == player)
-    }
-
     /// Runs `world` with `ais` (and `extra` commands per tick for the others) for up to
-    /// `ticks`, stopping once a player has no buildings left; returns the ticks run.
+    /// `ticks`, stopping once the game has an outcome; returns the ticks run.
     fn play(
         world: &mut World,
         ais: &mut [Ai],
@@ -82,7 +77,7 @@ mod tests {
                 commands.extend(ai.think(world));
             }
             world.step(&commands);
-            if (0..PLAYERS).any(|p| !standing(world, PlayerId(p))) {
+            if world.outcome().is_some() {
                 return t + 1;
             }
         }
@@ -149,12 +144,12 @@ mod tests {
                 ais[0].waves(),
                 summary(&world)
             );
-            assert!(
-                !standing(&world, LOCAL_PLAYER),
+            assert_eq!(
+                world.outcome(),
+                Some(Outcome::Won(PlayerId(1))),
                 "seed {seed:#x}: {}",
                 summary(&world)
             );
-            assert!(standing(&world, PlayerId(1)));
         }
     }
 }

@@ -15,8 +15,8 @@ use std::collections::BTreeMap;
 
 use game_core::{
     ArmourKind, BuildingId, BuildingKind, BuildingType, Command, Event, Fx, FxVec, HarvesterStats,
-    Item, Job, Map, MapGenParams, Order, PlayerId, Recipe, Rng, Rules, Sight, Target, Unit, UnitId,
-    UnitKind, UnitType, WeaponKind, WeaponType, World, WreckId, mapgen,
+    Item, Job, Map, MapGenParams, Order, PlayerId, Recipe, Rng, Rules, Sight, Standing, Target,
+    Unit, UnitId, UnitKind, UnitType, WeaponKind, WeaponType, World, WreckId, mapgen,
 };
 
 /// More ticks than the 1000 the backlog asks for: 100 s of game time.
@@ -484,7 +484,7 @@ fn the_script_exercises_the_rules() {
     let (mut queued, mut queue_started, mut harvest_orders, mut unload_orders) = (0, 0, 0, 0);
     let (mut produced, mut shots, mut hits, mut units_lost, mut buildings_lost) = (0, 0, 0, 0, 0);
     let (mut attacks, mut attack_moves, mut guards, mut chasing) = (0, 0, 0, 0);
-    let (mut wrecks_cleared, mut wrecks_left) = (0, 0);
+    let (mut wrecks_cleared, mut wrecks_left, mut defeats) = (0, 0, 0);
     for player in 0..PLAYERS {
         assert!(world.power(PlayerId(player)).is_short(), "starts short");
     }
@@ -580,6 +580,10 @@ fn the_script_exercises_the_rules() {
                 } => {
                     building_events.push(building);
                     new_wrecks.push(wreck.expect("buildings leave ruins"));
+                }
+                Event::PlayerDefeated { player } => {
+                    assert!(matches!(world.standing(player), Standing::Defeated { .. }));
+                    defeats += 1;
                 }
             }
         }
@@ -746,6 +750,12 @@ fn the_script_exercises_the_rules() {
         world.wrecks().len()
     );
     assert!(attacks > 10, "{attacks} attack orders started");
+    // Both bases are still in the fight at the end.
+    assert_eq!(defeats, 0);
+    assert_eq!(world.outcome(), None);
+    for player in 0..PLAYERS {
+        assert_eq!(world.standing(PlayerId(player)), Standing::Playing);
+    }
     // Each player has explored more than it sees now, and not the whole map.
     for player in 0..PLAYERS {
         let vision = world.vision(PlayerId(player)).expect("owns things");
@@ -842,8 +852,8 @@ fn checksum_trace_matches_frozen_value() {
     assert_eq!(trace.len(), TICKS);
     assert_eq!(
         trace.last().copied(),
-        Some(0xae42_c8a5_300b_0ebd),
+        Some(0x3105_39b9_83c9_b101),
         "final checksum"
     );
-    assert_eq!(fold(&trace), 0x3eff_e3e2_96e3_4b73, "trace");
+    assert_eq!(fold(&trace), 0xd688_c812_a3ef_8724, "trace");
 }

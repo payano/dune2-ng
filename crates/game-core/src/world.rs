@@ -12,6 +12,7 @@ use crate::destruction::{Event, Wreck, Wrecked};
 use crate::economy::{self, Harvest, Job};
 use crate::fx::{Fx, FxVec};
 use crate::map::Map;
+use crate::outcome::Standing;
 use crate::path::{self, Pathfinder};
 use crate::power::Power;
 use crate::production::{self, Item, Production, QUEUE_LIMIT};
@@ -130,6 +131,9 @@ pub struct World {
     pub(crate) visions: Vec<Vision>,
     /// Ground heights and sight shapes for line of sight; fixed, derived from rules and map.
     pub(crate) sighting: Sighting,
+    /// Who is in the game and who has lost, indexed by [`PlayerId`] (see
+    /// [`outcome`](crate::outcome)); grows when a player beyond it joins at setup.
+    pub(crate) standings: Vec<Standing>,
 }
 
 impl World {
@@ -165,6 +169,7 @@ impl World {
             wrecks: Vec::new(),
             next_wreck_id: 0,
             events: Vec::new(),
+            standings: Vec::new(),
         }
     }
 
@@ -192,6 +197,7 @@ impl World {
             "spawn_unit with unknown kind {kind:?}"
         );
         let id = self.add_unit(owner, kind, pos);
+        self.join(owner);
         self.update_vision();
         id
     }
@@ -279,6 +285,9 @@ impl World {
             "spawn_building is for setup before the first step"
         );
         let placed = self.place(owner, kind, origin, false);
+        if placed.is_ok() {
+            self.join(owner);
+        }
         self.update_vision();
         placed
     }
@@ -533,6 +542,7 @@ impl World {
         }
         self.run_projectiles();
         self.remove_dead();
+        self.check_defeats();
         self.update_vision();
         self.tick += 1;
     }
@@ -585,6 +595,9 @@ impl World {
     ///     padded with zeros), then its remembered buildings: the count (`u64`) and each one's
     ///     id (`u32`), owner (`u8`), kind (`u16`), origin x and y and width and height
     ///     (`i32`). What is visible now follows from the state above.
+    /// 11. The standings: the number of entries (`u64`), then each player's by id: a `u8` tag
+    ///     (absent 0, playing 1, defeated 2), followed for a defeated player by the tick
+    ///     (`u64`).
     ///
     /// The last step's [`World::events`] are output, not state, and are not included.
     ///
@@ -661,6 +674,17 @@ impl World {
                 hash.i32(r.origin.1);
                 hash.i32(r.size.0);
                 hash.i32(r.size.1);
+            }
+        }
+        hash.u64(self.standings.len() as u64);
+        for standing in &self.standings {
+            match *standing {
+                Standing::Absent => hash.u8(0),
+                Standing::Playing => hash.u8(1),
+                Standing::Defeated { tick } => {
+                    hash.u8(2);
+                    hash.u64(tick);
+                }
             }
         }
         hash.finish()
@@ -2482,7 +2506,7 @@ mod tests {
                 expires: 90,
             }]
         );
-        assert_eq!(world.checksum(), 0xace5_505c_3301_092e);
+        assert_eq!(world.checksum(), 0xd18a_cd99_1046_5702);
     }
 
     /// Half a tile in raw units.
@@ -2499,7 +2523,7 @@ mod tests {
     fn checksum_changes_when_any_piece_of_state_changes() {
         type Mutation = (&'static str, fn(&mut World));
         let base = small_scenario();
-        let mutations: [Mutation; 96] = [
+        let mutations: [Mutation; 100] = [
             ("health", |w| w.units[0].health -= 1),
             ("cooldown", |w| w.units[0].cooldown += 1),
             ("aim cleared", |w| w.units[0].aim = None),
@@ -2522,6 +2546,14 @@ mod tests {
                 w.units[0].order = Some(Order::Guard(raw_vec(half(), TILE + half())));
             }),
             ("building health", |w| w.buildings[0].health -= 1),
+            ("standing count", |w| w.standings.push(Standing::Absent)),
+            ("standing defeated", |w| {
+                w.standings[0] = Standing::Defeated { tick: 0 };
+            }),
+            ("standing tick", |w| {
+                w.standings[0] = Standing::Defeated { tick: 1 };
+            }),
+            ("standing absent", |w| w.standings[0] = Standing::Absent),
             ("next wreck id", |w| w.next_wreck_id += 1),
             ("wreck count", |w| {
                 w.wrecks.clear();

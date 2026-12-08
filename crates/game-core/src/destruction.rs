@@ -96,6 +96,12 @@ pub enum Event {
         /// The ruin it left, if any.
         wreck: Option<WreckId>,
     },
+    /// A player lost: nothing left that can fight or build (see [`outcome`](crate::outcome)).
+    /// Follows the destructions of the same step.
+    PlayerDefeated {
+        /// Who lost.
+        player: PlayerId,
+    },
 }
 
 /// The centre of the footprint at `origin` of `size`.
@@ -239,7 +245,12 @@ mod tests {
         let mut events = Vec::new();
         for _ in 0..limit {
             world.step(&[]);
-            events.extend_from_slice(world.events());
+            // Defeats are the outcome's (tested there).
+            let destructions = world
+                .events()
+                .iter()
+                .filter(|e| !matches!(e, Event::PlayerDefeated { .. }));
+            events.extend(destructions.cloned());
             if done(world) {
                 break;
             }
@@ -384,6 +395,7 @@ mod tests {
             .map(|e| match e {
                 Event::UnitDestroyed { unit, .. } => (0, unit.0),
                 Event::BuildingDestroyed { building, .. } => (1, building.0),
+                Event::PlayerDefeated { player } => (2, u32::from(player.0)),
             })
             .collect();
         assert_eq!(order, [(0, a.0), (0, b.0), (1, post.0)]);

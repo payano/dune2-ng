@@ -309,6 +309,7 @@ fn explode(
                     }
                 }
             }
+            Event::PlayerDefeated { .. } => {}
         }
     }
 }

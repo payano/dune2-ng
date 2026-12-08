@@ -159,7 +159,10 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   Ctrl+click pings. `selection_panel.rs`: bottom centre, one unit's details (harvester load bar and job) or
   per-type buttons (click keeps that type, Shift+click drops it). `pings.rs`: Ctrl+click on the ground or G
   pings, Space jumps the camera to the latest; a pool of fading ground rings; `--ping` pins one for
-  screenshots. Every panel is a `HudBlock`; `HudHover` says the cursor is over one. Panel input runs in
+  screenshots. `end_screen.rs` (M3-06): Victory, Defeat or Draw over the dimmed map once the game is
+  decided for the local player (defeat shows at once, even while others fight on), with the game time and
+  buttons for a new map (as R), keep watching (hides it until the next map) and quit; the game runs on
+  behind it. Every panel is a `HudBlock`; `HudHover` says the cursor is over one. Panel input runs in
   `HudInput`/`HudPanels` (after picking, before placement and selection); then `consume_clicks` clears the
   mouse presses while over the interface, and the camera ignores the wheel there. Shared colours in `style.rs`.
 - `build_panel.rs`: `BuildPanelPlugin` (M2-07), the HUD's build and production panel, bottom right: one
@@ -351,6 +354,12 @@ Today (`game-core`):
   nothing. Each removal records an `Event` (`UnitDestroyed`, `BuildingDestroyed`, with the wreck's id) in
   `World::events`, which every step empties first: the step's output for the client, not state, so not in the
   checksum.
+- `outcome.rs` (M3-06): win and lose conditions. A player who owns something at setup joins the game
+  (`Standing::Playing`, others `Absent`). After the dead are removed each step, a playing player who owns no
+  building and no armed unit is `Defeated { tick }` (unarmed harvesters alone do not count) and a
+  `PlayerDefeated` event follows the step's destructions. `World::outcome`: `Won(player)` for the last one
+  playing, `Draw` if the rest fell together, `None` while two or more play or only one ever took part; once
+  decided, no one else is defeated. The standings are in the checksum.
 - `vision.rs` (M3-04): fog of war per player. Unit and building types have a `sight` radius in tiles (data
   files). At the end of each step (and after each setup spawn) every player's `Vision` is recomputed: tiles
   seen last step fade to explored, then each unit (from its tile) and building (from its footprint's middle
