@@ -11,6 +11,7 @@ use crate::economy::{self, Harvest, Job};
 use crate::fx::{Fx, FxVec};
 use crate::map::Map;
 use crate::path::{self, Pathfinder};
+use crate::power::Power;
 use crate::production::{self, Item, Production, QUEUE_LIMIT};
 use crate::rng::Rng;
 use crate::rules::{BuildingKind, PlayerId, Rules, UnitKind};
@@ -190,6 +191,12 @@ impl World {
             "set_credits is for setup before the first step"
         );
         *self.credits_mut(player) = credits;
+    }
+
+    /// What `player`'s buildings supply and use in power (see [`power`](crate::power)).
+    #[must_use]
+    pub fn power(&self, player: PlayerId) -> Power {
+        Power::of(&self.rules, &self.buildings, player)
     }
 
     /// `player`'s credits.
@@ -403,7 +410,8 @@ impl World {
     ///    the footprint counts as unreachable (the path ends next to it). `Queue`, `Cancel`
     ///    and `SetRally` change a producer's queue and rally point ([`production`]).
     /// 3. **Production**, in building id order: the first item of each queue advances one
-    ///    tick if its owner can pay the tick's share; a finished unit rolls out and, unless it
+    ///    tick if its owner's power allows it this tick ([`power`](crate::power)) and they
+    ///    can pay the tick's share; a finished unit rolls out and, unless it
     ///    is a harvester, is ordered to the rally point like a `Move` of one unit
     ///    ([`production`]).
     /// 4. **Economy**, in id order: every harvester runs one tick of its loop (see
@@ -648,6 +656,8 @@ impl World {
 
     /// Runs one tick of every producer's queue, in building id order (see [`production`]).
     fn run_production(&mut self) {
+        // Whether each player's production advances this tick, by player id, filled as met.
+        let mut powered: Vec<Option<bool>> = Vec::new();
         for i in 0..self.buildings.len() {
             let building = &self.buildings[i];
             let Some((item, recipe)) = building.production.head(&self.rules) else {
@@ -656,6 +666,17 @@ impl World {
             let owner = building.owner;
             let (progress, spent) = (building.production.progress, building.production.spent);
             if progress < recipe.ticks {
+                let slot = usize::from(owner.0);
+                if powered.len() <= slot {
+                    powered.resize(slot + 1, None);
+                }
+                let advances = *powered[slot].get_or_insert_with(|| {
+                    self.power(owner)
+                        .advances(self.rules.low_power_min_speed, self.tick)
+                });
+                if !advances {
+                    continue;
+                }
                 let share = production::due(recipe, progress, spent);
                 let credits = self.credits_mut(owner);
                 if *credits < share {
@@ -1947,7 +1968,7 @@ mod tests {
                 },
             ]
         );
-        assert_eq!(world.checksum(), 0xfdf4_d046_6a58_f585);
+        assert_eq!(world.checksum(), 0x8ec2_2bb5_f83f_32dc);
     }
 
     /// Gives unit 1 of [`small_scenario`] an empty hold and `job`.

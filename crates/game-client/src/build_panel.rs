@@ -1,11 +1,13 @@
 //! Production panel (M2-07): the local player's queues, until the heads-up interface (M2-09)
 //! replaces it.
 //!
-//! A column in the bottom-right corner: the credits, then one section per producer building
-//! of the local player (construction yard, factory), each with a button per item it makes.
-//! A button shows the item's name, cost and state: how many are queued, the progress of the
-//! one in production (also as a bar), *waiting for money*, or *ready* for a building that
-//! waits to be placed.
+//! A column in the bottom-right corner: the credits and power, then one section per producer
+//! building of the local player (construction yard, factory), each with a button per item it
+//! makes. The power line shows supplied / used, in a warning colour with the production speed
+//! when the player is short (M2-08). A button shows the item's name, cost and state: how many
+//! are queued, the progress of the one in production (also as a bar), *waiting for money*,
+//! *low power*, or *ready* for a building that waits to be placed; an idle building's button
+//! shows the power it supplies or uses.
 //!
 //! - Left click on a button queues one more ([`Command::Queue`]); on a ready building it
 //!   starts placing it (`placement.rs`).
@@ -20,7 +22,7 @@
 use bevy::light::NotShadowCaster;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use game_core::{BuildingId, Command, Item, PlayerId, Production, Rules, World};
+use game_core::{BuildingId, Command, Item, PlayerId, Power, Production, Rules, World};
 
 use crate::picking::{PickingSet, Pointer};
 use crate::placement::{Placement, PlacementInput};
@@ -36,6 +38,7 @@ const BUTTON_ACTIVE: Color = Color::srgba(0.45, 0.38, 0.12, 0.95);
 const BAR: Color = Color::srgb(0.4, 0.85, 1.0);
 const TEXT: Color = Color::srgb(0.92, 0.92, 0.9);
 const DIM: Color = Color::srgb(0.65, 0.65, 0.62);
+const WARN: Color = Color::srgb(1.0, 0.62, 0.2);
 const FLAG: Color = Color::srgb(0.95, 0.85, 0.2);
 const BUTTON_WIDTH: f32 = 132.0;
 /// Item buttons per row.
@@ -57,7 +60,7 @@ impl Plugin for BuildPanelPlugin {
                         .after(PickingSet)
                         .before(PlacementInput),
                     rally_input.in_set(PlacementInput).after(PickingSet),
-                    (refresh_buttons, draw_flags).after(PlacementInput),
+                    (refresh_header, refresh_buttons, draw_flags).after(PlacementInput),
                 ),
             );
     }
@@ -79,6 +82,10 @@ struct PanelRoot;
 /// The credits line.
 #[derive(Component)]
 struct CreditsText;
+
+/// The power line.
+#[derive(Component)]
+struct PowerText;
 
 /// Holds the producer sections; rebuilt when the producers or what they make change.
 #[derive(Component)]
@@ -134,8 +141,34 @@ pub fn item_name(rules: &Rules, item: Item) -> String {
     display_name(name.unwrap_or("?"))
 }
 
-/// What a button shows about `item` in `production`, the queue of a producer of `owner`
-/// who has `credits`.
+/// The power line for `power`, and whether it is a warning: production speed (in percent,
+/// rounded down) is shown while short, with `min_speed` the rules' floor.
+pub fn power_line(power: Power, min_speed: u32) -> (String, bool) {
+    let base = format!("Power {} / {}", power.supplied, power.used);
+    if !power.is_short() {
+        return (base, false);
+    }
+    let (num, den) = power.speed(min_speed);
+    (
+        format!("{base}  LOW: production {}%", num * 100 / den),
+        true,
+    )
+}
+
+/// What an idle building's button says about its power: `+100 power`, `-30 power`, or nothing.
+pub fn power_note(rules: &Rules, item: Item) -> String {
+    match item {
+        Item::Building(kind) => match rules.building(kind).map_or(0, |t| t.power) {
+            0 => String::new(),
+            p if p > 0 => format!("+{p} power"),
+            p => format!("{p} power"),
+        },
+        Item::Unit(_) => String::new(),
+    }
+}
+
+/// What a button shows about `item` in `production`, the queue of a producer of an owner
+/// who has `credits` and is short of power when `low_power`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
     /// Not queued.
@@ -143,17 +176,24 @@ pub enum Status {
     /// `count` queued, none in production.
     Queued { count: usize },
     /// In production, `percent` done, with `count` queued in all (it included); `waiting`
-    /// when the next tick cannot be paid for.
+    /// when the next tick cannot be paid for, `low_power` when its owner is short of power.
     Building {
         count: usize,
         percent: u32,
         waiting: bool,
+        low_power: bool,
     },
     /// A finished building waiting to be placed; `count` queued in all (it included).
     Ready { count: usize },
 }
 
-pub fn status(rules: &Rules, production: &Production, item: Item, credits: u32) -> Status {
+pub fn status(
+    rules: &Rules,
+    production: &Production,
+    item: Item,
+    credits: u32,
+    low_power: bool,
+) -> Status {
     let count = production.queue.iter().filter(|&&i| i == item).count();
     match production.head(rules) {
         Some((head, recipe)) if head == item => {
@@ -166,6 +206,7 @@ pub fn status(rules: &Rules, production: &Production, item: Item, credits: u32) 
                     count,
                     percent: 100,
                     waiting: false,
+                    low_power: false,
                 };
             }
             let percent = production.progress * 100 / recipe.ticks;
@@ -174,6 +215,7 @@ pub fn status(rules: &Rules, production: &Production, item: Item, credits: u32) 
                 count,
                 percent,
                 waiting: credits < due,
+                low_power,
             }
         }
         _ if count > 0 => Status::Queued { count },
@@ -191,13 +233,20 @@ impl Status {
                 count,
                 percent,
                 waiting,
+                low_power,
             } => {
                 let more = if count > 1 {
                     format!("  +{}", count - 1)
                 } else {
                     String::new()
                 };
-                let note = if waiting { " (no credits)" } else { "" };
+                let note = if waiting {
+                    " (no credits)"
+                } else if low_power {
+                    " (low power)"
+                } else {
+                    ""
+                };
                 format!("{percent}%{note}{more}")
             }
             Status::Ready { count } => {
@@ -265,6 +314,15 @@ fn spawn_panel(mut commands: Commands) {
                 Text::new("Credits"),
                 TextFont {
                     font_size: FontSize::Px(17.0),
+                    ..default()
+                },
+                TextColor(TEXT),
+            ),
+            (
+                PowerText,
+                Text::new("Power"),
+                TextFont {
+                    font_size: FontSize::Px(14.0),
                     ..default()
                 },
                 TextColor(TEXT),
@@ -543,31 +601,47 @@ fn rally_input(
     }
 }
 
+/// The credits and power lines, from the world each frame.
+fn refresh_header(
+    sim: Res<Sim>,
+    mut credits: Single<&mut Text, (With<CreditsText>, Without<PowerText>)>,
+    mut power_text: Single<(&mut Text, &mut TextColor), With<PowerText>>,
+) {
+    let world = sim.world();
+    let line = format!("Credits {}", world.credits(LOCAL_PLAYER));
+    if credits.0 != line {
+        credits.0 = line;
+    }
+    let power = world.power(LOCAL_PLAYER);
+    let (line, warn) = power_line(power, world.rules().low_power_min_speed);
+    let (text, colour) = &mut *power_text;
+    if text.0 != line {
+        text.0 = line;
+    }
+    colour.set_if_neq(TextColor(if warn { WARN } else { TEXT }));
+}
+
 /// Texts, bars and colours of the buttons, from the world each frame.
 fn refresh_buttons(
     sim: Res<Sim>,
     rally_mode: Res<RallyMode>,
-    mut credits: Single<&mut Text, (With<CreditsText>, Without<StatusText>)>,
     mut items: Query<
         (&ItemButton, &Hovered, &Children, &mut BackgroundColor),
         Without<RallyButton>,
     >,
     mut rallies: Query<(&RallyButton, &Hovered, &mut BackgroundColor), Without<ItemButton>>,
-    mut texts: Query<&mut Text, (With<StatusText>, Without<CreditsText>)>,
+    mut texts: Query<&mut Text, With<StatusText>>,
     mut bars: Query<&mut Node, With<ProgressBar>>,
 ) {
     let world = sim.world();
     let rules = world.rules();
     let money = world.credits(LOCAL_PLAYER);
-    let line = format!("Credits {money}");
-    if credits.0 != line {
-        credits.0 = line;
-    }
+    let low_power = world.power(LOCAL_PLAYER).is_short();
     for (button, hovered, children, mut background) in &mut items {
         let Some(building) = world.building(button.producer) else {
             continue;
         };
-        let state = status(rules, &building.production, button.item, money);
+        let state = status(rules, &building.production, button.item, money, low_power);
         let colour = match state {
             Status::Ready { .. } => BUTTON_READY,
             _ if hovered.0 => BUTTON_HOVER,
@@ -576,7 +650,10 @@ fn refresh_buttons(
         background.set_if_neq(BackgroundColor(colour));
         for child in children {
             if let Ok(mut text) = texts.get_mut(*child) {
-                let wanted = state.text();
+                let wanted = match state {
+                    Status::Idle => power_note(rules, button.item),
+                    _ => state.text(),
+                };
                 if text.0 != wanted {
                     text.0 = wanted;
                 }
@@ -738,7 +815,7 @@ mod tests {
         let yard = BuildingId(0);
         let production = |w: &World| w.building(yard).unwrap().production.clone();
         assert_eq!(
-            status(&rules, &production(&world), plant, 5000),
+            status(&rules, &production(&world), plant, 5000, false),
             Status::Idle
         );
         let queue = |item| Command::Queue {
@@ -749,28 +826,31 @@ mod tests {
         world.step(&[queue(plant), queue(refinery), queue(plant)]);
         let p = production(&world);
         let ticks = rules.recipe(plant).unwrap().ticks;
-        let in_production = status(&rules, &p, plant, 5000);
+        let in_production = status(&rules, &p, plant, 5000, false);
         assert_eq!(
             in_production,
             Status::Building {
                 count: 2,
                 percent: 100 / ticks,
-                waiting: false
+                waiting: false,
+                low_power: false,
             }
         );
         assert_eq!(in_production.text(), format!("{}%  +1", 100 / ticks));
+        let slowed = status(&rules, &p, plant, 5000, true);
+        assert_eq!(slowed.text(), format!("{}% (low power)  +1", 100 / ticks));
         assert_eq!(
-            status(&rules, &p, refinery, 5000),
+            status(&rules, &p, refinery, 5000, false),
             Status::Queued { count: 1 }
         );
         assert!(matches!(
-            status(&rules, &p, plant, 0),
+            status(&rules, &p, plant, 0, false),
             Status::Building { waiting: true, .. }
         ));
         for _ in 0..ticks {
             world.step(&[]);
         }
-        let ready = status(&rules, &production(&world), plant, 5000);
+        let ready = status(&rules, &production(&world), plant, 5000, false);
         assert_eq!(ready, Status::Ready { count: 2 });
         assert_eq!(ready.text(), "READY  +1");
         assert!((ready.fill() - 1.0).abs() < f32::EPSILON);
@@ -786,5 +866,29 @@ mod tests {
         );
         let tank = Item::Unit(UnitKind(0));
         assert_eq!(left_click(&world, yard, tank), Action::Send(queue(tank)));
+    }
+
+    #[test]
+    fn the_power_line_warns_when_short() {
+        let power = |supplied, used| Power { supplied, used };
+        assert_eq!(
+            power_line(power(20, 20), 25),
+            ("Power 20 / 20".into(), false)
+        );
+        assert_eq!(
+            power_line(power(20, 50), 25),
+            ("Power 20 / 50  LOW: production 40%".into(), true)
+        );
+        assert_eq!(
+            power_line(power(0, 50), 25),
+            ("Power 0 / 50  LOW: production 25%".into(), true)
+        );
+        let world = world();
+        let rules = world.rules();
+        let kind = |name| Item::Building(rules.building_kind(name).unwrap());
+        assert_eq!(power_note(rules, kind("power_plant")), "+100 power");
+        assert_eq!(power_note(rules, kind("factory")), "-30 power");
+        assert_eq!(power_note(rules, Item::Unit(UnitKind(0))), "");
+        assert_eq!(world.power(LOCAL_PLAYER), power(20, 0));
     }
 }

@@ -30,7 +30,8 @@ const FACTORY: BuildingKind = BuildingKind(3);
 /// Test rules, written out here so the frozen values do not depend on the shipped data
 /// files: unit types from a crawl to a little over a tile per tick, one of them a harvester,
 /// all made at the factory; four building types, the 3×2 one a refinery, the 3×2 and 2×2
-/// made at the yard.
+/// made at the yard. Power: the yard supplies 30, the refinery and factory use 20 and 30, so
+/// every player starts short (production at 60%) until they place a 2×2, which supplies 40.
 fn rules() -> Rules {
     let made = |made_at, cost, ticks| {
         Some(Recipe {
@@ -45,11 +46,12 @@ fn rules() -> Rules {
         harvester: None,
         recipe: made(FACTORY, 60 + 20 * sixteenths.unsigned_abs(), 30),
     };
-    let building = |name: &str, width, height, cost| BuildingType {
+    let building = |name: &str, width, height, cost, power| BuildingType {
         name: name.into(),
         width,
         height,
         refinery: false,
+        power,
         recipe: made(YARD, cost, 40),
     };
     Rules {
@@ -72,21 +74,22 @@ fn rules() -> Rules {
         buildings: vec![
             BuildingType {
                 recipe: None,
-                ..building("yard", 3, 3, 0)
+                ..building("yard", 3, 3, 0, 30)
             },
             BuildingType {
                 refinery: true,
-                ..building("refinery", 3, 2, 400)
+                ..building("refinery", 3, 2, 400, -20)
             },
-            building("small", 2, 2, 150),
+            building("small", 2, 2, 150, 40),
             // Only at setup: random sites rarely fit a 3×3, and a ready one would hold up
             // the yard for the rest of the run.
             BuildingType {
                 recipe: None,
-                ..building("factory", 3, 3, 0)
+                ..building("factory", 3, 3, 0, -30)
             },
         ],
         build_distance: 2,
+        low_power_min_speed: 25,
     }
 }
 
@@ -402,7 +405,14 @@ fn the_script_exercises_the_rules() {
     let (mut gathering, mut unloads, mut manual, mut unloaded) = (0, 0, 0, 0);
     let units_at_start = world.units().len();
     let (mut paid_ticks, mut refunds, mut rallied) = (0, 0, 0);
+    let (mut short_ticks, mut powered_up) = (0, 0);
+    for player in 0..PLAYERS {
+        assert!(world.power(PlayerId(player)).is_short(), "starts short");
+    }
     for commands in &log {
+        let short_before: Vec<bool> = (0..PLAYERS)
+            .map(|p| world.power(PlayerId(p)).is_short())
+            .collect();
         let before = world.units().to_vec();
         let buildings_before = world.buildings().len();
         let tried = commands
@@ -416,6 +426,11 @@ fn the_script_exercises_the_rules() {
             .collect();
         let credits_before: Vec<u32> = (0..PLAYERS).map(|p| world.credits(PlayerId(p))).collect();
         world.step(commands);
+        for p in 0..PLAYERS {
+            let short = world.power(PlayerId(p)).is_short();
+            short_ticks += u32::from(short);
+            powered_up += u32::from(short_before[usize::from(p)] && !short);
+        }
         for (b, &(spent, _)) in world.buildings().iter().zip(&producing_before) {
             if b.production.spent > spent {
                 paid_ticks += 1;
@@ -515,6 +530,12 @@ fn the_script_exercises_the_rules() {
     assert!(produced > 30, "{produced} units produced");
     assert!(rallied > 10, "{rallied} units sent to a rally point");
     assert!(refunds > 20, "{refunds} refunds");
+    // Players run short of power for a while and placing a plant ends it.
+    assert!(
+        short_ticks > 100,
+        "{short_ticks} player-ticks short of power"
+    );
+    assert!(powered_up > 0, "nobody placed a plant");
     // Bases grow from ready buildings, and many placements break a rule or have none ready.
     assert!(placed > 2, "{placed} placed");
     assert!(rejected > 100, "{rejected} rejected");
@@ -586,8 +607,8 @@ fn checksum_trace_matches_frozen_value() {
     assert_eq!(trace.len(), TICKS);
     assert_eq!(
         trace.last().copied(),
-        Some(0x025b_4184_1c64_209e),
+        Some(0x03ba_84c1_5100_0748),
         "final checksum"
     );
-    assert_eq!(fold(&trace), 0x7a6d_3769_dd36_6993, "trace");
+    assert_eq!(fold(&trace), 0x8d09_64f0_7a0a_b467, "trace");
 }

@@ -75,6 +75,9 @@ pub struct BuildingType {
     pub height: i32,
     /// Harvesters of the owner unload here.
     pub refinery: bool,
+    /// Power it supplies (positive) or uses (negative) while it stands (see
+    /// [`power`](crate::power)). At most [`Rules::MAX_POWER`] either way.
+    pub power: i32,
     /// Where and for what the building is produced; `None` for buildings only placed at setup.
     pub recipe: Option<Recipe>,
 }
@@ -90,6 +93,10 @@ pub struct Rules {
     /// of gap between the two footprints (Chebyshev); `0` means they must touch, edge or
     /// corner.
     pub build_distance: i32,
+    /// How fast production runs, in percent of full speed, however short of power its owner
+    /// is: production slows to the share of the power use that is supplied, but never below
+    /// this. `0..=100`.
+    pub low_power_min_speed: u32,
 }
 
 /// Why a [`Rules`] table is unusable.
@@ -111,6 +118,10 @@ pub enum RulesError {
     BadHarvester(String),
     /// A recipe with zero ticks, or made at a building kind that does not exist.
     BadRecipe(String),
+    /// A building whose power is beyond [`Rules::MAX_POWER`] either way.
+    BadPower(String),
+    /// `low_power_min_speed` above 100.
+    BadLowPowerSpeed(u32),
 }
 
 impl fmt::Display for RulesError {
@@ -133,6 +144,14 @@ impl fmt::Display for RulesError {
                 f,
                 "`{name}`: production time must be positive and made_at an existing building"
             ),
+            RulesError::BadPower(name) => write!(
+                f,
+                "building `{name}`: power must be within ±{}",
+                Rules::MAX_POWER
+            ),
+            RulesError::BadLowPowerSpeed(pct) => {
+                write!(f, "low_power_min_speed {pct} is more than 100 (percent)")
+            }
             RulesError::BadBuildDistance(d) => write!(
                 f,
                 "build_distance {d} outside 0..={}",
@@ -147,6 +166,8 @@ impl Rules {
     pub const MAX_FOOTPRINT: i32 = 16;
     /// The largest [`Rules::build_distance`].
     pub const MAX_BUILD_DISTANCE: i32 = 32;
+    /// The most power one building supplies or uses.
+    pub const MAX_POWER: i32 = 100_000;
 
     /// Checks the tables for values the simulation cannot work with.
     ///
@@ -187,6 +208,16 @@ impl Rules {
         }
         if !(0..=Self::MAX_BUILD_DISTANCE).contains(&self.build_distance) {
             return Err(RulesError::BadBuildDistance(self.build_distance));
+        }
+        if let Some(b) = self
+            .buildings
+            .iter()
+            .find(|b| b.power.unsigned_abs() > Self::MAX_POWER.unsigned_abs())
+        {
+            return Err(RulesError::BadPower(b.name.clone()));
+        }
+        if self.low_power_min_speed > 100 {
+            return Err(RulesError::BadLowPowerSpeed(self.low_power_min_speed));
         }
         Ok(())
     }
@@ -260,7 +291,8 @@ impl Rules {
     /// `u64`, then UTF-8 bytes), speed (raw `i32`) and harvester stats (`u8` `0` for none, or
     /// `1` followed by capacity, gather and unload rate as `u32`) and recipe; the building
     /// count (`u64`), then per building its name, footprint width and height (`i32`),
-    /// refinery flag (`u8`) and recipe; then `build_distance` (`i32`). A recipe is `u8` `0`
+    /// refinery flag (`u8`), power (`i32`) and recipe; then `build_distance` (`i32`) and
+    /// `low_power_min_speed` (`u32`). A recipe is `u8` `0`
     /// for none, or `1` followed by `made_at` (`u16`), cost and ticks (`u32`).
     #[must_use]
     pub fn hash(&self) -> u64 {
@@ -286,9 +318,11 @@ impl Rules {
             hash.i32(building.width);
             hash.i32(building.height);
             hash.u8(u8::from(building.refinery));
+            hash.i32(building.power);
             hash_recipe(&mut hash, building.recipe);
         }
         hash.i32(self.build_distance);
+        hash.u32(self.low_power_min_speed);
         hash.finish()
     }
 }
@@ -335,7 +369,8 @@ pub(crate) mod tests {
     /// (carries 100 ore, gathers 40/s, unloads 100/s), and three building types (3×3 yard,
     /// 2×2 refinery, 1×1) that may stand at most 2 tiles from their owner's base. The yard
     /// makes everything else: the unit (100 credits, 4 ticks), the harvester (200, 6), the
-    /// refinery (300, 5) and the 1×1 (50, 2).
+    /// refinery (300, 5) and the 1×1 (50, 2). Power: the yard supplies 20, the 2×2 uses 10
+    /// and the 1×1 supplies 30; short of power, production runs at no less than 25%.
     pub(crate) fn rules() -> Rules {
         let at_yard = |cost, ticks| {
             Some(Recipe {
@@ -369,6 +404,7 @@ pub(crate) mod tests {
                     width: 3,
                     height: 3,
                     refinery: false,
+                    power: 20,
                     recipe: None,
                 },
                 BuildingType {
@@ -376,6 +412,7 @@ pub(crate) mod tests {
                     width: 2,
                     height: 2,
                     refinery: true,
+                    power: -10,
                     recipe: at_yard(300, 5),
                 },
                 BuildingType {
@@ -383,10 +420,12 @@ pub(crate) mod tests {
                     width: 1,
                     height: 1,
                     refinery: false,
+                    power: 30,
                     recipe: at_yard(50, 2),
                 },
             ],
             build_distance: 2,
+            low_power_min_speed: 25,
         }
     }
 
@@ -445,6 +484,12 @@ pub(crate) mod tests {
         r.buildings[2].recipe.as_mut().unwrap().made_at = BuildingKind(3);
         assert_eq!(r.validate(), Err(RulesError::BadRecipe("post".into())));
         let mut r = rules();
+        r.buildings[1].power = -Rules::MAX_POWER - 1;
+        assert_eq!(r.validate(), Err(RulesError::BadPower("plant".into())));
+        let mut r = rules();
+        r.low_power_min_speed = 101;
+        assert_eq!(r.validate(), Err(RulesError::BadLowPowerSpeed(101)));
+        let mut r = rules();
         r.units[0].name.clear();
         assert_eq!(r.validate(), Err(RulesError::EmptyName));
     }
@@ -453,7 +498,9 @@ pub(crate) mod tests {
     fn every_value_changes_the_hash() {
         let base = rules().hash();
         assert_eq!(base, rules().hash());
-        let changes: [fn(&mut Rules); 16] = [
+        let changes: [fn(&mut Rules); 18] = [
+            |r| r.buildings[1].power += 1,
+            |r| r.low_power_min_speed += 1,
             |r| r.units[0].recipe = None,
             |r| r.units[0].recipe.as_mut().unwrap().cost += 1,
             |r| r.units[0].recipe.as_mut().unwrap().ticks += 1,

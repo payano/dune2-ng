@@ -31,6 +31,7 @@ pub mod fx;
 pub mod map;
 pub mod mapgen;
 pub mod path;
+pub mod power;
 pub mod production;
 pub mod rng;
 pub mod rules;
@@ -42,6 +43,7 @@ pub use economy::{Harvest, Job};
 pub use fx::{Fx, FxVec};
 pub use map::{Map, Terrain, Tile};
 pub use mapgen::MapGenParams;
+pub use power::Power;
 pub use production::{Item, Production, QUEUE_LIMIT};
 pub use rng::Rng;
 pub use rules::{

@@ -86,6 +86,8 @@ pub struct HarvesterDef {
 pub struct BuildingsFile {
     /// The most tiles of gap between a new building and its owner's nearest building.
     pub build_distance: i32,
+    /// Production speed in percent that a player short of power never drops below.
+    pub low_power_min_speed: u32,
     pub buildings: Vec<BuildingDef>,
 }
 
@@ -100,9 +102,17 @@ pub struct BuildingDef {
     /// Harvesters unload here.
     #[serde(default, skip_serializing_if = "is_false")]
     pub refinery: bool,
+    /// Power supplied (positive) or used (negative) while it stands.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub power: i32,
     /// How it is produced; absent for buildings only placed by a map or mission.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build: Option<BuildDef>,
+}
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's signature")]
+fn is_zero(value: &i32) -> bool {
+    *value == 0
 }
 
 #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's signature")]
@@ -239,11 +249,13 @@ pub fn to_rules(units: &UnitsFile, buildings: &BuildingsFile) -> Result<Rules, D
                     width: def.size.0,
                     height: def.size.1,
                     refinery: def.refinery,
+                    power: def.power,
                     recipe: recipe(BUILDINGS_FILE, &def.name, &def.build)?,
                 })
             })
             .collect::<Result<Vec<_>, DataError>>()?,
         build_distance: buildings.build_distance,
+        low_power_min_speed: buildings.low_power_min_speed,
     };
     rules
         .validate()
@@ -345,6 +357,19 @@ mod tests {
             );
         }
         assert_eq!(rules.build_distance, buildings.build_distance);
+        assert_eq!(rules.low_power_min_speed, buildings.low_power_min_speed);
+        // Power: the yard and refinery balance; the plant supplies, the factory uses.
+        let power = |name| {
+            rules
+                .building(rules.building_kind(name).unwrap())
+                .unwrap()
+                .power
+        };
+        assert_eq!(power("construction_yard") + power("refinery"), 0);
+        assert!(power("power_plant") > 0 && power("factory") < 0);
+        for (def, ty) in buildings.buildings.iter().zip(&rules.buildings) {
+            assert_eq!(def.power, ty.power);
+        }
         // The values shipped today, to the raw unit: 2.5 tiles/s is exactly 1/8 tile per
         // tick; 1.5 tiles/s is 0.075, truncated to 4915/65536.
         let tank = rules.unit(rules.unit_kind("tank").unwrap()).unwrap();
@@ -417,7 +442,7 @@ mod tests {
 
     #[test]
     fn mistakes_are_reported() {
-        let buildings = r#"(build_distance: 2, buildings: [(name: "a", size: (2, 2))])"#;
+        let buildings = r#"(build_distance: 2, low_power_min_speed: 25, buildings: [(name: "a", size: (2, 2))])"#;
         // Unknown and missing fields.
         assert!(parse_units(r#"(units: [(name: "t", speed: "1", armour: 3)])"#).is_err());
         assert!(parse_units(r#"(units: [(name: "t")])"#).is_err());
@@ -437,7 +462,7 @@ mod tests {
             })
         ));
         let units = r#"(units: [(name: "t", speed: "1")])"#;
-        let bad = r#"(build_distance: 2, buildings: [(name: "a", size: (0, 2))])"#;
+        let bad = r#"(build_distance: 2, low_power_min_speed: 25, buildings: [(name: "a", size: (0, 2))])"#;
         assert!(matches!(
             rules_from_str(units, bad),
             Err(DataError::Rules {
@@ -468,6 +493,24 @@ mod tests {
         assert_eq!(rules.units[0].recipe.unwrap().ticks, 1);
         let rules = rules_from_str(&made("a", "2.57"), buildings).unwrap();
         assert_eq!(rules.units[0].recipe.unwrap().ticks, 51);
+        // Power out of range; a missing floor.
+        let units = r#"(units: [(name: "t", speed: "1")])"#;
+        let bad = r#"(build_distance: 2, low_power_min_speed: 25,
+            buildings: [(name: "a", size: (2, 2), power: -200000)])"#;
+        assert!(matches!(
+            rules_from_str(units, bad),
+            Err(DataError::Rules {
+                error: RulesError::BadPower(_)
+            })
+        ));
+        let bad = r#"(build_distance: 2, low_power_min_speed: 101, buildings: [])"#;
+        assert!(matches!(
+            rules_from_str(units, bad),
+            Err(DataError::Rules {
+                error: RulesError::BadLowPowerSpeed(101)
+            })
+        ));
+        assert!(parse_buildings(r#"(build_distance: 2, buildings: [])"#).is_err());
         let error = load_rules(Path::new("/nonexistent")).unwrap_err();
         assert!(matches!(error, DataError::Io { .. }), "{error}");
     }

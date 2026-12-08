@@ -116,8 +116,9 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   `PlacementInput` before selection and Esc-quits and consumes the buttons it uses. `ScreenGhost` (`--ghost`) for
   screenshots.
 - `build_panel.rs`: `BuildPanelPlugin` (M2-07), the production panel until the heads-up interface (M2-09): bottom
-  right, the local player's credits and one section per producer (rebuilt when the producers change) with a
-  button per item: name, cost, queued count, progress (text and bar), "no credits", READY. Left click queues
+  right, the local player's credits, power (supplied / used; amber with the production speed when short, M2-08)
+  and one section per producer (rebuilt when the producers change) with a button per item: name, cost, queued
+  count, progress (text and bar), "no credits", "low power", READY; an idle building shows its power. Left click queues
   (`Command::Queue`) or, on a ready building, starts placing; right click cancels (`Command::Cancel`); Rally,
   then a ground click, sets the rally point (`Command::SetRally`, right click on Rally clears it); flags mark
   rally points. Hover comes from Bevy's UI picking (`Hovered`); its input runs before `PlacementInput` and
@@ -276,6 +277,11 @@ Today (`game-core`):
   middle of the south side) and drives to the rally point unless it is a harvester; with no room it waits. A
   finished building is ready and holds up its queue until `PlaceBuilding` takes it (lowest producer id first);
   placement during play needs one. At most `QUEUE_LIMIT` (5) items per queue.
+- `power.rs` (M2-08): each building type supplies (positive `power`) or uses (negative) power while it
+  stands; `World::power(player)` sums it from the buildings, so it is derived, not stored. A player who uses
+  more than they supply produces at the supplied share, floored at the rules' `low_power_min_speed` percent:
+  their producers advance only on ticks where `⌊(t+1)·n/d⌋ > ⌊t·n/d⌋` (the world tick), evenly spread and
+  with no extra state; each advance costs as at full power, so items cost the same and take longer.
 - `crowd.rs`: separation (units are discs 0.7 tiles wide, pushed apart along the line between them, capped
   per tick, never into impassable tiles or out of sight of their next waypoint), keep-right side steps for
   oncoming units, waypoint skipping when the one after is in sight, and arrival rules for groups (stop on

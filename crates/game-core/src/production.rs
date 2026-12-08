@@ -7,7 +7,8 @@
 //! # Rules
 //! - **Queue** ([`Command::Queue`](crate::Command::Queue)): a player appends an item to one of
 //!   their producers that makes it, up to [`QUEUE_LIMIT`] items. Queuing costs nothing yet.
-//! - **Progress**: only the first item of a queue is in production. Each tick it advances by
+//! - **Progress**: only the first item of a queue is in production. Each tick (each tick its
+//!   owner's power allows, see [`power`](crate::power)) it advances by
 //!   one tick of its recipe and pays what that tick costs ([`due`]): the cost spread evenly
 //!   over the production time, rounded so the ticks add up to exactly the cost. A player who
 //!   cannot pay a tick's share keeps the item where it is (it waits for money); producers are
@@ -25,7 +26,7 @@
 //! - **Rally point** ([`Command::SetRally`](crate::Command::SetRally)): per producer, on a
 //!   passable tile, or cleared.
 //!
-//! Power (M2-08) will slow progress; it is always full speed for now.
+//! A player short of power produces more slowly: see [`power`](crate::power).
 
 use alloc::vec::Vec;
 
@@ -530,6 +531,83 @@ mod world_tests {
         assert_eq!(production(&world).rally, Some(point));
         world.step(&[rally(None)]);
         assert_eq!(production(&world).rally, None);
+    }
+
+    /// Ticks from queuing a unit until it rolls out.
+    fn ticks_to_make_a_unit(world: &mut World) -> u32 {
+        let units = world.units().len();
+        world.step(&[queue(UNIT)]);
+        let mut ticks = 1;
+        while world.units().len() == units {
+            world.step(&[]);
+            ticks += 1;
+            assert!(ticks < 100, "never finished");
+        }
+        ticks
+    }
+
+    /// [`world`] with 10 000 credits and a 2×2 building (using 10 power each) at `sites`.
+    fn world_using_power(sites: &[(i32, i32)]) -> World {
+        let mut world = world(10_000);
+        for &site in sites {
+            world
+                .spawn_building(P0, BuildingKind(1), site)
+                .expect("rock");
+        }
+        world
+    }
+
+    const THREE: [(i32, i32); 3] = [(6, 2), (9, 2), (12, 2)];
+
+    #[test]
+    fn short_power_slows_production_but_not_its_cost() {
+        assert_eq!(ticks_to_make_a_unit(&mut world_using_power(&[])), 4);
+        // Three use 30; the yard supplies 20: two thirds speed.
+        let mut world = world_using_power(&THREE);
+        let power = world.power(P0);
+        assert_eq!((power.supplied, power.used), (20, 30));
+        assert!(power.is_short());
+        assert_eq!(ticks_to_make_a_unit(&mut world), 6);
+        assert_eq!(world.credits(P0), 10_000 - 100, "the same price");
+        // Ten use 100: 20% supplied, but the floor keeps it at 25%.
+        let ten = [
+            (6, 2),
+            (9, 2),
+            (12, 2),
+            (6, 5),
+            (9, 5),
+            (12, 5),
+            (6, 8),
+            (9, 8),
+            (12, 8),
+            (2, 8),
+        ];
+        let mut world = world_using_power(&ten);
+        assert_eq!(world.power(P0).used, 100);
+        assert_eq!(ticks_to_make_a_unit(&mut world), 16);
+        // Another player's power is their own.
+        assert!(!world.power(P1).is_short());
+    }
+
+    #[test]
+    fn a_placed_plant_restores_full_speed() {
+        let mut world = world_using_power(&THREE);
+        // The post supplies 30, but only once placed: while ready in the queue it counts for
+        // nothing.
+        world.step(&[queue(POST)]);
+        let rules = world.rules().clone();
+        while production(&world).ready_building(&rules).is_none() {
+            world.step(&[]);
+        }
+        assert!(world.power(P0).is_short());
+        world.step(&[Command::PlaceBuilding {
+            owner: P0,
+            kind: BuildingKind(2),
+            origin: (6, 5),
+        }]);
+        let power = world.power(P0);
+        assert_eq!((power.supplied, power.used), (50, 30));
+        assert_eq!(ticks_to_make_a_unit(&mut world), 4);
     }
 
     #[test]
