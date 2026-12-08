@@ -47,7 +47,7 @@ pub use building::{Building, BuildingId, PlaceError};
 pub use combat::{Projectile, ProjectileId, Target};
 pub use command::{Command, Order};
 pub use destruction::{Event, Wreck, WreckId, Wrecked};
-pub use economy::{Harvest, Job};
+pub use economy::{Harvest, Job, Threat};
 pub use fx::{Fx, FxVec};
 pub use map::{Map, Terrain, Tile};
 pub use mapgen::MapGenParams;

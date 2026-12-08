@@ -9,7 +9,7 @@ use crate::combat::{self, Projectile, Target};
 use crate::command::{Command, Order};
 use crate::crowd::{self, Grid};
 use crate::destruction::{Event, Wreck, Wrecked};
-use crate::economy::{self, Harvest, Job};
+use crate::economy::{self, Harvest, Job, Threat};
 use crate::fx::{Fx, FxVec};
 use crate::map::Map;
 use crate::outcome::Standing;
@@ -134,6 +134,9 @@ pub struct World {
     /// Who is in the game and who has lost, indexed by [`PlayerId`] (see
     /// [`outcome`](crate::outcome)); grows when a player beyond it joins at setup.
     pub(crate) standings: Vec<Standing>,
+    /// Where each player's harvesters met armed enemies, in the order first noted (see
+    /// [`economy`]).
+    pub(crate) threats: Vec<Threat>,
 }
 
 impl World {
@@ -170,7 +173,15 @@ impl World {
             next_wreck_id: 0,
             events: Vec::new(),
             standings: Vec::new(),
+            threats: Vec::new(),
         }
+    }
+
+    /// Where players' harvesters met armed enemies and keep away from, in the order first
+    /// noted (see [`economy`]).
+    #[must_use]
+    pub fn threats(&self) -> &[Threat] {
+        &self.threats
     }
 
     /// Places a new idle `kind` unit of `owner` at `pos` during scenario setup and returns its
@@ -473,7 +484,8 @@ impl World {
     ///    ([`production`]).
     /// 4. **Economy**, in id order: every harvester runs one tick of its loop (see
     ///    [`economy`]): gathers or unloads, or gives itself a move order, which joins the path
-    ///    queue like a player's. A player's `Move` takes a harvester out of the loop until it
+    ///    queue like a player's (or, while its owner has threats on record, comes with its
+    ///    route and leaves the queue). A player's `Move` takes a harvester out of the loop until it
     ///    stops.
     /// 5. **Combat**, in id order: every armed unit settles its aim, chases or stops for it
     ///    or heads back to its order's point (joining the path queue), and fires if the aim
@@ -584,8 +596,8 @@ impl World {
     ///    paused search (`u8` `0` for none, or `1` followed by its start, goal and node count
     ///    as `u32`); then the path nodes spent in the last step (`u32`).
     /// 8. The next projectile id (`u32`), the projectile count (`u64`), then every projectile
-    ///    in id order: id (`u32`), owner (`u8`), weapon (`u16`), `pos` and `prev_pos`, target
-    ///    and aim point.
+    ///    in id order: id (`u32`), owner (`u8`), weapon (`u16`), `from`, `pos` and `prev_pos`,
+    ///    target and aim point.
     /// 9. The next wreck id (`u32`), the wreck count (`u64`), then every wreck in id order:
     ///    id (`u32`), owner (`u8`), what it was (`u8` `0` and the unit kind (`u16`), or `1`,
     ///    the building kind (`u16`), origin x and y and width and height (`i32`)), `pos`
@@ -598,6 +610,8 @@ impl World {
     /// 11. The standings: the number of entries (`u64`), then each player's by id: a `u8` tag
     ///     (absent 0, playing 1, defeated 2), followed for a defeated player by the tick
     ///     (`u64`).
+    /// 12. The threats: their count (`u64`), then each in order: owner (`u8`), centre (x
+    ///     then y), reach, and the tick last noted (`u64`).
     ///
     /// The last step's [`World::events`] are output, not state, and are not included.
     ///
@@ -686,6 +700,13 @@ impl World {
                     hash.u64(tick);
                 }
             }
+        }
+        hash.u64(self.threats.len() as u64);
+        for threat in &self.threats {
+            hash.u8(threat.owner.0);
+            hash.fx_vec(threat.centre);
+            hash.fx(threat.reach);
+            hash.u64(threat.seen);
         }
         hash.finish()
     }
@@ -1006,9 +1027,18 @@ impl World {
         }
     }
 
-    /// Runs one tick of every harvester's loop, in id order (see [`economy`]).
+    /// Runs one tick of every harvester's loop, in id order (see [`economy`]), after
+    /// forgetting threats not noted for [`Rules::threat_ticks`].
     fn run_economy(&mut self) {
+        let (tick, memory) = (self.tick, u64::from(self.rules.threat_ticks));
+        self.threats.retain(|t| t.seen + memory >= tick);
         for i in 0..self.units.len() {
+            if self.units[i]
+                .harvest
+                .is_some_and(|h| matches!(h.job, Job::Gather | Job::Return(_)))
+            {
+                self.spot_threats(i);
+            }
             let unit = &self.units[i];
             let Some(mut harvest) = unit.harvest else {
                 continue;
@@ -1020,9 +1050,21 @@ impl World {
                 .expect("harvest state only on harvester types");
             let (id, owner, tile) = (unit.id, unit.owner, unit.pos.tile());
             let idle = unit.target.is_none();
-            // A move order the harvester gives itself, if any.
+            let pos = unit.pos;
+            // A move order the harvester gives itself, if any, and its route if not left to
+            // the pathfinder.
             let mut order = None;
+            let mut route = None;
+            let mut stop = false;
             match harvest.job {
+                Job::Gather if self.in_fresh_threat(owner, pos) => {
+                    (harvest.job, order, route) = self.route_to_refinery(owner, tile, None, true);
+                    let docked = order.is_some_and(|t| t.tile() == tile);
+                    if order.is_none() || (docked && harvest.cargo == 0) {
+                        harvest.job = Job::Rest(self.tick + economy::REST_TICKS);
+                        (order, stop) = (None, true);
+                    }
+                }
                 Job::Manual => {
                     if idle {
                         harvest.job = Job::Gather;
@@ -1044,14 +1086,25 @@ impl World {
                     } else {
                         let found = if harvest.cargo < stats.capacity {
                             let claimed = economy::claimed_tiles(&self.units, i);
-                            economy::nearest_ore(&self.map, tile, &claimed)
+                            let avoid: Vec<Threat> = self
+                                .threats
+                                .iter()
+                                .filter(|t| t.owner == owner)
+                                .copied()
+                                .collect();
+                            economy::ore_route(&self.map, tile, &claimed, &avoid)
+                                .map(|tiles| (tiles, !avoid.is_empty()))
                         } else {
                             None
                         };
-                        if let Some((x, y)) = found {
+                        if let Some((tiles, wary)) = found {
+                            let &(x, y) = tiles.last().expect("routes are never empty");
                             order = Some(FxVec::tile_center(x, y));
+                            // Around threats, the pathfinder's way could lead through one.
+                            route = wary.then_some(tiles);
                         } else if harvest.cargo > 0 {
-                            (harvest.job, order) = self.head_for_refinery(owner, tile, None);
+                            (harvest.job, order, route) =
+                                self.route_to_refinery(owner, tile, None, true);
                         } else {
                             harvest.job = Job::Rest(self.tick + economy::REST_TICKS);
                         }
@@ -1070,10 +1123,14 @@ impl World {
                             // An unload order sticks to its refinery.
                             let only =
                                 (unit.order == Some(Order::Unload(refinery))).then_some(refinery);
-                            (harvest.job, order) = self.head_for_refinery(owner, tile, only);
+                            (harvest.job, order, route) =
+                                self.route_to_refinery(owner, tile, only, only.is_none());
                             if only.is_some() && order.is_none() {
                                 harvest.job = Job::Gather;
                             }
+                        } else if unit.order.is_none() && self.heading_into_fire(i) {
+                            (harvest.job, order, route) =
+                                self.route_to_refinery(owner, tile, None, true);
                         }
                     }
                     _ => harvest.job = Job::Gather,
@@ -1095,14 +1152,78 @@ impl World {
             }
             let unit = &mut self.units[i];
             unit.harvest = Some(harvest);
+            if stop {
+                unit.target = None;
+                unit.path.clear();
+                unit.stall = 0;
+            }
             if let Some(target) = order {
                 unit.target = Some(target);
                 unit.path.clear();
                 unit.arrive_radius = crowd::arrival_radius(1);
                 unit.stall = 0;
-                self.request_path(id);
+                match route {
+                    Some(tiles) => {
+                        unit.path = path::corners(&self.map, unit.pos, &tiles, target);
+                        self.drop_path_request(id);
+                    }
+                    None => self.request_path(id),
+                }
             }
         }
+    }
+
+    /// Notes a threat for the owner of harvester `i` around every armed enemy unit they see
+    /// whose weapon range plus the threat margin covers the harvester, in id order (see
+    /// [`economy`]).
+    fn spot_threats(&mut self, i: usize) {
+        let (owner, pos) = (self.units[i].owner, self.units[i].pos);
+        let margin = self.rules.threat_margin;
+        let spotted: Vec<Threat> = self
+            .units
+            .iter()
+            .filter(|u| u.owner != owner)
+            .filter_map(|u| {
+                let reach = self.rules.unit_weapon(u.kind)?.range + margin;
+                let threat = Threat {
+                    owner,
+                    centre: u.pos,
+                    reach,
+                    seen: self.tick,
+                };
+                (threat.covers(pos) && self.sees(owner, Target::Unit(u.id))).then_some(threat)
+            })
+            .collect();
+        for threat in spotted {
+            economy::note_threat(&mut self.threats, threat);
+        }
+    }
+
+    /// Whether harvester `i` stands in a fresh threat ([`World::in_fresh_threat`]) and its way
+    /// leads deeper in: the neighbouring tile in the direction of its next waypoint is nearer
+    /// that threat's centre than its own tile is (the rule its route search follows).
+    fn heading_into_fire(&self, i: usize) -> bool {
+        let unit = &self.units[i];
+        let Some(&next) = unit.path.first() else {
+            return false;
+        };
+        let (x, y) = unit.pos.tile();
+        let (nx, ny) = next.tile();
+        let step = (x + (nx - x).signum(), y + (ny - y).signum());
+        let (here, ahead) = (FxVec::tile_center(x, y), FxVec::tile_center(step.0, step.1));
+        self.threats.iter().any(|t| {
+            t.owner == unit.owner
+                && t.seen + 1 >= self.tick
+                && t.covers(unit.pos)
+                && economy::distance_sq(t.centre, ahead) < economy::distance_sq(t.centre, here)
+        })
+    }
+
+    /// Whether `point` lies in a threat to `owner`'s harvesters noted this tick or the last.
+    fn in_fresh_threat(&self, owner: PlayerId, point: FxVec) -> bool {
+        self.threats
+            .iter()
+            .any(|t| t.owner == owner && t.seen + 1 >= self.tick && t.covers(point))
     }
 
     /// The job and move order of a harvester of `owner` at `tile` that wants to unload: to
@@ -1113,6 +1234,29 @@ impl World {
         tile: (i32, i32),
         only: Option<BuildingId>,
     ) -> (Job, Option<FxVec>) {
+        let (job, order, _) = self.route_to_refinery(owner, tile, only, false);
+        (job, order)
+    }
+
+    /// [`World::head_for_refinery`] with the route to drive, if the harvester should not
+    /// leave it to the pathfinder: when `wary` and its owner has threats on record, the way
+    /// keeps away from them if it can (see [`economy`]).
+    fn route_to_refinery(
+        &self,
+        owner: PlayerId,
+        tile: (i32, i32),
+        only: Option<BuildingId>,
+        wary: bool,
+    ) -> (Job, Option<FxVec>, Option<Route>) {
+        let avoid: Vec<Threat> = if wary {
+            self.threats
+                .iter()
+                .filter(|t| t.owner == owner)
+                .copied()
+                .collect()
+        } else {
+            Vec::new()
+        };
         let buildings = match only {
             Some(id) => match self.buildings.binary_search_by_key(&id, |b| b.id) {
                 Ok(i) => core::slice::from_ref(&self.buildings[i]),
@@ -1127,9 +1271,14 @@ impl World {
             buildings,
             owner,
             tile,
+            &avoid,
         ) {
-            Some((refinery, (x, y))) => (Job::Return(refinery), Some(FxVec::tile_center(x, y))),
-            None => (Job::Rest(self.tick + economy::REST_TICKS), None),
+            Some((refinery, tiles)) => {
+                let &(x, y) = tiles.last().expect("routes are never empty");
+                let route = (!avoid.is_empty()).then_some(tiles);
+                (Job::Return(refinery), Some(FxVec::tile_center(x, y)), route)
+            }
+            None => (Job::Rest(self.tick + economy::REST_TICKS), None, None),
         }
     }
 
@@ -1140,6 +1289,14 @@ impl World {
         } else if !self.path_queue.contains(&id) {
             self.path_queue.push_back(id);
         }
+    }
+
+    /// Takes `id` out of the path queue, abandoning its search if it is under way.
+    fn drop_path_request(&mut self, id: UnitId) {
+        if self.path_queue.front() == Some(&id) {
+            self.pathfinder.cancel();
+        }
+        self.path_queue.retain(|&queued| queued != id);
     }
 
     /// Serves the path queue within the tick's budget (see [`World::step`]).
@@ -1191,6 +1348,9 @@ impl World {
         self.unit_index(id).map(|i| &mut self.units[i])
     }
 }
+
+/// Tiles to drive along, from the unit's tile to its destination's.
+type Route = Vec<(i32, i32)>;
 
 /// The share of `rate` in tick `tick` ([`economy::per_tick`]), but at most `a` and `b`.
 fn per_tick_min(rate: u32, tick: u64, a: u32, b: u16) -> u32 {
@@ -1557,6 +1717,7 @@ fn hash_projectile(hash: &mut Fnv1a, p: &Projectile) {
     hash.u32(p.id.0);
     hash.u8(p.owner.0);
     hash.u16(p.weapon.0);
+    hash.fx_vec(p.from);
     hash.fx_vec(p.pos);
     hash.fx_vec(p.prev_pos);
     hash_target(hash, p.target);
@@ -2427,6 +2588,13 @@ mod tests {
             expires: 90,
         });
         world.next_wreck_id = 1;
+        // A threat, as if a harvester of player 1 had been shot at (none is in this setup).
+        world.threats.push(Threat {
+            owner: PlayerId(1),
+            centre: centre(0, 0),
+            reach: Fx::from_int(4),
+            seen: 1,
+        });
         world
     }
 
@@ -2489,6 +2657,7 @@ mod tests {
                 id: combat::ProjectileId(0),
                 owner: PlayerId(0),
                 weapon: crate::rules::WeaponKind(0),
+                from: raw_vec(half, half),
                 pos: raw_vec(TILE + half, half),
                 prev_pos: raw_vec(TILE, half),
                 target: Target::Unit(UnitId(1)),
@@ -2506,7 +2675,7 @@ mod tests {
                 expires: 90,
             }]
         );
-        assert_eq!(world.checksum(), 0xd18a_cd99_1046_5702);
+        assert_eq!(world.checksum(), 0xa46d_a05c_af6e_309b);
     }
 
     /// Half a tile in raw units.
@@ -2523,7 +2692,7 @@ mod tests {
     fn checksum_changes_when_any_piece_of_state_changes() {
         type Mutation = (&'static str, fn(&mut World));
         let base = small_scenario();
-        let mutations: [Mutation; 100] = [
+        let mutations: [Mutation; 106] = [
             ("health", |w| w.units[0].health -= 1),
             ("cooldown", |w| w.units[0].cooldown += 1),
             ("aim cleared", |w| w.units[0].aim = None),
@@ -2554,6 +2723,13 @@ mod tests {
                 w.standings[0] = Standing::Defeated { tick: 1 };
             }),
             ("standing absent", |w| w.standings[0] = Standing::Absent),
+            ("threat count", |w| {
+                w.threats.clear();
+            }),
+            ("threat owner", |w| w.threats[0].owner = PlayerId(0)),
+            ("threat centre", |w| w.threats[0].centre.y += Fx::EPSILON),
+            ("threat reach", |w| w.threats[0].reach += Fx::EPSILON),
+            ("threat seen", |w| w.threats[0].seen += 1),
             ("next wreck id", |w| w.next_wreck_id += 1),
             ("wreck count", |w| {
                 w.wrecks.clear();
@@ -2584,6 +2760,9 @@ mod tests {
             ("projectile owner", |w| w.projectiles[0].owner = PlayerId(1)),
             ("projectile weapon", |w| {
                 w.projectiles[0].weapon = crate::rules::WeaponKind(1);
+            }),
+            ("projectile from", |w| {
+                w.projectiles[0].from.x += Fx::EPSILON
             }),
             ("projectile pos", |w| w.projectiles[0].pos.x += Fx::EPSILON),
             ("projectile prev_pos", |w| {

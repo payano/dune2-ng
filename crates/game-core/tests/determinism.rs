@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use game_core::{
     ArmourKind, BuildingId, BuildingKind, BuildingType, Command, Event, Fx, FxVec, HarvesterStats,
     Item, Job, Map, MapGenParams, Order, PlayerId, Recipe, Rng, Rules, Sight, Standing, Target,
-    Unit, UnitId, UnitKind, UnitType, WeaponKind, WeaponType, World, WreckId, mapgen,
+    Threat, Unit, UnitId, UnitKind, UnitType, WeaponKind, WeaponType, World, WreckId, mapgen,
 };
 
 /// More ticks than the 1000 the backlog asks for: 100 s of game time.
@@ -128,6 +128,9 @@ fn rules() -> Rules {
         chase_range: Fx::from_int(3),
         wreck_ticks: 300,
         ruin_ticks: 500,
+        // Short: the script fights across both bases all game, and harvesters must still earn.
+        threat_margin: Fx::ONE,
+        threat_ticks: 100,
     }
 }
 
@@ -485,6 +488,7 @@ fn the_script_exercises_the_rules() {
     let (mut produced, mut shots, mut hits, mut units_lost, mut buildings_lost) = (0, 0, 0, 0, 0);
     let (mut attacks, mut attack_moves, mut guards, mut chasing) = (0, 0, 0, 0);
     let (mut wrecks_cleared, mut wrecks_left, mut defeats) = (0, 0, 0);
+    let (mut threatened, mut fled) = (0, 0);
     for player in 0..PLAYERS {
         assert!(world.power(PlayerId(player)).is_short(), "starts short");
     }
@@ -601,6 +605,23 @@ fn the_script_exercises_the_rules() {
             match world.building(id) {
                 None => buildings_lost += 1,
                 Some(b) => hits += usize::from(b.health < health),
+            }
+        }
+        // Harvesters note threats, and gathering ones in a fresh threat head for safety.
+        threatened += usize::from(!world.threats().is_empty());
+        for unit in world.units() {
+            let (Some(was), Some(now)) = (was(unit), unit.harvest) else {
+                continue;
+            };
+            let fresh = |t: &&Threat| {
+                t.owner == unit.owner && t.seen + 2 >= world.tick() && t.covers(was.pos)
+            };
+            if was.harvest.is_some_and(|h| h.job == Job::Gather)
+                && matches!(now.job, Job::Return(_) | Job::Rest(_))
+                && now.cargo < 100
+                && world.threats().iter().any(|t| fresh(&t))
+            {
+                fled += 1;
             }
         }
         // A cancel that gave money back: credits rose with no harvester unloading.
@@ -735,7 +756,8 @@ fn the_script_exercises_the_rules() {
     // Producers pay as they go, units roll out (some to a rally point), cancels refund.
     // (Fewer since M3-01: producers can be destroyed.)
     assert!(paid_ticks > 1000, "{paid_ticks} producer-ticks paid");
-    assert!(produced > 20, "{produced} units produced");
+    // (Lower since M3-12: harvesters keep away from the fighting, which here is everywhere.)
+    assert!(produced > 15, "{produced} units produced");
     // Units fight: shots fly and hit, units and buildings are destroyed, and players' attack,
     // attack-move and guard orders take effect, some of them chasing.
     assert!(shots > 400, "{shots} shots");
@@ -774,7 +796,11 @@ fn the_script_exercises_the_rules() {
     assert!(guards > 10, "{guards} guards started");
     assert!(chasing > 1000, "{chasing} unit-ticks chasing");
     assert!(rallied > 10, "{rallied} units sent to a rally point");
-    assert!(refunds > 20, "{refunds} refunds");
+    // (Fewer seen since M3-12: harvesters fleeing to unload hide refunds from this count.)
+    assert!(refunds > 10, "{refunds} refunds");
+    // Harvesters meet the enemy and keep away (M3-12).
+    assert!(threatened > 500, "{threatened} ticks with threats");
+    assert!(fled > 5, "{fled} harvesters fled");
     // Players run short of power for a while and placing a plant ends it.
     assert!(
         short_ticks > 100,
@@ -852,8 +878,8 @@ fn checksum_trace_matches_frozen_value() {
     assert_eq!(trace.len(), TICKS);
     assert_eq!(
         trace.last().copied(),
-        Some(0x3105_39b9_83c9_b101),
+        Some(0xe408_fcd3_676b_e807),
         "final checksum"
     );
-    assert_eq!(fold(&trace), 0xd688_c812_a3ef_8724, "trace");
+    assert_eq!(fold(&trace), 0xe46d_7507_a519_62cc, "trace");
 }

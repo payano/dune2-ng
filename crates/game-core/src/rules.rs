@@ -165,6 +165,11 @@ pub struct Rules {
     pub wreck_ticks: u32,
     /// Ticks the ruin of a destroyed building stays on the map; `0` leaves none.
     pub ruin_ticks: u32,
+    /// How far beyond an armed enemy's weapon range harvesters keep away, in tiles (see
+    /// [`economy`](crate::economy)). `0..=`[`Rules::MAX_RANGE`].
+    pub threat_margin: Fx,
+    /// Ticks a player's harvesters remember where they met an armed enemy.
+    pub threat_ticks: u32,
 }
 
 /// Why a [`Rules`] table is unusable.
@@ -200,6 +205,8 @@ pub enum RulesError {
     BadWeapon(String),
     /// `chase_range` outside `0..=MAX_RANGE`.
     BadChaseRange,
+    /// `threat_margin` outside `0..=MAX_RANGE`.
+    BadThreatMargin,
     /// A unit or building whose sight is outside `1..=MAX_SIGHT`.
     BadSight(String),
 }
@@ -251,6 +258,11 @@ impl fmt::Display for RulesError {
             RulesError::BadChaseRange => write!(
                 f,
                 "chase_range must be 0..={} tiles",
+                Rules::MAX_RANGE.to_int_floor()
+            ),
+            RulesError::BadThreatMargin => write!(
+                f,
+                "threat_margin must be 0..={} tiles",
                 Rules::MAX_RANGE.to_int_floor()
             ),
             RulesError::BadSight(name) => {
@@ -387,6 +399,9 @@ impl Rules {
         if self.chase_range < Fx::ZERO || self.chase_range > Self::MAX_RANGE {
             return Err(RulesError::BadChaseRange);
         }
+        if self.threat_margin < Fx::ZERO || self.threat_margin > Self::MAX_RANGE {
+            return Err(RulesError::BadThreatMargin);
+        }
         Ok(())
     }
 
@@ -476,7 +491,8 @@ impl Rules {
     /// (`u16`) and sight (`i32`); then `build_distance` (`i32`) and `low_power_min_speed` (`u32`); the armour
     /// count (`u64`) and each name; the weapon count (`u64`), then per weapon its name, damage
     /// (`u32`), range, reload (`u32`), projectile speed, the versus count (`u64`) and each
-    /// percentage (`u32`); then `chase_range`, `wreck_ticks` and `ruin_ticks` (`u32`). A recipe is `u8` `0`
+    /// percentage (`u32`); then `chase_range`, `wreck_ticks` and `ruin_ticks` (`u32`), `threat_margin` and
+    /// `threat_ticks` (`u32`). A recipe is `u8` `0`
     /// for none, or `1` followed by `made_at` (`u16`), cost and ticks (`u32`).
     #[must_use]
     pub fn hash(&self) -> u64 {
@@ -539,6 +555,8 @@ impl Rules {
         hash.fx(self.chase_range);
         hash.u32(self.wreck_ticks);
         hash.u32(self.ruin_ticks);
+        hash.fx(self.threat_margin);
+        hash.u32(self.threat_ticks);
         hash.finish()
     }
 }
@@ -675,6 +693,8 @@ pub(crate) mod tests {
             chase_range: Fx::from_int(2),
             wreck_ticks: 100,
             ruin_ticks: 200,
+            threat_margin: Fx::ONE,
+            threat_ticks: 100,
         }
     }
 
@@ -786,6 +806,9 @@ pub(crate) mod tests {
         r.chase_range = -Fx::EPSILON;
         assert_eq!(r.validate(), Err(RulesError::BadChaseRange));
         let mut r = rules();
+        r.threat_margin = Rules::MAX_RANGE + Fx::EPSILON;
+        assert_eq!(r.validate(), Err(RulesError::BadThreatMargin));
+        let mut r = rules();
         r.armours[1] = "light".into();
         assert_eq!(r.validate(), Err(RulesError::DuplicateName("light".into())));
         let mut r = rules();
@@ -812,7 +835,7 @@ pub(crate) mod tests {
     fn every_value_changes_the_hash() {
         let base = rules().hash();
         assert_eq!(base, rules().hash());
-        let changes: [fn(&mut Rules); 34] = [
+        let changes: [fn(&mut Rules); 36] = [
             |r| r.units[0].health += 1,
             |r| r.units[0].armour = ArmourKind(1),
             |r| r.units[0].weapon = None,
@@ -848,6 +871,8 @@ pub(crate) mod tests {
             |r| r.chase_range += Fx::EPSILON,
             |r| r.wreck_ticks += 1,
             |r| r.ruin_ticks += 1,
+            |r| r.threat_margin += Fx::EPSILON,
+            |r| r.threat_ticks += 1,
             |r| r.weapons.clear(),
         ];
         for change in changes {

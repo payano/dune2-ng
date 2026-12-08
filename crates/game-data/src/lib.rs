@@ -167,6 +167,10 @@ pub struct WeaponsFile {
     pub wreck_time: Decimal,
     /// Seconds the ruin of a destroyed building stays, like `wreck_time`.
     pub ruin_time: Decimal,
+    /// How far beyond an armed enemy's weapon range harvesters keep away, in tiles.
+    pub threat_margin: Decimal,
+    /// Seconds harvesters remember where they met an armed enemy, like `wreck_time`.
+    pub threat_time: Decimal,
     /// Armour type names.
     pub armours: Vec<String>,
     pub weapons: Vec<WeaponDef>,
@@ -299,7 +303,7 @@ fn lifetime_ticks(seconds: Decimal) -> Option<u32> {
 ///
 /// Speeds (of units and projectiles) go from tiles per second to tiles per tick
 /// (÷ [`TICKS_PER_SECOND`]), rounded toward zero to a raw fixed-point unit
-/// ([`Decimal::to_fx_per`]). Production, reload, wreck and ruin times go from seconds to
+/// ([`Decimal::to_fx_per`]). Production, reload, wreck, ruin and threat times go from seconds to
 /// ticks, rounded down; `at`, `armour` and `weapon` names, and the armour names in `versus`, are looked up
 /// in their tables.
 ///
@@ -445,6 +449,14 @@ pub fn to_rules(
             })?,
         wreck_ticks: lifetime(WEAPONS_FILE, "wreck_time", weapons.wreck_time)?,
         ruin_ticks: lifetime(WEAPONS_FILE, "ruin_time", weapons.ruin_time)?,
+        threat_margin: weapons
+            .threat_margin
+            .to_fx()
+            .ok_or_else(|| DataError::Value {
+                file: WEAPONS_FILE.into(),
+                message: format!("threat_margin {} out of range", weapons.threat_margin),
+            })?,
+        threat_ticks: lifetime(WEAPONS_FILE, "threat_time", weapons.threat_time)?,
     };
     rules
         .validate()
@@ -599,7 +611,8 @@ mod tests {
     use game_core::{ArmourKind, BuildingKind, Fx, UnitKind, WeaponKind};
 
     /// A minimal `weapons.ron` for the inline examples: armour `a`, weapon `w`.
-    const WEAPONS: &str = r#"(chase_range: "2", wreck_time: "1.5", ruin_time: "0", armours: ["a"], weapons: [(name: "w",
+    const WEAPONS: &str = r#"(chase_range: "2", wreck_time: "1.5", ruin_time: "0",
+        threat_margin: "1.5", threat_time: "2", armours: ["a"], weapons: [(name: "w",
         damage: 5, range: "3", reload: "1", projectile_speed: "10")])"#;
 
     fn shipped_dir() -> PathBuf {
@@ -872,6 +885,10 @@ mod tests {
         assert_eq!(gun.versus, [100], "left out: full damage");
         assert_eq!(rules.chase_range, Fx::from_int(2));
         assert_eq!((rules.wreck_ticks, rules.ruin_ticks), (30, 0));
+        assert_eq!(
+            (rules.threat_margin, rules.threat_ticks),
+            (Fx::from_ratio(3, 2), 40)
+        );
         let negative = WEAPONS.replace(r#"ruin_time: "0""#, r#"ruin_time: "-1""#);
         let error = rules_from_str(&ok, buildings, &negative).unwrap_err();
         assert!(error.to_string().contains("ruin_time"), "{error}");

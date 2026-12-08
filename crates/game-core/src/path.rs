@@ -511,6 +511,23 @@ fn label_regions(width: i32, height: i32, weights: &[u8]) -> Vec<u32> {
 /// If `tiles` is empty.
 #[must_use]
 pub fn smooth(map: &Map, from: FxVec, tiles: &[(i32, i32)], end: FxVec) -> Vec<FxVec> {
+    pull(map, from, tiles, end, SMOOTH_WINDOW)
+}
+
+/// Turns a tile path into waypoints that keep to its tiles: like [`smooth`], but every
+/// candidate is a waypoint, so the unit cuts no corner of the path and each leg is a
+/// straight run of the path's own tiles. For routes chosen for more than terrain (see
+/// [`economy::ore_route`](crate::economy::ore_route)).
+///
+/// # Panics
+/// If `tiles` is empty.
+#[must_use]
+pub fn corners(map: &Map, from: FxVec, tiles: &[(i32, i32)], end: FxVec) -> Vec<FxVec> {
+    pull(map, from, tiles, end, 1)
+}
+
+/// String pulling as [`smooth`] describes, looking up to `window` candidates ahead.
+fn pull(map: &Map, from: FxVec, tiles: &[(i32, i32)], end: FxVec, window: usize) -> Vec<FxVec> {
     assert!(!tiles.is_empty(), "smooth: empty path");
     let mut candidates = Vec::with_capacity(tiles.len().min(16) + 1);
     candidates.push(FxVec::tile_center(tiles[0].0, tiles[0].1));
@@ -528,10 +545,7 @@ pub fn smooth(map: &Map, from: FxVec, tiles: &[(i32, i32)], end: FxVec) -> Vec<F
     let mut k = 0;
     while k < candidates.len() {
         let mut j = k;
-        while j + 1 < candidates.len()
-            && j + 1 - k < SMOOTH_WINDOW
-            && clear(anchor, candidates[j + 1])
-        {
+        while j + 1 < candidates.len() && j + 1 - k < window && clear(anchor, candidates[j + 1]) {
             j += 1;
         }
         // The start tile's centre is only a waypoint if the unit cannot head past it.
@@ -907,6 +921,21 @@ mod tests {
         assert!(!finder.begin((0, 0), (4, 0), &mut budget));
         assert_eq!(budget, REDIRECT_MAX_COST - 1);
         assert!(finder.begin((0, 0), (1, 0), &mut budget));
+    }
+
+    #[test]
+    fn corners_keep_every_turn_of_the_path() {
+        // In the open, an L of tiles: east along y = 1, then south along x = 4.
+        let map = Map::new(10, 10);
+        let tiles = [(1, 1), (2, 1), (3, 1), (4, 1), (4, 2), (4, 3)];
+        let end = FxVec::tile_center(4, 3);
+        let c = FxVec::tile_center;
+        // Smoothing cuts straight across; corners keep the turn.
+        assert_eq!(smooth(&map, c(1, 1), &tiles, end), [end]);
+        assert_eq!(corners(&map, c(1, 1), &tiles, end), [c(4, 1), end]);
+        // From off the start tile's centre, the centre comes first.
+        let from = FxVec::new(Fx::from_ratio(13, 10), Fx::from_ratio(17, 10));
+        assert_eq!(corners(&map, from, &tiles, end), [c(1, 1), c(4, 1), end]);
     }
 
     #[test]

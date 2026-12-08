@@ -7,6 +7,9 @@
 //                after an enemy, in tiles.
 //   wreck_time:  seconds the wreck of a destroyed unit stays on the map ("0" for none).
 //   ruin_time:   seconds the ruin of a destroyed building stays on the map ("0" for none).
+//   threat_margin: how far beyond an armed enemy's weapon range harvesters keep away, in tiles.
+//   threat_time:   seconds harvesters remember where they met an armed enemy (were shot at,
+//                  or saw one in reach): they pick ore away from it meanwhile.
 //   armours:     armour type names. Units and buildings name one in `armour`.
 //   weapons:
 //     name:             identifier units name in `weapon`.
@@ -20,6 +23,8 @@
     chase_range: "4",
     wreck_time: "60",
     ruin_time: "120",
+    threat_margin: "2",
+    threat_time: "30",
     armours: ["light", "heavy", "structure"],
     weapons: [
         (

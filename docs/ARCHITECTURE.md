@@ -322,6 +322,15 @@ Today (`game-core`):
   "Nearest" is by path cost: a bounded Dijkstra flood with the pathfinder's step costs (ore: up to 65 536
   tiles; docks: only if one is in the harvester's region). Other harvesters' ore tiles count as claimed, so a
   group spreads over a field. Harvester stats (`HarvesterStats`) and the refinery flag come from the data files.
+  Threats (M3-12): `World::threats` (in the checksum) remembers per player where its harvesters met an armed
+  enemy: a circle of the enemy's weapon range plus `threat_margin` around the shooter of a shell that hit a
+  harvester (`Projectile::from`), or around an armed enemy the player sees covering a harvester that is
+  gathering or returning;
+  forgotten `threat_ticks` after last noted (both from `weapons.ron`). The ore search skips ore in or reachable
+  only through a threat (one tile of clearance; inside a threat it starts in, a search steps only outward); a
+  gathering harvester in a threat noted this tick or the last heads for a refinery, and a returning one whose
+  way leads deeper into one plans its way home again. While a player has threats on record, its harvesters drive the search's own route
+  (`path::corners`, no shortcuts) to ore and to refineries instead of the pathfinder's, which might cross one.
 - `production.rs` (M2-07): every building carries a `Production` (queue of `Item`s, progress, credits spent,
   rally point); unit and building types with a `Recipe` (`made_at` building kind, cost, ticks; from the data
   files' `build` blocks) are made there. Each tick, after commands and before the economy, producers in id

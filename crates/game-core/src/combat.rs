@@ -47,6 +47,7 @@
 use crate::building::{Building, BuildingId, Footprint};
 use crate::command::Order;
 use crate::crowd;
+use crate::economy::{self, Threat};
 use crate::fx::{Fx, FxVec};
 #[cfg(doc)]
 use crate::rules::WeaponType;
@@ -76,6 +77,8 @@ pub struct Projectile {
     pub owner: PlayerId,
     /// The weapon that fired it: its speed and damage.
     pub weapon: WeaponKind,
+    /// Where it was fired from, in tile units.
+    pub from: FxVec,
     /// Current position in tile units.
     pub pos: FxVec,
     /// Position at the start of the most recent step (where it was launched, in its first).
@@ -301,6 +304,7 @@ impl World {
                     id: ProjectileId(id),
                     owner,
                     weapon: kind,
+                    from: pos,
                     pos,
                     prev_pos: pos,
                     target,
@@ -324,16 +328,32 @@ impl World {
             if p.pos != p.aim {
                 return true;
             }
-            self.hit(p.target, p.weapon);
+            self.hit(p);
             false
         });
         self.projectiles = projectiles;
     }
 
-    /// `target`, if it still exists, takes a hit from `weapon`.
-    fn hit(&mut self, target: Target, weapon: WeaponKind) {
+    /// The target of `projectile`, if it still exists, takes its hit. An enemy harvester hit
+    /// notes a threat around the point the shot came from (see
+    /// [`economy`](crate::economy)).
+    fn hit(&mut self, projectile: &Projectile) {
+        let target = projectile.target;
         let rules: &Rules = &self.rules;
-        let weapon = rules.weapon(weapon).expect("validated rules");
+        let weapon = rules.weapon(projectile.weapon).expect("validated rules");
+        if let Target::Unit(id) = target
+            && let Some(unit) = self.unit(id)
+            && unit.harvest.is_some()
+            && unit.owner != projectile.owner
+        {
+            let threat = Threat {
+                owner: unit.owner,
+                centre: projectile.from,
+                reach: weapon.range + rules.threat_margin,
+                seen: self.tick(),
+            };
+            economy::note_threat(&mut self.threats, threat);
+        }
         let health = match target {
             Target::Unit(id) => self.unit_index(id).map(|i| {
                 let unit = &mut self.units[i];
