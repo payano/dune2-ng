@@ -558,10 +558,15 @@ mod tests {
     fn the_starting_harvesters_earn_credits() {
         // The first map (seed 0, what the game opens with) and the next eleven R gives: every
         // player's harvesters bring in ore within three minutes of game time. (Checked on the
-        // first 100 seeds when M2-14 landed.)
+        // first 100 seeds when M2-14 landed.) Without weapons: this is about the economy, and
+        // on some maps the nearest ore lies by the enemy base, whose tanks shoot harvesters.
+        let mut unarmed = rules();
+        for unit in &mut unarmed.units {
+            unit.weapon = None;
+        }
         let mut seed = 0;
         for _ in 0..12 {
-            let mut world = start(seed, rules());
+            let mut world = start(seed, unarmed.clone());
             for _ in 0..3 * 60 * game_core::TICKS_PER_SECOND {
                 world.step(&[]);
             }

@@ -235,6 +235,18 @@ pub fn move_orders(
     target: Vec2,
     queue: bool,
 ) -> Vec<Command> {
+    formation_orders(world, selection, target, queue, |_, slot| Order::Move(slot))
+}
+
+/// Like [`move_orders`], but each unit's order for its slot comes from `order` (unit id,
+/// slot point in tile units).
+pub fn formation_orders(
+    world: &World,
+    selection: &BTreeSet<UnitId>,
+    target: Vec2,
+    queue: bool,
+    order: impl Fn(UnitId, game_core::FxVec) -> Order,
+) -> Vec<Command> {
     let units: Vec<(UnitId, Vec2)> = selection
         .iter()
         .filter_map(|&id| {
@@ -254,7 +266,7 @@ pub fn move_orders(
         .map(|(id, slot)| Command::Order {
             player: LOCAL_PLAYER,
             units: vec![id],
-            order: Order::Move(sim::to_fx_vec(slot)),
+            order: order(id, sim::to_fx_vec(slot)),
             queue,
         })
         .collect()

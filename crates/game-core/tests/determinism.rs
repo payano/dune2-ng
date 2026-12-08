@@ -2,17 +2,21 @@
 //!
 //! A scenario is a rules table, a generated map, a world seed, a construction yard, a
 //! refinery and a factory per player, starting credits, a set of spawned units (some of them
-//! harvesters) and a command log (moves, production orders, cancels, rally points and building
-//! placements) generated up front from its own seed, like a replay. Two worlds built from the same
+//! harvesters) and a command log (moves, attacks, attack-moves, guards, production orders,
+//! cancels, rally points and building placements) generated up front from its own seed, like a
+//! replay. Units of both players start mixed across the map, so they fight from the first tick. Two worlds built from the same
 //! scenario must agree on [`World::checksum`] after every tick; changing any seed must change
 //! it. A frozen hash of the whole checksum trace catches changes between builds, platforms
 //! and optimisation levels (run the tests with `--release` too).
 //!
 //! Uses only the crate's public API, as a peer or a replay player would.
 
+use std::collections::BTreeMap;
+
 use game_core::{
-    BuildingId, BuildingKind, BuildingType, Command, Fx, FxVec, HarvesterStats, Item, Job, Map,
-    MapGenParams, Order, PlayerId, Recipe, Rng, Rules, UnitId, UnitKind, UnitType, World, mapgen,
+    ArmourKind, BuildingId, BuildingKind, BuildingType, Command, Fx, FxVec, HarvesterStats, Item,
+    Job, Map, MapGenParams, Order, PlayerId, Recipe, Rng, Rules, Target, Unit, UnitId, UnitKind,
+    UnitType, WeaponKind, WeaponType, World, mapgen,
 };
 
 /// More ticks than the 1000 the backlog asks for: 100 s of game time.
@@ -32,6 +36,8 @@ const FACTORY: BuildingKind = BuildingKind(3);
 /// all made at the factory; four building types, the 3×2 one a refinery, the 3×2 and 2×2
 /// made at the yard. Power: the yard supplies 30, the refinery and factory use 20 and 30, so
 /// every player starts short (production at 60%) until they place a 2×2, which supplies 40.
+/// Combat: light, heavy and structure armour; a quick light `gun` and a slow, long `cannon`;
+/// the fast unit type and the harvester are unarmed. Units chase 3 tiles beyond range.
 fn rules() -> Rules {
     let made = |made_at, cost, ticks| {
         Some(Recipe {
@@ -40,11 +46,16 @@ fn rules() -> Rules {
             ticks,
         })
     };
-    let unit = |name: &str, sixteenths: i32| UnitType {
+    let (light, heavy, structure) = (ArmourKind(0), ArmourKind(1), ArmourKind(2));
+    let (gun, cannon) = (Some(WeaponKind(0)), Some(WeaponKind(1)));
+    let unit = |name: &str, sixteenths: i32, health, armour, weapon| UnitType {
         name: name.into(),
         speed: Fx::from_ratio(sixteenths, 16),
         harvester: None,
         recipe: made(FACTORY, 60 + 20 * sixteenths.unsigned_abs(), 30),
+        health,
+        armour,
+        weapon,
     };
     let building = |name: &str, width, height, cost, power| BuildingType {
         name: name.into(),
@@ -53,14 +64,16 @@ fn rules() -> Rules {
         refinery: false,
         power,
         recipe: made(YARD, cost, 40),
+        health: 500,
+        armour: structure,
     };
     Rules {
         units: vec![
-            unit("crawler", 1),
-            unit("slow", 3),
-            unit("medium", 8),
-            unit("fast", 13),
-            unit("racer", 19),
+            unit("crawler", 1, 220, heavy, cannon),
+            unit("slow", 3, 160, heavy, gun),
+            unit("medium", 8, 120, light, cannon),
+            unit("fast", 13, 90, light, None),
+            unit("racer", 19, 70, light, gun),
             UnitType {
                 harvester: Some(HarvesterStats {
                     capacity: 100,
@@ -68,7 +81,7 @@ fn rules() -> Rules {
                     unload_rate: 200,
                 }),
                 recipe: made(FACTORY, 300, 60),
-                ..unit("harvester", 5)
+                ..unit("harvester", 5, 300, heavy, None)
             },
         ],
         buildings: vec![
@@ -90,6 +103,26 @@ fn rules() -> Rules {
         ],
         build_distance: 2,
         low_power_min_speed: 25,
+        armours: vec!["light".into(), "heavy".into(), "structure".into()],
+        weapons: vec![
+            WeaponType {
+                name: "gun".into(),
+                damage: 9,
+                range: Fx::from_ratio(5, 2),
+                reload: 8,
+                projectile_speed: Fx::from_ratio(3, 4),
+                versus: vec![100, 60, 30],
+            },
+            WeaponType {
+                name: "cannon".into(),
+                damage: 30,
+                range: Fx::from_int(4),
+                reload: 30,
+                projectile_speed: Fx::from_ratio(2, 5),
+                versus: vec![70, 100, 60],
+            },
+        ],
+        chase_range: Fx::from_int(3),
     }
 }
 
@@ -276,10 +309,12 @@ impl Scenario {
                             }
                             _ => {}
                         }
-                        // Mostly moves; now and then a harvest at a tile (ore or not) or an
-                        // unload at a building (a refinery or not, either player's, or gone).
-                        // Only harvesters take those, so they name harvesters more often.
-                        let kind = rng.range(0, 10);
+                        // Mostly moves; now and then a harvest at a tile (ore or not), an
+                        // unload at a building (a refinery or not, either player's, or gone),
+                        // an attack on a unit or building (of either player, or gone), an
+                        // attack-move or a guard. Only harvesters harvest and unload, so those
+                        // name harvesters more often; only armed units take the rest.
+                        let kind = rng.range(0, 12);
                         let for_harvesters = kind < 2;
                         let group = rng.range(1, 7);
                         // A few ids past the last unit: orders for units that do not exist.
@@ -310,6 +345,16 @@ impl Scenario {
                                 let n = i32::try_from(refineries.len()).unwrap();
                                 refineries[usize::try_from(rng.range(0, n)).unwrap()]
                             }),
+                            2 | 3 => Order::Attack(if rng.range(0, 3) == 0 {
+                                let id = rng.range(0, i32::try_from(all_units).unwrap() + 3);
+                                Target::Unit(UnitId(u32::try_from(id).unwrap()))
+                            } else {
+                                Target::Building(BuildingId(
+                                    u32::try_from(rng.range(0, 8)).unwrap(),
+                                ))
+                            }),
+                            4 => Order::AttackMove(target),
+                            5 => Order::Guard(target),
                             _ => Order::Move(target),
                         };
                         // A third of them queued after the units' current orders.
@@ -425,14 +470,15 @@ fn the_script_exercises_the_rules() {
     let (mut world, _) = scenario.build();
     let (mut moving_ticks, mut arrived, mut short) = (0, 0, 0);
     let (mut climbs, mut detours, mut carried_over, mut path_nodes) = (0, 0, 0, 0);
-    let mut order_height = vec![None; world.units().len()];
+    let mut order_height: BTreeMap<UnitId, Fx> = BTreeMap::new();
     let (mut placed, mut rejected) = (0, 0);
     let ore_at_start: u64 = world.map().ore_layer().iter().map(|&o| u64::from(o)).sum();
     let (mut gathering, mut unloads, mut manual, mut unloaded) = (0, 0, 0, 0);
-    let units_at_start = world.units().len();
     let (mut paid_ticks, mut refunds, mut rallied) = (0, 0, 0);
     let (mut short_ticks, mut powered_up) = (0, 0);
     let (mut queued, mut queue_started, mut harvest_orders, mut unload_orders) = (0, 0, 0, 0);
+    let (mut produced, mut shots, mut hits, mut units_lost, mut buildings_lost) = (0, 0, 0, 0, 0);
+    let (mut attacks, mut attack_moves, mut guards, mut chasing) = (0, 0, 0, 0);
     for player in 0..PLAYERS {
         assert!(world.power(PlayerId(player)).is_short(), "starts short");
     }
@@ -441,15 +487,24 @@ fn the_script_exercises_the_rules() {
             .map(|p| world.power(PlayerId(p)).is_short())
             .collect();
         let before = world.units().to_vec();
-        let buildings_before = world.buildings().len();
+        let was = |unit: &Unit| -> Option<&Unit> {
+            before
+                .binary_search_by_key(&unit.id, |u| u.id)
+                .ok()
+                .map(|i| &before[i])
+        };
+        let last_unit = before.last().map(|u| u.id);
+        let buildings_before: Vec<(BuildingId, u32)> =
+            world.buildings().iter().map(|b| (b.id, b.health)).collect();
+        let projectiles_before: Vec<u32> = world.projectiles().iter().map(|p| p.id.0).collect();
         let tried = commands
             .iter()
             .filter(|c| matches!(c, Command::PlaceBuilding { .. }))
             .count();
-        let producing_before: Vec<(u32, u32)> = world
+        let producing_before: BTreeMap<BuildingId, u32> = world
             .buildings()
             .iter()
-            .map(|b| (b.production.spent, b.production.progress))
+            .map(|b| (b.id, b.production.spent))
             .collect();
         let credits_before: Vec<u32> = (0..PLAYERS).map(|p| world.credits(PlayerId(p))).collect();
         world.step(commands);
@@ -458,9 +513,45 @@ fn the_script_exercises_the_rules() {
             short_ticks += u32::from(short);
             powered_up += u32::from(short_before[usize::from(p)] && !short);
         }
-        for (b, &(spent, _)) in world.buildings().iter().zip(&producing_before) {
-            if b.production.spent > spent {
+        for b in world.buildings() {
+            if producing_before
+                .get(&b.id)
+                .is_some_and(|&spent| b.production.spent > spent)
+            {
                 paid_ticks += 1;
+            }
+        }
+        // Combat: shots, hits on units and buildings, losses.
+        shots += world
+            .projectiles()
+            .iter()
+            .filter(|p| projectiles_before.binary_search(&p.id.0).is_err())
+            .count();
+        for unit in world.units() {
+            if let Some(was) = was(unit) {
+                hits += usize::from(unit.health < was.health);
+                chasing += usize::from(
+                    matches!(
+                        unit.order,
+                        Some(Order::Attack(_)) | Some(Order::AttackMove(_))
+                    ) && unit.aim.is_some()
+                        && unit.target.is_some(),
+                );
+                if unit.order != was.order {
+                    match unit.order {
+                        Some(Order::Attack(_)) => attacks += 1,
+                        Some(Order::AttackMove(_)) => attack_moves += 1,
+                        Some(Order::Guard(_)) => guards += 1,
+                        _ => {}
+                    }
+                }
+            }
+        }
+        units_lost += before.iter().filter(|u| world.unit(u.id).is_none()).count();
+        for &(id, health) in &buildings_before {
+            match world.building(id) {
+                None => buildings_lost += 1,
+                Some(b) => hits += usize::from(b.health < health),
             }
         }
         // A cancel that gave money back: credits rose with no harvester unloading.
@@ -473,19 +564,30 @@ fn the_script_exercises_the_rules() {
         {
             refunds += 1;
         }
-        for unit in &world.units()[before.len()..] {
-            if unit.target.is_some() {
-                rallied += 1;
+        for unit in world.units() {
+            if last_unit.is_none_or(|last| unit.id > last) {
+                produced += 1;
+                if unit.target.is_some() {
+                    rallied += 1;
+                }
             }
         }
-        let added = world.buildings().len() - buildings_before;
+        let added = world
+            .buildings()
+            .iter()
+            .filter(|b| {
+                buildings_before
+                    .binary_search_by_key(&b.id, |x| x.0)
+                    .is_err()
+            })
+            .count();
         placed += added;
         rejected += tried - added;
         if world.units().iter().any(|u| u.pos != u.prev_pos) {
             moving_ticks += 1;
         }
         path_nodes += world.path_nodes_last_step();
-        for (was, unit) in before.iter().zip(world.units()) {
+        for (was, unit) in world.units().iter().filter_map(|u| Some((was(u)?, u))) {
             if let (Some(a), Some(b)) = (was.harvest, unit.harvest) {
                 if b.cargo > a.cargo {
                     gathering += 1;
@@ -519,7 +621,7 @@ fn the_script_exercises_the_rules() {
                     .count();
             }
         }
-        for (was, unit) in before.iter().zip(world.units()) {
+        for (was, unit) in world.units().iter().filter_map(|u| Some((was(u)?, u))) {
             queued += usize::from(!unit.queue.is_empty());
             // A queued order started: the queue shrank without being replaced.
             if unit.queue.len() + 1 == was.queue.len() && unit.queue[..] == was.queue[1..] {
@@ -529,12 +631,12 @@ fn the_script_exercises_the_rules() {
                 unload_orders += 1;
             }
         }
-        for ((was, unit), height) in before.iter().zip(world.units()).zip(&mut order_height) {
+        for (was, unit) in world.units().iter().filter_map(|u| Some((was(u)?, u))) {
             if unit.target.is_some() && unit.path.len() > 1 {
                 detours += 1;
             }
             if was.target != unit.target && unit.target.is_some() {
-                *height = Some(world.map().height_at(unit.pos));
+                order_height.insert(unit.id, world.map().height_at(unit.pos));
             }
             if let (Some(target), None) = (was.target, unit.target) {
                 if unit.pos == target {
@@ -545,7 +647,7 @@ fn the_script_exercises_the_rules() {
                 }
                 // Arrived on another plateau level than the order was given on.
                 let level = Fx::from_int(i32::from(Map::STEPS_PER_LEVEL));
-                if let Some(start) = height.take()
+                if let Some(start) = order_height.remove(&unit.id)
                     && (world.map().height_at(unit.pos) - start).abs() >= level
                 {
                     climbs += 1;
@@ -582,9 +684,19 @@ fn the_script_exercises_the_rules() {
         "{ore_at_start} -> {ore_at_end} ore, {earned} earned"
     );
     // Producers pay as they go, units roll out (some to a rally point), cancels refund.
-    let produced = world.units().len() - units_at_start;
-    assert!(paid_ticks > 1500, "{paid_ticks} producer-ticks paid");
-    assert!(produced > 30, "{produced} units produced");
+    // (Fewer since M3-01: producers can be destroyed.)
+    assert!(paid_ticks > 1000, "{paid_ticks} producer-ticks paid");
+    assert!(produced > 20, "{produced} units produced");
+    // Units fight: shots fly and hit, units and buildings are destroyed, and players' attack,
+    // attack-move and guard orders take effect, some of them chasing.
+    assert!(shots > 400, "{shots} shots");
+    assert!(hits > shots / 2, "{hits} hits");
+    assert!(units_lost > 20, "{units_lost} units destroyed");
+    assert!(buildings_lost > 0, "no building destroyed");
+    assert!(attacks > 10, "{attacks} attack orders started");
+    assert!(attack_moves > 5, "{attack_moves} attack-moves started");
+    assert!(guards > 10, "{guards} guards started");
+    assert!(chasing > 1000, "{chasing} unit-ticks chasing");
     assert!(rallied > 10, "{rallied} units sent to a rally point");
     assert!(refunds > 20, "{refunds} refunds");
     // Players run short of power for a while and placing a plant ends it.
@@ -664,8 +776,8 @@ fn checksum_trace_matches_frozen_value() {
     assert_eq!(trace.len(), TICKS);
     assert_eq!(
         trace.last().copied(),
-        Some(0x145c_e280_31ef_3d49),
+        Some(0x7eb2_eca4_4b3f_a708),
         "final checksum"
     );
-    assert_eq!(fold(&trace), 0x7abe_53da_8aa5_b3b6, "trace");
+    assert_eq!(fold(&trace), 0xd275_5c05_1605_8aff, "trace");
 }

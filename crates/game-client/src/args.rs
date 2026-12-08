@@ -72,6 +72,9 @@ pub struct View {
     /// Screenshot mode only: buildings (type name, north-west tile) to give player 0 at the
     /// start, before `produce` and `ticks`. Placed without the distance rule.
     pub place: Vec<(String, (i32, i32))>,
+    /// Screenshot mode only: units (type name, owner, tile) to add at the start, after
+    /// `place` and before `produce` and `ticks`.
+    pub spawn: Vec<(String, u8, (i32, i32))>,
     /// Screenshot mode only: show the `place`d buildings under construction, this percent
     /// done.
     pub construct: Option<u8>,
@@ -100,6 +103,8 @@ pub enum ArgError {
     GhostWithoutScreenshot,
     InvalidPlace(String),
     PlaceWithoutScreenshot,
+    InvalidSpawn(String),
+    SpawnWithoutScreenshot,
     InvalidConstruct(String),
     ConstructWithoutPlace,
     InvalidOrder(String),
@@ -174,6 +179,11 @@ impl fmt::Display for ArgError {
                 "--place must be a building name and a tile like factory,40,12, got '{value}'"
             ),
             Self::PlaceWithoutScreenshot => write!(f, "--place only applies to --screenshot"),
+            Self::InvalidSpawn(value) => write!(
+                f,
+                "--spawn must be a unit name, a player and a tile like tank,1,40,12, got '{value}'"
+            ),
+            Self::SpawnWithoutScreenshot => write!(f, "--spawn only applies to --screenshot"),
             Self::InvalidConstruct(value) => {
                 write!(
                     f,
@@ -246,6 +256,8 @@ Options:
   --ping <X,Y>          With --screenshot: show a ping on tile X,Y (it does not fade)
   --place <NAME,X,Y>    With --screenshot: give player 0 a building NAME with its north-west
                         tile at X,Y at the start (repeatable; no distance rule)
+  --spawn <NAME,P,X,Y>  With --screenshot: add a unit NAME of player P on tile X,Y at the
+                        start (repeatable)
   --construct <PCT>     With --place: show the placed buildings under construction, PCT
                         percent done (0 to 100)
   --order <X,Y>         With --select: right-click tile X,Y with the selected units, as in
@@ -257,8 +269,13 @@ Keys:
   Left drag             Select the units in the box (Shift: add them)
   Right click           Order the selected units: on ground, move there in formation; on
                         ore, harvesters harvest; on your refinery, harvesters unload; on an
-                        enemy, move to it. Shift+right click: queue it after their orders
-                        (the planned route shows while Shift is held)
+                        enemy unit or building, armed units attack it (others move there).
+                        Shift+right click: queue it after their orders (the planned route
+                        shows while Shift is held)
+  F, then left click    Attack-move there: armed units fight what they meet on the way
+                        (right click or Esc: cancel)
+  H                     Armed units guard where they stand: they chase enemies that come
+                        near and return (Shift: guard where their orders end)
   Ctrl+1..0             Save the selection as a control group
   Shift+1..0            Add the selection to a control group
   1..0                  Select a control group; twice quickly: also look at it
@@ -395,6 +412,12 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
                     .map_err(|_| ArgError::InvalidPlace(raw.to_string_lossy().into_owned()))?;
                 view.place.push(place);
             }
+            Some("--spawn") => {
+                let raw = value(&mut args, "--spawn")?;
+                let spawn = parse_spawn(&raw)
+                    .ok_or_else(|| ArgError::InvalidSpawn(raw.to_string_lossy().into_owned()))?;
+                view.spawn.push(spawn);
+            }
             Some("--order") => {
                 let raw = value(&mut args, "--order")?;
                 let tile = parse_center(raw.clone())
@@ -443,6 +466,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
     }
     if !view.place.is_empty() && screenshot.is_none() {
         return Err(ArgError::PlaceWithoutScreenshot);
+    }
+    if !view.spawn.is_empty() && screenshot.is_none() {
+        return Err(ArgError::SpawnWithoutScreenshot);
     }
     if view.construct.is_some() && view.place.is_empty() {
         return Err(ArgError::ConstructWithoutPlace);
@@ -572,6 +598,20 @@ fn parse_ghost(value: OsString) -> Result<(String, (i32, i32)), ArgError> {
             parts.next().is_none().then(|| (name.to_string(), (x, y)))
         })
         .ok_or_else(|| ArgError::InvalidGhost(value.to_string_lossy().into_owned()))
+}
+
+/// Parses `NAME,PLAYER,X,Y`.
+fn parse_spawn(value: &OsString) -> Option<(String, u8, (i32, i32))> {
+    let s = value.to_str()?;
+    let mut parts = s.split(',');
+    let name = parts.next().filter(|n| !n.is_empty())?;
+    let player = parts.next()?.parse().ok()?;
+    let x = parts.next()?.parse().ok()?;
+    let y = parts.next()?.parse().ok()?;
+    parts
+        .next()
+        .is_none()
+        .then(|| (name.to_string(), player, (x, y)))
 }
 
 /// Parses `X,Y` tile coordinates. Any integers are accepted; the camera clamps to the map.
@@ -768,6 +808,7 @@ mod tests {
             rally: None,
             ping: None,
             place: Vec::new(),
+            spawn: Vec::new(),
             construct: None,
             orders: Vec::new(),
         };
@@ -1046,6 +1087,37 @@ mod tests {
         assert_eq!(
             parse_strs(&["--center", "1,1", "--center", "2,2"]),
             Err(ArgError::Repeated("--center"))
+        );
+    }
+
+    #[test]
+    fn spawn_repeats_and_needs_a_screenshot() {
+        let Mode::Screenshot { view, .. } = run(&[
+            "--screenshot",
+            "a.png",
+            "--spawn",
+            "tank,1,4,5",
+            "--spawn",
+            "harvester,0,-1,2",
+        ]) else {
+            panic!("parses");
+        };
+        assert_eq!(
+            view.spawn,
+            [
+                ("tank".to_string(), 1, (4, 5)),
+                ("harvester".to_string(), 0, (-1, 2))
+            ]
+        );
+        for bad in ["tank,1,4", "tank,256,4,5", ",1,4,5", "tank,1,4,5,6"] {
+            assert_eq!(
+                parse_strs(&["--screenshot", "a.png", "--spawn", bad]),
+                Err(ArgError::InvalidSpawn(bad.into()))
+            );
+        }
+        assert_eq!(
+            parse_strs(&["--spawn", "tank,1,4,5"]),
+            Err(ArgError::SpawnWithoutScreenshot)
         );
     }
 

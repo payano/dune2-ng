@@ -12,17 +12,23 @@
 //!   rates (ore units, per second); how each is produced ([`BuildDef`]).
 //! - `buildings.ron` ([`BuildingsFile`]): building types (footprints, which are refineries,
 //!   how each is produced) and the build distance.
+//! - `weapons.ron` ([`WeaponsFile`]): armour types, weapon types (damage, range, reload,
+//!   projectile speed, damage against each armour type) and how far units chase.
+//!
+//! Units and buildings name their armour type and units their weapon, so all three files
+//! are loaded together.
 //!
 //! The order of the entries is the kind id: the first unit is `UnitKind(0)`.
 
 pub mod decimal;
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
 use game_core::{
-    BuildingKind, BuildingType, HarvesterStats, Recipe, Rules, RulesError, TICKS_PER_SECOND,
-    UnitType,
+    ArmourKind, BuildingKind, BuildingType, HarvesterStats, Recipe, Rules, RulesError,
+    TICKS_PER_SECOND, UnitType, WeaponKind, WeaponType,
 };
 use serde::{Deserialize, Serialize};
 
@@ -32,6 +38,8 @@ pub use decimal::Decimal;
 pub const UNITS_FILE: &str = "units.ron";
 /// File name of the building types in the data directory.
 pub const BUILDINGS_FILE: &str = "buildings.ron";
+/// File name of the armour and weapon types in the data directory.
+pub const WEAPONS_FILE: &str = "weapons.ron";
 
 /// `units.ron`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +62,13 @@ pub struct UnitDef {
     /// How it is produced; absent for units only placed by a map or mission.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build: Option<BuildDef>,
+    /// Hit points.
+    pub health: u32,
+    /// Name of its armour type in `weapons.ron`.
+    pub armour: String,
+    /// Name of the weapon it fires, from `weapons.ron`; absent for unarmed units.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weapon: Option<String>,
 }
 
 /// How a unit or building type is produced (see [`Recipe`]).
@@ -108,6 +123,42 @@ pub struct BuildingDef {
     /// How it is produced; absent for buildings only placed by a map or mission.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build: Option<BuildDef>,
+    /// Hit points.
+    pub health: u32,
+    /// Name of its armour type in `weapons.ron`.
+    pub armour: String,
+}
+
+/// `weapons.ron`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WeaponsFile {
+    /// How far beyond its weapon's range a unit on an attack-move or guard order chases an
+    /// enemy, in tiles.
+    pub chase_range: Decimal,
+    /// Armour type names.
+    pub armours: Vec<String>,
+    pub weapons: Vec<WeaponDef>,
+}
+
+/// One weapon type in `weapons.ron` (see [`WeaponType`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WeaponDef {
+    /// Identifier units name it by.
+    pub name: String,
+    /// Hit points a hit takes before armour.
+    pub damage: u32,
+    /// Range in tiles.
+    pub range: Decimal,
+    /// Seconds between shots at 1× game speed; rounded down to whole ticks, at least one.
+    pub reload: Decimal,
+    /// Projectile speed in tiles per second at 1× game speed.
+    pub projectile_speed: Decimal,
+    /// Percent of `damage` dealt to each armour type, by name; armour types left out take
+    /// 100%.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub versus: BTreeMap<String, u32>,
 }
 
 #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's signature")]
@@ -170,6 +221,28 @@ pub fn parse_units(text: &str) -> Result<UnitsFile, DataError> {
     })
 }
 
+/// Parses `weapons.ron` text.
+///
+/// # Errors
+/// The RON error with its position.
+pub fn parse_weapons(text: &str) -> Result<WeaponsFile, DataError> {
+    ron::from_str(text).map_err(|error| DataError::Parse {
+        file: WEAPONS_FILE.into(),
+        error: Box::new(error),
+    })
+}
+
+/// Seconds at 1× game speed as whole ticks, rounded down; `None` if under one tick or out
+/// of range.
+fn seconds_to_ticks(seconds: Decimal) -> Option<u32> {
+    let (units, scale) = seconds.parts();
+    units
+        .checked_mul(i64::from(TICKS_PER_SECOND))
+        .map(|t| t / 10i64.pow(scale))
+        .and_then(|t| u32::try_from(t).ok())
+        .filter(|&t| t > 0)
+}
+
 /// Parses `buildings.ron` text.
 ///
 /// # Errors
@@ -183,14 +256,47 @@ pub fn parse_buildings(text: &str) -> Result<BuildingsFile, DataError> {
 
 /// Converts parsed files into the simulation's rule tables and validates them.
 ///
-/// Speeds go from tiles per second to tiles per tick (÷ [`TICKS_PER_SECOND`]), rounded toward
-/// zero to a raw fixed-point unit ([`Decimal::to_fx_per`]). Production times go from seconds
-/// to ticks, rounded down; `at` names are looked up among the building types.
+/// Speeds (of units and projectiles) go from tiles per second to tiles per tick
+/// (÷ [`TICKS_PER_SECOND`]), rounded toward zero to a raw fixed-point unit
+/// ([`Decimal::to_fx_per`]). Production and reload times go from seconds to ticks, rounded
+/// down; `at`, `armour` and `weapon` names, and the armour names in `versus`, are looked up
+/// in their tables.
 ///
 /// # Errors
-/// A value out of range, or tables [`Rules::validate`] rejects.
-pub fn to_rules(units: &UnitsFile, buildings: &BuildingsFile) -> Result<Rules, DataError> {
+/// A value out of range, an unknown name, or tables [`Rules::validate`] rejects.
+pub fn to_rules(
+    units: &UnitsFile,
+    buildings: &BuildingsFile,
+    weapons: &WeaponsFile,
+) -> Result<Rules, DataError> {
     let ticks = i32::try_from(TICKS_PER_SECOND).expect("20 ticks per second");
+    let armour = |file: &str, name: &str, armour: &str| {
+        weapons
+            .armours
+            .iter()
+            .position(|a| a == armour)
+            .and_then(|i| u16::try_from(i).ok())
+            .map(ArmourKind)
+            .ok_or_else(|| DataError::Value {
+                file: file.into(),
+                message: format!("`{name}`: unknown armour `{armour}`"),
+            })
+    };
+    let weapon_kind = |name: &str, weapon: &Option<String>| -> Result<_, DataError> {
+        let Some(weapon) = weapon else {
+            return Ok(None);
+        };
+        weapons
+            .weapons
+            .iter()
+            .position(|w| &w.name == weapon)
+            .and_then(|i| u16::try_from(i).ok())
+            .map(|i| Some(WeaponKind(i)))
+            .ok_or_else(|| DataError::Value {
+                file: UNITS_FILE.into(),
+                message: format!("unit `{name}`: unknown weapon `{weapon}`"),
+            })
+    };
     let recipe = |file: &str, name: &str, build: &Option<BuildDef>| -> Result<_, DataError> {
         let Some(def) = build else {
             return Ok(None);
@@ -205,12 +311,7 @@ pub fn to_rules(units: &UnitsFile, buildings: &BuildingsFile) -> Result<Rules, D
             .position(|b| b.name == def.at)
             .and_then(|i| u16::try_from(i).ok())
             .ok_or_else(|| error(format!("built at unknown building `{}`", def.at)))?;
-        let (units, scale) = def.time.parts();
-        let ticks = units
-            .checked_mul(i64::from(TICKS_PER_SECOND))
-            .map(|t| t / 10i64.pow(scale))
-            .and_then(|t| u32::try_from(t).ok())
-            .filter(|&t| t > 0)
+        let ticks = seconds_to_ticks(def.time)
             .ok_or_else(|| error(format!("build time {} out of range", def.time)))?;
         Ok(Some(Recipe {
             made_at: BuildingKind(made_at),
@@ -235,6 +336,38 @@ pub fn to_rules(units: &UnitsFile, buildings: &BuildingsFile) -> Result<Rules, D
                     unload_rate: h.unload_rate,
                 }),
                 recipe: recipe(UNITS_FILE, &def.name, &def.build)?,
+                health: def.health,
+                armour: armour(UNITS_FILE, &def.name, &def.armour)?,
+                weapon: weapon_kind(&def.name, &def.weapon)?,
+            })
+        })
+        .collect::<Result<Vec<_>, DataError>>()?;
+    let weapon_types = weapons
+        .weapons
+        .iter()
+        .map(|def| {
+            let error = |what: &str, value: &Decimal| DataError::Value {
+                file: WEAPONS_FILE.into(),
+                message: format!("weapon `{}`: {what} {value} out of range", def.name),
+            };
+            let mut versus = vec![100; weapons.armours.len()];
+            for (name, &pct) in &def.versus {
+                let ArmourKind(i) = armour(WEAPONS_FILE, &def.name, name)?;
+                versus[usize::from(i)] = pct;
+            }
+            Ok(WeaponType {
+                name: def.name.clone(),
+                damage: def.damage,
+                range: def
+                    .range
+                    .to_fx()
+                    .ok_or_else(|| error("range", &def.range))?,
+                reload: seconds_to_ticks(def.reload).ok_or_else(|| error("reload", &def.reload))?,
+                projectile_speed: def
+                    .projectile_speed
+                    .to_fx_per(ticks)
+                    .ok_or_else(|| error("projectile speed", &def.projectile_speed))?,
+                versus,
             })
         })
         .collect::<Result<Vec<_>, DataError>>()?;
@@ -251,11 +384,22 @@ pub fn to_rules(units: &UnitsFile, buildings: &BuildingsFile) -> Result<Rules, D
                     refinery: def.refinery,
                     power: def.power,
                     recipe: recipe(BUILDINGS_FILE, &def.name, &def.build)?,
+                    health: def.health,
+                    armour: armour(BUILDINGS_FILE, &def.name, &def.armour)?,
                 })
             })
             .collect::<Result<Vec<_>, DataError>>()?,
         build_distance: buildings.build_distance,
         low_power_min_speed: buildings.low_power_min_speed,
+        armours: weapons.armours.clone(),
+        weapons: weapon_types,
+        chase_range: weapons
+            .chase_range
+            .to_fx()
+            .ok_or_else(|| DataError::Value {
+                file: WEAPONS_FILE.into(),
+                message: format!("chase_range {} out of range", weapons.chase_range),
+            })?,
     };
     rules
         .validate()
@@ -263,12 +407,16 @@ pub fn to_rules(units: &UnitsFile, buildings: &BuildingsFile) -> Result<Rules, D
     Ok(rules)
 }
 
-/// Parses both files' text and converts them ([`to_rules`]).
+/// Parses the three files' text and converts them ([`to_rules`]).
 ///
 /// # Errors
-/// See [`parse_units`], [`parse_buildings`] and [`to_rules`].
-pub fn rules_from_str(units: &str, buildings: &str) -> Result<Rules, DataError> {
-    to_rules(&parse_units(units)?, &parse_buildings(buildings)?)
+/// See [`parse_units`], [`parse_buildings`], [`parse_weapons`] and [`to_rules`].
+pub fn rules_from_str(units: &str, buildings: &str, weapons: &str) -> Result<Rules, DataError> {
+    to_rules(
+        &parse_units(units)?,
+        &parse_buildings(buildings)?,
+        &parse_weapons(weapons)?,
+    )
 }
 
 /// Loads the rules from the files in `dir`.
@@ -280,7 +428,11 @@ pub fn load_rules(dir: &Path) -> Result<Rules, DataError> {
         let path = dir.join(name);
         std::fs::read_to_string(&path).map_err(|error| DataError::Io { path, error })
     };
-    rules_from_str(&read(UNITS_FILE)?, &read(BUILDINGS_FILE)?)
+    rules_from_str(
+        &read(UNITS_FILE)?,
+        &read(BUILDINGS_FILE)?,
+        &read(WEAPONS_FILE)?,
+    )
 }
 
 /// The shipped data directory: the first `assets/data` holding [`UNITS_FILE`] in the working
@@ -316,7 +468,11 @@ pub fn load_shipped_rules() -> Result<Rules, DataError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use game_core::{BuildingKind, Fx, UnitKind};
+    use game_core::{ArmourKind, BuildingKind, Fx, UnitKind, WeaponKind};
+
+    /// A minimal `weapons.ron` for the inline examples: armour `a`, weapon `w`.
+    const WEAPONS: &str = r#"(chase_range: "2", armours: ["a"], weapons: [(name: "w",
+        damage: 5, range: "3", reload: "1", projectile_speed: "10")])"#;
 
     fn shipped_dir() -> PathBuf {
         find_data_dir().expect("the source tree has assets/data")
@@ -345,7 +501,8 @@ mod tests {
     fn stats_come_from_the_files() {
         let units = parse_units(&read(UNITS_FILE)).expect("parses");
         let buildings = parse_buildings(&read(BUILDINGS_FILE)).expect("parses");
-        let rules = to_rules(&units, &buildings).expect("valid");
+        let weapons = parse_weapons(&read(WEAPONS_FILE)).expect("parses");
+        let rules = to_rules(&units, &buildings, &weapons).expect("valid");
         for (def, ty) in units.units.iter().zip(&rules.units) {
             assert_eq!(def.name, ty.name);
             assert_eq!(Some(ty.speed), def.speed.to_fx_per(20));
@@ -369,7 +526,35 @@ mod tests {
         assert!(power("power_plant") > 0 && power("factory") < 0);
         for (def, ty) in buildings.buildings.iter().zip(&rules.buildings) {
             assert_eq!(def.power, ty.power);
+            assert_eq!(def.health, ty.health);
+            assert_eq!(weapons.armours[usize::from(ty.armour.0)], def.armour);
         }
+        // Combat: the tank fires the cannon; the harvester is unarmed; everything has health.
+        for (def, ty) in units.units.iter().zip(&rules.units) {
+            assert_eq!(def.health, ty.health);
+            assert_eq!(weapons.armours[usize::from(ty.armour.0)], def.armour);
+        }
+        assert_eq!(rules.armours, weapons.armours);
+        let cannon_kind = WeaponKind(0);
+        assert_eq!(rules.units[0].weapon, Some(cannon_kind));
+        assert_eq!(rules.units[1].weapon, None);
+        let cannon = rules.weapon(cannon_kind).expect("a weapon");
+        let def = &weapons.weapons[0];
+        assert_eq!(cannon.name, def.name);
+        assert_eq!(cannon.damage, def.damage);
+        assert_eq!(Some(cannon.range), def.range.to_fx());
+        assert_eq!(
+            Some(cannon.projectile_speed),
+            def.projectile_speed.to_fx_per(20)
+        );
+        let (reload, scale) = def.reload.parts();
+        assert_eq!(i64::from(cannon.reload), reload * 20 / 10i64.pow(scale));
+        for (i, name) in rules.armours.iter().enumerate() {
+            let pct = def.versus.get(name).copied().unwrap_or(100);
+            let armour = ArmourKind(u16::try_from(i).unwrap());
+            assert_eq!(cannon.damage_to(armour), cannon.damage * pct / 100);
+        }
+        assert_eq!(Some(rules.chase_range), weapons.chase_range.to_fx());
         // The values shipped today, to the raw unit: 2.5 tiles/s is exactly 1/8 tile per
         // tick; 1.5 tiles/s is 0.075, truncated to 4915/65536.
         let tank = rules.unit(rules.unit_kind("tank").unwrap()).unwrap();
@@ -408,15 +593,19 @@ mod tests {
     fn files_round_trip_through_ron() {
         let units = parse_units(&read(UNITS_FILE)).expect("parses");
         let buildings = parse_buildings(&read(BUILDINGS_FILE)).expect("parses");
+        let weapons = parse_weapons(&read(WEAPONS_FILE)).expect("parses");
         let pretty = ron::ser::PrettyConfig::default();
         let units_text = ron::ser::to_string_pretty(&units, pretty.clone()).expect("writes");
-        let buildings_text = ron::ser::to_string_pretty(&buildings, pretty).expect("writes");
+        let buildings_text =
+            ron::ser::to_string_pretty(&buildings, pretty.clone()).expect("writes");
+        let weapons_text = ron::ser::to_string_pretty(&weapons, pretty).expect("writes");
         // Decimals are written as strings, never as float literals.
         assert!(units_text.contains("speed: \"2.5\""), "{units_text}");
         assert_eq!(parse_units(&units_text).unwrap(), units);
         assert_eq!(parse_buildings(&buildings_text).unwrap(), buildings);
+        assert_eq!(parse_weapons(&weapons_text).unwrap(), weapons);
         assert_eq!(
-            rules_from_str(&units_text, &buildings_text).unwrap(),
+            rules_from_str(&units_text, &buildings_text, &weapons_text).unwrap(),
             load_shipped_rules().unwrap()
         );
     }
@@ -428,7 +617,10 @@ mod tests {
         assert_eq!(a.hash(), b.hash());
         let mut text = read(UNITS_FILE);
         text = text.replace("\"2.5\"", "\"2.4\"");
-        let changed = rules_from_str(&text, &read(BUILDINGS_FILE)).unwrap();
+        let changed = rules_from_str(&text, &read(BUILDINGS_FILE), &read(WEAPONS_FILE)).unwrap();
+        assert_ne!(changed.hash(), a.hash());
+        let weapons = read(WEAPONS_FILE).replace("damage: 40", "damage: 41");
+        let changed = rules_from_str(&read(UNITS_FILE), &read(BUILDINGS_FILE), &weapons).unwrap();
         assert_ne!(changed.hash(), a.hash());
     }
 
@@ -442,38 +634,38 @@ mod tests {
 
     #[test]
     fn mistakes_are_reported() {
-        let buildings = r#"(build_distance: 2, low_power_min_speed: 25, buildings: [(name: "a", size: (2, 2))])"#;
+        let buildings = r#"(build_distance: 2, low_power_min_speed: 25, buildings: [(name: "a", size: (2, 2), health: 10, armour: "a")])"#;
         // Unknown and missing fields.
-        assert!(parse_units(r#"(units: [(name: "t", speed: "1", armour: 3)])"#).is_err());
+        assert!(parse_units(r#"(units: [(name: "t", speed: "1", colour: 3)])"#).is_err());
         assert!(parse_units(r#"(units: [(name: "t")])"#).is_err());
         // Out of range for the simulation.
-        let units = r#"(units: [(name: "t", speed: "-1")])"#;
+        let units = r#"(units: [(name: "t", speed: "-1", health: 10, armour: "a")])"#;
         assert!(matches!(
-            rules_from_str(units, buildings),
+            rules_from_str(units, buildings, WEAPONS),
             Err(DataError::Rules {
                 error: RulesError::NegativeSpeed(_)
             })
         ));
-        let units = r#"(units: [(name: "t", speed: "1"), (name: "t", speed: "2")])"#;
+        let units = r#"(units: [(name: "t", speed: "1", health: 10, armour: "a"), (name: "t", speed: "2", health: 10, armour: "a")])"#;
         assert!(matches!(
-            rules_from_str(units, buildings),
+            rules_from_str(units, buildings, WEAPONS),
             Err(DataError::Rules {
                 error: RulesError::DuplicateName(_)
             })
         ));
-        let units = r#"(units: [(name: "t", speed: "1")])"#;
-        let bad = r#"(build_distance: 2, low_power_min_speed: 25, buildings: [(name: "a", size: (0, 2))])"#;
+        let units = r#"(units: [(name: "t", speed: "1", health: 10, armour: "a")])"#;
+        let bad = r#"(build_distance: 2, low_power_min_speed: 25, buildings: [(name: "a", size: (0, 2), health: 10, armour: "a")])"#;
         assert!(matches!(
-            rules_from_str(units, bad),
+            rules_from_str(units, bad, WEAPONS),
             Err(DataError::Rules {
                 error: RulesError::BadFootprint(_)
             })
         ));
-        assert!(rules_from_str(units, buildings).is_ok());
-        let idle = r#"#![enable(implicit_some)] (units: [(name: "h", speed: "1",
+        assert!(rules_from_str(units, buildings, WEAPONS).is_ok());
+        let idle = r#"#![enable(implicit_some)] (units: [(name: "h", speed: "1", health: 10, armour: "a",
             harvester: (capacity: 10, gather_rate: 0, unload_rate: 5))])"#;
         assert!(matches!(
-            rules_from_str(idle, buildings),
+            rules_from_str(idle, buildings, WEAPONS),
             Err(DataError::Rules {
                 error: RulesError::BadHarvester(_)
             })
@@ -481,31 +673,31 @@ mod tests {
         // Production: an unknown producer, a time under one tick.
         let made = |at: &str, time: &str| {
             format!(
-                r#"#![enable(implicit_some)] (units: [(name: "t", speed: "1",
+                r#"#![enable(implicit_some)] (units: [(name: "t", speed: "1", health: 10, armour: "a",
                     build: (at: "{at}", cost: 5, time: "{time}"))])"#
             )
         };
-        let error = rules_from_str(&made("nowhere", "1"), buildings).unwrap_err();
+        let error = rules_from_str(&made("nowhere", "1"), buildings, WEAPONS).unwrap_err();
         assert!(error.to_string().contains("nowhere"), "{error}");
-        let error = rules_from_str(&made("a", "0.04"), buildings).unwrap_err();
+        let error = rules_from_str(&made("a", "0.04"), buildings, WEAPONS).unwrap_err();
         assert!(error.to_string().contains("build time"), "{error}");
-        let rules = rules_from_str(&made("a", "0.05"), buildings).unwrap();
+        let rules = rules_from_str(&made("a", "0.05"), buildings, WEAPONS).unwrap();
         assert_eq!(rules.units[0].recipe.unwrap().ticks, 1);
-        let rules = rules_from_str(&made("a", "2.57"), buildings).unwrap();
+        let rules = rules_from_str(&made("a", "2.57"), buildings, WEAPONS).unwrap();
         assert_eq!(rules.units[0].recipe.unwrap().ticks, 51);
         // Power out of range; a missing floor.
-        let units = r#"(units: [(name: "t", speed: "1")])"#;
+        let units = r#"(units: [(name: "t", speed: "1", health: 10, armour: "a")])"#;
         let bad = r#"(build_distance: 2, low_power_min_speed: 25,
-            buildings: [(name: "a", size: (2, 2), power: -200000)])"#;
+            buildings: [(name: "a", size: (2, 2), power: -200000, health: 10, armour: "a")])"#;
         assert!(matches!(
-            rules_from_str(units, bad),
+            rules_from_str(units, bad, WEAPONS),
             Err(DataError::Rules {
                 error: RulesError::BadPower(_)
             })
         ));
         let bad = r#"(build_distance: 2, low_power_min_speed: 101, buildings: [])"#;
         assert!(matches!(
-            rules_from_str(units, bad),
+            rules_from_str(units, bad, WEAPONS),
             Err(DataError::Rules {
                 error: RulesError::BadLowPowerSpeed(101)
             })
@@ -513,5 +705,73 @@ mod tests {
         assert!(parse_buildings(r#"(build_distance: 2, buildings: [])"#).is_err());
         let error = load_rules(Path::new("/nonexistent")).unwrap_err();
         assert!(matches!(error, DataError::Io { .. }), "{error}");
+    }
+
+    #[test]
+    fn combat_mistakes_are_reported() {
+        let buildings = r#"(build_distance: 2, low_power_min_speed: 25,
+            buildings: [(name: "b", size: (2, 2), health: 10, armour: "a")])"#;
+        let unit = |rest: &str| {
+            format!(
+                r#"#![enable(implicit_some)]
+                (units: [(name: "t", speed: "1", health: 10, {rest})])"#
+            )
+        };
+        let ok = unit(r#"armour: "a", weapon: "w""#);
+        let rules = rules_from_str(&ok, buildings, WEAPONS).unwrap();
+        let gun = rules.unit_weapon(UnitKind(0)).expect("armed");
+        // 10 tiles a second is half a tile a tick; one second is 20 ticks.
+        assert_eq!((gun.projectile_speed, gun.reload), (Fx::HALF, 20));
+        assert_eq!(gun.versus, [100], "left out: full damage");
+        assert_eq!(rules.chase_range, Fx::from_int(2));
+        // Unknown names.
+        let error = rules_from_str(&unit(r#"armour: "z""#), buildings, WEAPONS).unwrap_err();
+        assert!(error.to_string().contains("unknown armour `z`"), "{error}");
+        let error =
+            rules_from_str(&unit(r#"armour: "a", weapon: "v""#), buildings, WEAPONS).unwrap_err();
+        assert!(error.to_string().contains("unknown weapon `v`"), "{error}");
+        let bad_building = buildings.replace(r#"armour: "a""#, r#"armour: "q""#);
+        let error = rules_from_str(&ok, &bad_building, WEAPONS).unwrap_err();
+        assert!(error.to_string().contains("unknown armour `q`"), "{error}");
+        let weapons = |change: (&str, &str)| WEAPONS.replace(change.0, change.1);
+        let versus = weapons((r#"reload: "1""#, r#"reload: "1", versus: {"x": 50}"#));
+        let error = rules_from_str(&ok, buildings, &versus).unwrap_err();
+        assert!(error.to_string().contains("unknown armour `x`"), "{error}");
+        // Out of range.
+        let quick = weapons((r#"reload: "1""#, r#"reload: "0.04""#));
+        let error = rules_from_str(&ok, buildings, &quick).unwrap_err();
+        assert!(error.to_string().contains("reload"), "{error}");
+        let far = weapons((r#"range: "3""#, r#"range: "17""#));
+        assert!(matches!(
+            rules_from_str(&ok, buildings, &far),
+            Err(DataError::Rules {
+                error: RulesError::BadWeapon(_)
+            })
+        ));
+        let dead = unit(r#"armour: "a""#).replace("health: 10", "health: 0");
+        assert!(matches!(
+            rules_from_str(&dead, buildings, WEAPONS),
+            Err(DataError::Rules {
+                error: RulesError::BadHealth(_)
+            })
+        ));
+        let armed_harvester = unit(
+            r#"armour: "a", weapon: "w", harvester: (capacity: 1, gather_rate: 1, unload_rate: 1)"#,
+        );
+        assert!(matches!(
+            rules_from_str(&armed_harvester, buildings, WEAPONS),
+            Err(DataError::Rules {
+                error: RulesError::BadArmament(_)
+            })
+        ));
+        // Health and armour are required.
+        assert!(parse_units(r#"(units: [(name: "t", speed: "1", armour: "a")])"#).is_err());
+        assert!(
+            parse_buildings(
+                r#"(build_distance: 2, low_power_min_speed: 25,
+            buildings: [(name: "b", size: (2, 2), health: 10)])"#
+            )
+            .is_err()
+        );
     }
 }

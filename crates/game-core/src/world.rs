@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 
 use crate::building::{self, Building, BuildingId, PlaceError};
+use crate::combat::{self, Projectile, Target};
 use crate::command::{Command, Order};
 use crate::crowd::{self, Grid};
 use crate::economy::{self, Harvest, Job};
@@ -74,6 +75,12 @@ pub struct Unit {
     /// Orders to carry out after `order`, next first ([`Command::Order`] with `queue`).
     /// Empty whenever `order` is `None`.
     pub queue: Vec<Order>,
+    /// Hit points left; positive (a unit at zero is removed in the step that took them).
+    pub health: u32,
+    /// Ticks until the weapon can fire again; `0` when ready (see [`combat`]).
+    pub cooldown: u32,
+    /// What the unit fires at when in range (see [`combat`]); `None` for unarmed units.
+    pub aim: Option<Target>,
 }
 
 /// The whole simulation state.
@@ -84,16 +91,16 @@ pub struct Unit {
 pub struct World {
     tick: u64,
     /// The balance tables; never change after construction.
-    rules: Rules,
+    pub(crate) rules: Rules,
     /// [`Rules::hash`] of `rules`, computed once.
     rules_hash: u64,
-    map: Map,
+    pub(crate) map: Map,
     rng: Rng,
     /// Sorted by id; ids increase monotonically, so pushing keeps it sorted.
-    units: Vec<Unit>,
+    pub(crate) units: Vec<Unit>,
     next_unit_id: u32,
     /// Sorted by id; ids increase monotonically, so pushing keeps it sorted.
-    buildings: Vec<Building>,
+    pub(crate) buildings: Vec<Building>,
     next_building_id: u32,
     /// Credits per player, indexed by [`PlayerId`]; players past the end have none. Grows
     /// when a player beyond it first gains credits.
@@ -108,6 +115,9 @@ pub struct World {
     path_nodes: u32,
     /// Scratch: units bucketed by tile.
     grid: Grid,
+    /// Shots in flight, sorted by id; ids increase monotonically.
+    pub(crate) projectiles: Vec<Projectile>,
+    pub(crate) next_projectile_id: u32,
 }
 
 impl World {
@@ -136,6 +146,8 @@ impl World {
             path_queue: VecDeque::new(),
             path_nodes: 0,
             grid: Grid::default(),
+            projectiles: Vec::new(),
+            next_projectile_id: 0,
         }
     }
 
@@ -165,10 +177,11 @@ impl World {
         self.add_unit(owner, kind, pos)
     }
 
-    /// Adds an idle `kind` unit of `owner` at `pos`, with its type's speed; `kind` exists.
+    /// Adds an idle `kind` unit of `owner` at `pos`, with its type's speed and health;
+    /// `kind` exists.
     fn add_unit(&mut self, owner: PlayerId, kind: UnitKind, pos: FxVec) -> UnitId {
         let ty = self.rules.unit(kind).expect("checked by the caller");
-        let (speed, harvest) = (ty.speed, ty.harvester.map(|_| Harvest::NEW));
+        let (speed, harvest, health) = (ty.speed, ty.harvester.map(|_| Harvest::NEW), ty.health);
         let id = UnitId(self.next_unit_id);
         self.next_unit_id += 1;
         self.units.push(Unit {
@@ -185,6 +198,9 @@ impl World {
             harvest,
             order: None,
             queue: Vec::new(),
+            health,
+            cooldown: 0,
+            aim: None,
         });
         id
     }
@@ -297,6 +313,7 @@ impl World {
             self.map.set_blocked(x, y, true);
         }
         self.pathfinder.refresh(&self.map);
+        let health = self.rules.building(kind).expect("checked").health;
         self.buildings.push(Building {
             id,
             owner,
@@ -304,6 +321,7 @@ impl World {
             origin,
             size,
             production: Production::default(),
+            health,
         });
         Ok(id)
     }
@@ -416,7 +434,8 @@ impl World {
     ///    Units already moving keep their waypoints: one whose next leg now crosses the
     ///    building is blocked at its edge and asks for a new path (see below), and a target on
     ///    the footprint counts as unreachable (the path ends next to it). `Queue`, `Cancel`
-    ///    and `SetRally` change a producer's queue and rally point ([`production`]).
+    ///    and `SetRally` change a producer's queue and rally point ([`production`]). Then
+    ///    orders that are done end, and queued ones start.
     /// 3. **Production**, in building id order: the first item of each queue advances one
     ///    tick if its owner's power allows it this tick ([`power`](crate::power)) and they
     ///    can pay the tick's share; a finished unit rolls out and, unless it
@@ -426,21 +445,28 @@ impl World {
     ///    [`economy`]): gathers or unloads, or gives itself a move order, which joins the path
     ///    queue like a player's. A player's `Move` takes a harvester out of the loop until it
     ///    stops.
-    /// 5. **Paths**: serves the path queue from the front with a budget of
+    /// 5. **Combat**, in id order: every armed unit settles its aim, chases or stops for it
+    ///    or heads back to its order's point (joining the path queue), and fires if the aim
+    ///    is in range and the weapon has reloaded ([`combat`]).
+    /// 6. **Paths**: serves the path queue from the front with a budget of
     ///    [`PATH_NODES_PER_TICK`] node pops; a search that runs out pauses and resumes next
     ///    tick (see [`path`]). A search runs from the unit's tile to its target's
     ///    tile, or to the nearest reachable tile if the target cannot be reached, and is
     ///    smoothed into waypoints ([`path::smooth`]) when it finishes. Short paths are ready in
     ///    the tick they are ordered, so most units start moving at once.
-    /// 6. **Movement**, in id order: a moving unit walks along its waypoints by up to `speed`,
+    /// 7. **Movement**, in id order: a moving unit walks along its waypoints by up to `speed`,
     ///    turning at waypoints without losing distance, unless it side-steps oncoming traffic
     ///    this tick ([`crowd`]). Reaching the last waypoint makes it idle. A unit
     ///    with zero speed keeps its orders without moving, unless it already stands on its
     ///    destination.
-    /// 7. **Crowds**: units touching an idle unit at their destination stop; overlapping units
+    /// 8. **Crowds**: units touching an idle unit at their destination stop; overlapping units
     ///    are pushed apart; units jammed near their destination stop ([`crowd`]).
-    /// 8. Units whose move was blocked (see below) request a new path, in id order.
-    /// 9. Increments [`World::tick`].
+    /// 9. Units whose move was blocked (see below) request a new path, in id order.
+    /// 10. **Projectiles**, in id order: each flies toward its target and hits it on arrival
+    ///     ([`combat`]).
+    /// 11. Units and buildings with no health left are removed; a building's tiles become
+    ///     passable and the pathfinder is refreshed.
+    /// 12. Increments [`World::tick`].
     ///
     /// # Blocked moves
     /// A unit never enters an impassable tile ([`Map::is_passable`]: mountains and cliffs) or
@@ -462,6 +488,7 @@ impl World {
         self.run_orders();
         self.run_production();
         self.run_economy();
+        self.run_combat();
         self.find_paths();
 
         let before: Vec<_> = self.units.iter().map(crowd::remaining).collect();
@@ -482,6 +509,8 @@ impl World {
         for id in blocked {
             self.request_path(id);
         }
+        self.run_projectiles();
+        self.remove_dead();
         self.tick += 1;
     }
 
@@ -506,17 +535,24 @@ impl World {
     ///    manual 4), then the refinery id (`u32`) for return and unload or the tick (`u64`)
     ///    for rest. Then the order: `u8` `0` for none, or `1` followed by the order; then the
     ///    queue length (`u64`) and each queued order. An order is a `u8` tag (move 0, harvest
-    ///    1, unload 2) followed by the target (x then y), the tile (`i32` x then y) or the
-    ///    refinery id (`u32`).
+    ///    1, unload 2, attack 3, attack-move 4, guard 5) followed by the target (x then y),
+    ///    the tile (`i32` x then y), the refinery id (`u32`), the attacked target or the
+    ///    point (x then y). Then the health and cooldown (`u32`) and the aim (`u8` `0` for
+    ///    none, or `1` followed by the target). A target is a `u8` `0` and the unit id or `1`
+    ///    and the building id (`u32`).
     /// 5. The next building id (`u32`), the building count (`u64`), then every building in id
     ///    order: id (`u32`), owner (`u8`), kind (`u16`), origin x and y, width and height
     ///    (`i32`), then its production: the queue length (`u64`), each item (`u8` `0` and the
     ///    unit kind or `1` and the building kind, as `u16`), the progress and credits spent
-    ///    (`u32`), and the rally point (`u8` `0` for none, or `1` followed by x and y).
+    ///    (`u32`), and the rally point (`u8` `0` for none, or `1` followed by x and y); then
+    ///    its health (`u32`).
     /// 6. The credits: the number of entries (`u64`), then each player's (`u32`) by id.
     /// 7. The path queue: its length (`u64`) and each unit id (`u32`) from the front; then the
     ///    paused search (`u8` `0` for none, or `1` followed by its start, goal and node count
     ///    as `u32`); then the path nodes spent in the last step (`u32`).
+    /// 8. The next projectile id (`u32`), the projectile count (`u64`), then every projectile
+    ///    in id order: id (`u32`), owner (`u8`), weapon (`u16`), `pos` and `prev_pos`, target
+    ///    and aim point.
     ///
     /// New state must be added here, which intentionally changes every checksum.
     #[must_use]
@@ -542,6 +578,7 @@ impl World {
             hash.i32(building.size.0);
             hash.i32(building.size.1);
             hash_production(&mut hash, &building.production);
+            hash.u32(building.health);
         }
         hash.u64(self.credits.len() as u64);
         for &credits in &self.credits {
@@ -561,6 +598,11 @@ impl World {
             }
         }
         hash.u32(self.path_nodes);
+        hash.u32(self.next_projectile_id);
+        hash.u64(self.projectiles.len() as u64);
+        for projectile in &self.projectiles {
+            hash_projectile(&mut hash, projectile);
+        }
         hash.finish()
     }
 
@@ -581,8 +623,9 @@ impl World {
                     .iter()
                     .copied()
                     .filter(|&id| {
-                        self.unit(id)
-                            .is_some_and(|u| u.owner == player && order_applies(u, order))
+                        self.unit(id).is_some_and(|u| {
+                            u.owner == player && order_applies(&self.rules, u, order)
+                        })
                     })
                     .collect();
                 ids.sort_unstable();
@@ -599,7 +642,7 @@ impl World {
                     }
                 }
                 match order {
-                    Order::Move(target) => self.order_move(start, target),
+                    Order::Move(_) | Order::AttackMove(_) => self.order_group(start, order),
                     _ => {
                         for id in start {
                             let i = self.unit_index(id).expect("existing units");
@@ -675,7 +718,17 @@ impl World {
     /// Orders `ids` (existing units, in any order, duplicates allowed) to `target`, as one
     /// group; ignored if `target` is on an impassable or off-map tile (see [`World::step`]).
     /// Their queued orders stay.
-    fn order_move(&mut self, mut ids: Vec<UnitId>, target: FxVec) {
+    fn order_move(&mut self, ids: Vec<UnitId>, target: FxVec) {
+        self.order_group(ids, Order::Move(target));
+    }
+
+    /// Starts `order`, a [`Order::Move`] or [`Order::AttackMove`], for `ids` (existing units
+    /// it applies to, in any order, duplicates allowed) as one group, which shares an arrival
+    /// radius; ignored if its point is on an impassable or off-map tile.
+    fn order_group(&mut self, mut ids: Vec<UnitId>, order: Order) {
+        let (Order::Move(target) | Order::AttackMove(target)) = order else {
+            unreachable!("order_group takes moves and attack-moves");
+        };
         let (tx, ty) = target.tile();
         if !self.map.is_passable(tx, ty) {
             return;
@@ -686,14 +739,16 @@ impl World {
         for id in ids {
             let i = self.unit_index(id).expect("existing units");
             self.begin_move(i, target, arrive_radius);
+            self.units[i].order = Some(order);
         }
     }
 
-    /// Whether `order` from `owner` can start now: a passable tile to move to or harvest at,
-    /// a refinery of the owner's to unload at.
+    /// Whether `order` from `owner` can start now: a passable tile to move to, harvest at,
+    /// attack-move to or guard, a refinery of the owner's to unload at, an enemy to attack.
     fn order_valid(&self, owner: PlayerId, order: Order) -> bool {
         match order {
-            Order::Move(target) => {
+            Order::Attack(target) => self.is_enemy(owner, target),
+            Order::Move(target) | Order::AttackMove(target) | Order::Guard(target) => {
                 let (x, y) = target.tile();
                 self.map.is_passable(x, y)
             }
@@ -730,6 +785,21 @@ impl World {
                 self.begin_move(i, target, crowd::arrival_radius(1));
                 return true;
             }
+            Order::AttackMove(target) | Order::Guard(target) => {
+                self.begin_move(i, target, crowd::arrival_radius(1));
+                self.units[i].order = Some(order);
+                return true;
+            }
+            Order::Attack(target) => {
+                // The combat step chases it, this very tick.
+                let unit = &mut self.units[i];
+                unit.order = Some(order);
+                unit.aim = Some(target);
+                unit.target = None;
+                unit.path.clear();
+                unit.stall = 0;
+                return true;
+            }
             Order::Harvest((x, y)) => (Job::Gather, FxVec::tile_center(x, y)),
             Order::Unload(refinery) => match self.head_for_refinery(owner, tile, Some(refinery)) {
                 (job @ Job::Return(_), Some(target)) => (job, target),
@@ -756,7 +826,9 @@ impl World {
     /// Ends the orders that are done, in unit id order, and starts each such unit's next
     /// queued order, skipping those that can no longer start. A move is done when the unit
     /// stops; an unload when the harvester is no longer returning to or unloading at that
-    /// refinery.
+    /// refinery; an attack when its target is gone; an attack-move when the unit stops with
+    /// no aim; a guard when an order is queued after it. A unit whose attack or guard ends
+    /// stops where it is.
     fn run_orders(&mut self) {
         for i in 0..self.units.len() {
             let unit = &self.units[i];
@@ -768,11 +840,21 @@ impl World {
                     Some(Job::Return(r) | Job::Unload(r)) if r == b
                 ),
                 Some(Order::Harvest(_)) => true,
+                Some(Order::Attack(target)) => !self.is_enemy(unit.owner, target),
+                Some(Order::AttackMove(_)) => unit.target.is_none() && unit.aim.is_none(),
+                Some(Order::Guard(_)) => !unit.queue.is_empty(),
             };
             if !done {
                 continue;
             }
-            self.units[i].order = None;
+            let unit = &mut self.units[i];
+            if matches!(unit.order, Some(Order::Attack(_) | Order::Guard(_))) {
+                unit.target = None;
+                unit.path.clear();
+                unit.stall = 0;
+                unit.aim = None;
+            }
+            unit.order = None;
             let owner = self.units[i].owner;
             while !self.units[i].queue.is_empty() {
                 let next = self.units[i].queue.remove(0);
@@ -968,7 +1050,7 @@ impl World {
     }
 
     /// Queues `id` for a path to its target, restarting its search if it is under way.
-    fn request_path(&mut self, id: UnitId) {
+    pub(crate) fn request_path(&mut self, id: UnitId) {
         if self.path_queue.front() == Some(&id) {
             self.pathfinder.cancel();
         } else if !self.path_queue.contains(&id) {
@@ -1017,7 +1099,7 @@ impl World {
         self.path_nodes = PATH_NODES_PER_TICK - budget;
     }
 
-    fn unit_index(&self, id: UnitId) -> Option<usize> {
+    pub(crate) fn unit_index(&self, id: UnitId) -> Option<usize> {
         self.units.binary_search_by_key(&id, |unit| unit.id).ok()
     }
 
@@ -1306,12 +1388,34 @@ fn hash_unit(hash: &mut Fnv1a, unit: &Unit) {
     for &order in &unit.queue {
         hash_order(hash, order);
     }
+    hash.u32(unit.health);
+    hash.u32(unit.cooldown);
+    match unit.aim {
+        None => hash.u8(0),
+        Some(target) => {
+            hash.u8(1);
+            hash_target(hash, target);
+        }
+    }
 }
 
-/// Feeds `order` into `hash`: a `u8` tag (move 0, harvest 1, unload 2), then the target (x
-/// then y), the tile (`i32` x then y) or the refinery id (`u32`).
+/// Feeds `order` into `hash`: a `u8` tag (move 0, harvest 1, unload 2, attack 3,
+/// attack-move 4, guard 5), then the target (x then y), the tile (`i32` x then y), the
+/// refinery id (`u32`), the attacked target ([`hash_target`]) or the point (x then y).
 fn hash_order(hash: &mut Fnv1a, order: Order) {
     match order {
+        Order::Attack(target) => {
+            hash.u8(3);
+            hash_target(hash, target);
+        }
+        Order::AttackMove(p) => {
+            hash.u8(4);
+            hash.fx_vec(p);
+        }
+        Order::Guard(p) => {
+            hash.u8(5);
+            hash.fx_vec(p);
+        }
         Order::Move(p) => {
             hash.u8(0);
             hash.fx_vec(p);
@@ -1328,12 +1432,39 @@ fn hash_order(hash: &mut Fnv1a, order: Order) {
     }
 }
 
+/// Feeds `target` into `hash`: `u8` `0` and the unit id, or `1` and the building id
+/// (`u32`).
+fn hash_target(hash: &mut Fnv1a, target: Target) {
+    match target {
+        Target::Unit(id) => {
+            hash.u8(0);
+            hash.u32(id.0);
+        }
+        Target::Building(id) => {
+            hash.u8(1);
+            hash.u32(id.0);
+        }
+    }
+}
+
+/// Feeds `projectile` into `hash` (see [`World::checksum`]).
+fn hash_projectile(hash: &mut Fnv1a, p: &Projectile) {
+    hash.u32(p.id.0);
+    hash.u8(p.owner.0);
+    hash.u16(p.weapon.0);
+    hash.fx_vec(p.pos);
+    hash.fx_vec(p.prev_pos);
+    hash_target(hash, p.target);
+    hash.fx_vec(p.aim);
+}
+
 /// Whether `order` is one `unit` can carry out: anyone moves, only harvesters harvest and
-/// unload.
-fn order_applies(unit: &Unit, order: Order) -> bool {
+/// unload, only armed units attack, attack-move and guard.
+fn order_applies(rules: &Rules, unit: &Unit, order: Order) -> bool {
     match order {
         Order::Move(_) => true,
         Order::Harvest(_) | Order::Unload(_) => unit.harvest.is_some(),
+        Order::Attack(_) | Order::AttackMove(_) | Order::Guard(_) => combat::armed(rules, unit),
     }
 }
 
@@ -2167,7 +2298,8 @@ mod tests {
     }
 
     /// A 3×2 map with a mountain, rock and ore; one unit two steps into a move, one idle of
-    /// player 1, and a 1×1 building of player 1 on the rock.
+    /// player 1, and a 1×1 building of player 1 on the rock. The two units are within range
+    /// of each other, so each has fired a shell at the other, still in flight.
     fn small_scenario() -> World {
         let mut map = map_with_mountains(3, 2, &[(1, 0)]);
         map.set_terrain(2, 1, Terrain::Rock);
@@ -2186,7 +2318,9 @@ mod tests {
 
     // Frozen: a failure means the hashed state or its order changed. That is intended when new
     // state is added to the checksum (update the value), and a desync bug otherwise. The value
-    // was cross-checked against an independent Python implementation of the documented order.
+    // before combat state was cross-checked against an independent Python implementation of
+    // the documented order; M3-01 updated it from this implementation, with the new state
+    // pinned field by field above it.
     #[test]
     fn checksum_matches_frozen_value() {
         let world = small_scenario();
@@ -2210,6 +2344,9 @@ mod tests {
                     harvest: None,
                     order: Some(Order::Move(raw_vec(half, TILE + half))),
                     queue: Vec::new(),
+                    health: 100,
+                    cooldown: 4,
+                    aim: Some(Target::Unit(UnitId(1))),
                 },
                 Unit {
                     id: UnitId(1),
@@ -2225,10 +2362,32 @@ mod tests {
                     harvest: None,
                     order: None,
                     queue: Vec::new(),
+                    health: 100,
+                    cooldown: 4,
+                    aim: Some(Target::Unit(UnitId(0))),
                 },
             ]
         );
-        assert_eq!(world.checksum(), 0xa64c_02cf_85b3_42e0);
+        assert_eq!(world.projectiles().len(), 2);
+        assert_eq!(
+            world.projectiles()[0],
+            Projectile {
+                id: combat::ProjectileId(0),
+                owner: PlayerId(0),
+                weapon: crate::rules::WeaponKind(0),
+                pos: raw_vec(TILE + half, half),
+                prev_pos: raw_vec(TILE, half),
+                target: Target::Unit(UnitId(1)),
+                aim: raw_vec(2 * TILE + half, half),
+            }
+        );
+        assert_eq!(world.buildings()[0].health, 500);
+        assert_eq!(world.checksum(), 0x4a07_f901_f24c_f21a);
+    }
+
+    /// Half a tile in raw units.
+    const fn half() -> i32 {
+        TILE / 2
     }
 
     /// Gives unit 1 of [`small_scenario`] an empty hold and `job`.
@@ -2240,7 +2399,48 @@ mod tests {
     fn checksum_changes_when_any_piece_of_state_changes() {
         type Mutation = (&'static str, fn(&mut World));
         let base = small_scenario();
-        let mutations: [Mutation; 66] = [
+        let mutations: [Mutation; 85] = [
+            ("health", |w| w.units[0].health -= 1),
+            ("cooldown", |w| w.units[0].cooldown += 1),
+            ("aim cleared", |w| w.units[0].aim = None),
+            ("aim unit", |w| {
+                w.units[0].aim = Some(Target::Unit(UnitId(0)))
+            }),
+            ("aim building", |w| {
+                w.units[0].aim = Some(Target::Building(BuildingId(1)));
+            }),
+            ("order attack", |w| {
+                w.units[0].order = Some(Order::Attack(Target::Unit(UnitId(1))));
+            }),
+            ("attack building", |w| {
+                w.units[0].order = Some(Order::Attack(Target::Building(BuildingId(1))));
+            }),
+            ("order attack-move", |w| {
+                w.units[0].order = Some(Order::AttackMove(raw_vec(half(), TILE + half())));
+            }),
+            ("order guard", |w| {
+                w.units[0].order = Some(Order::Guard(raw_vec(half(), TILE + half())));
+            }),
+            ("building health", |w| w.buildings[0].health -= 1),
+            ("next projectile id", |w| w.next_projectile_id += 1),
+            ("projectile count", |w| {
+                w.projectiles.pop();
+            }),
+            ("projectile id", |w| {
+                w.projectiles[1].id = combat::ProjectileId(2)
+            }),
+            ("projectile owner", |w| w.projectiles[0].owner = PlayerId(1)),
+            ("projectile weapon", |w| {
+                w.projectiles[0].weapon = crate::rules::WeaponKind(1);
+            }),
+            ("projectile pos", |w| w.projectiles[0].pos.x += Fx::EPSILON),
+            ("projectile prev_pos", |w| {
+                w.projectiles[0].prev_pos.y += Fx::EPSILON
+            }),
+            ("projectile target", |w| {
+                w.projectiles[0].target = Target::Building(BuildingId(1));
+            }),
+            ("projectile aim", |w| w.projectiles[0].aim.x += Fx::EPSILON),
             ("tick", |w| w.tick += 1),
             ("rng", |w| {
                 w.rng.next_u32();

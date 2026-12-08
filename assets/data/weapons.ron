@@ -1,0 +1,30 @@
+// Armour and weapon types. Loaded by the `game-data` crate together with units.ron and
+// buildings.ron, which name them; the order is the kind id.
+//
+// Fractional numbers are decimal strings ("2.5"), never bare RON floats (see units.ron).
+//
+//   chase_range: how far beyond its weapon's range a unit on an attack-move or guard order goes
+//                after an enemy, in tiles.
+//   armours:     armour type names. Units and buildings name one in `armour`.
+//   weapons:
+//     name:             identifier units name in `weapon`.
+//     damage:           hit points a hit takes before armour.
+//     range:            tiles, from the shooter to a unit's centre or the nearest edge of a
+//                       building.
+//     reload:           seconds between shots at 1x game speed (rounded down to whole ticks).
+//     projectile_speed: tiles per second.
+//     versus:           percent of `damage` dealt to each armour type; types left out take 100.
+(
+    chase_range: "4",
+    armours: ["light", "heavy", "structure"],
+    weapons: [
+        (
+            name: "cannon",
+            damage: 40,
+            range: "5",
+            reload: "1.5",
+            projectile_speed: "14",
+            versus: {"light": 100, "heavy": 75, "structure": 50},
+        ),
+    ],
+)

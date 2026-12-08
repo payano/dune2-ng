@@ -68,8 +68,8 @@ strong sun shadows carry most of the look; units need larger faction-colour area
 
 | ID | Item | Done when | Status |
 |---|---|---|---|
-| M3-01 | Health, armour types, weapons (range, damage, reload), projectiles | Combat tests | todo |
-| M3-02 | Attack, attack-move, guard, auto-target nearest enemy in range; smart right-click on an enemy becomes an attack order (`orders.rs` moves to it until then) | Works in play | todo |
+| M3-01 | Health, armour types, weapons (range, damage, reload), projectiles | Combat tests | done (`game-core::combat`: health and armour on unit and building types, weapon types in the new `assets/data/weapons.ron` (damage, range, reload, projectile speed, percent per armour type, chase range); guided projectiles hit their target on arrival; units and buildings at 0 health are removed at the end of the tick, freeing building tiles. Checksum covers health, cooldown, aim, projectiles; frozen values updated (the determinism scenario now fights: shots, losses, attack orders checked). Client: shells with streaks, fading impact puffs, health bars, turrets aim; `--spawn` for screenshots. Shipped tank: 250 HP heavy, cannon 40 dmg, 5 tiles, 1.5 s) |
+| M3-02 | Attack, attack-move, guard, auto-target nearest enemy in range; smart right-click on an enemy becomes an attack order (`orders.rs` moves to it until then) | Works in play | done (`Order::Attack` (chase until destroyed), `AttackMove` (engage within range + chase range, then carry on), `Guard` (defend a point, return; ends when an order is queued after it); idle and moving units fire at enemies in range without changing course. Right click on an enemy unit or building attacks with armed units; F + click attack-moves, H guards. Verified by sim tests and screenshots; not yet played by hand) |
 | M3-03 | Death, destruction, lasting wrecks, explosion events | Events reach the client | todo |
 | M3-04 | Fog of war (explored and visible per player) with line of sight over terrain height + rendering (soft-edged, darkened and desaturated) | Enemies hidden outside vision; ridges block sight in tests | todo |
 | M3-05 | AI player v1: build order, harvesting, defence, attack waves; issues `Command`s only | Beats a passive player; loses to an active one | todo |
@@ -79,6 +79,8 @@ strong sun shadows carry most of the look; units need larger faction-colour area
 | M3-09 | High ground: units on higher ground get extra sight and range; firing uphill at units out of sight is not allowed | Tests for each rule | todo |
 | M3-10 | Ballistic projectiles in fixed-point 3D: arcs for artillery, straight shots for direct fire, terrain blocks or catches shells | Tests: a ridge stops a direct shot; arcs land where computed | todo |
 | M3-11 | Aircraft at altitude: fly over cliffs, separate targeting rules (only some weapons hit air) | Tests; works in play | todo |
+| M3-12 | Harvesters avoid enemy fire: do not pick ore within range of enemy armed units or defences, and flee to the refinery when hit (on some maps the nearest ore lies by the enemy base and the starting harvesters drive into its tanks) | Test: harvesters on such a map keep earning | todo |
+| M3-13 | Target search on the crowd grid instead of scanning every unit, if profiling shows it (each armed unit without an aim scans all units and buildings each tick) | Bench before and after | todo |
 
 ## M4: Tools
 

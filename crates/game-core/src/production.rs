@@ -226,6 +226,7 @@ mod tests {
             origin: (3, 3),
             size: (3, 2),
             production: Production::default(),
+            health: 1,
         }
     }
 
@@ -258,6 +259,9 @@ mod tests {
             harvest: None,
             order: None,
             queue: Vec::new(),
+            health: 1,
+            cooldown: 0,
+            aim: None,
         };
         assert_eq!(exit_tile(&map, &[unit], &b, None), Some((5, 5)));
         // Walled in: nowhere to go.

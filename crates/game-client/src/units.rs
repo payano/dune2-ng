@@ -13,13 +13,17 @@
 //! derived here from the last tick's movement and eased (game time, so turning pauses with
 //! the game).
 //!
+//! # Turrets
+//! A unit's turret turns toward what it aims at ([`game_core::Unit::aim`]), and back to the
+//! front when it aims at nothing, at [`TURRET_RATE`] (game time).
+//!
 //! The model comes from the unit's kind and its colour from its owner, through the
 //! [`Roster`].
 
 use bevy::prelude::*;
 use game_core::{UnitId, World};
 
-use crate::models::{ModelLibrary, spawn_model};
+use crate::models::{ModelLibrary, TurretYaw, spawn_model};
 use crate::scenario::Roster;
 use crate::sim::{self, Sim};
 use crate::terrain::STEP_HEIGHT;
@@ -27,6 +31,8 @@ use crate::terrain::STEP_HEIGHT;
 /// How fast a unit's drawn heading turns toward its movement, in radians per second of game
 /// time.
 const TURN_RATE: f32 = 7.0;
+/// How fast a turret turns, in radians per second of game time.
+const TURRET_RATE: f32 = 5.0;
 /// Heading of new units: facing south, toward the default camera.
 const START_YAW: f32 = std::f32::consts::PI;
 /// Half the distance over which the ground's slope is measured for a unit's tilt, in tiles.
@@ -51,6 +57,8 @@ pub struct UnitView {
     pub id: UnitId,
     /// Radians about +Y; 0 faces north (-Z, map -y).
     pub yaw: f32,
+    /// The turret's heading on the map, like `yaw`.
+    pub turret: f32,
 }
 
 /// Where a unit is drawn on the map (tile units) between its last two tick positions;
@@ -105,7 +113,7 @@ fn sync_units(
     library: Option<Res<ModelLibrary>>,
     fixed: Res<Time<Fixed>>,
     time: Res<Time<Virtual>>,
-    mut views: Query<(Entity, &mut UnitView, &mut Transform)>,
+    mut views: Query<(Entity, &mut UnitView, &mut Transform, &mut TurretYaw)>,
     mut generation: Local<Option<u32>>,
 ) {
     let Some(library) = library else {
@@ -118,7 +126,7 @@ fn sync_units(
     let max_turn = TURN_RATE * time.delta_secs();
 
     let mut shown = Vec::new();
-    for (entity, mut view, mut transform) in &mut views {
+    for (entity, mut view, mut transform, mut turret) in &mut views {
         let unit = if fresh { None } else { world.unit(view.id) };
         let Some(unit) = unit else {
             commands.entity(entity).despawn();
@@ -129,7 +137,18 @@ fn sync_units(
         if let Some(target) = facing_yaw(pos - prev) {
             view.yaw = turn_towards(view.yaw, target, max_turn);
         }
-        *transform = placement(world, interpolate(prev, pos, alpha), view.yaw);
+        let drawn = interpolate(prev, pos, alpha);
+        *transform = placement(world, drawn, view.yaw);
+        let aim = unit
+            .aim
+            .and_then(|t| world.target_point(t, unit.pos))
+            .and_then(|p| facing_yaw(sim::to_vec2(p) - drawn))
+            .unwrap_or(view.yaw);
+        view.turret = turn_towards(view.turret, aim, TURRET_RATE * time.delta_secs());
+        let relative = view.turret - view.yaw;
+        if (turret.0 - relative).abs() > 1e-4 {
+            turret.0 = relative;
+        }
     }
     shown.sort_unstable();
 
@@ -142,9 +161,11 @@ fn sync_units(
         let yaw = facing_yaw(pos - prev).unwrap_or(START_YAW);
         let at = placement(world, interpolate(prev, pos, alpha), yaw);
         let entity = spawn_model(&mut commands, &library, model, team, at);
-        commands
-            .entity(entity)
-            .insert(UnitView { id: unit.id, yaw });
+        commands.entity(entity).insert(UnitView {
+            id: unit.id,
+            yaw,
+            turret: yaw,
+        });
     }
 }
 

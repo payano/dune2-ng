@@ -9,6 +9,8 @@
 //                   (default 0). A player who uses more than they supply produces more slowly.
 //   low_power_min_speed: production speed in percent, short of power, never drops below this
 //                   (it is otherwise the supplied share of the use).
+//   health:         hit points.
+//   armour:         armour type, from weapons.ron.
 //   build:          how the building is produced (leave out for buildings only placed by maps):
 //     at:   the building type whose queue makes it; once finished it waits there until its
 //           owner places it.
@@ -19,24 +21,36 @@
     build_distance: 2,
     low_power_min_speed: 25,
     buildings: [
-        (name: "construction_yard", size: (3, 3), power: 20),
+        (
+            name: "construction_yard",
+            size: (3, 3),
+            power: 20,
+            health: 1500,
+            armour: "structure",
+        ),
         (
             name: "refinery",
             size: (3, 2),
             refinery: true,
             power: -20,
+            health: 1000,
+            armour: "structure",
             build: (at: "construction_yard", cost: 1200, time: "20"),
         ),
         (
             name: "power_plant",
             size: (2, 2),
             power: 100,
+            health: 600,
+            armour: "structure",
             build: (at: "construction_yard", cost: 300, time: "8"),
         ),
         (
             name: "factory",
             size: (3, 3),
             power: -30,
+            health: 1200,
+            armour: "structure",
             build: (at: "construction_yard", cost: 800, time: "15"),
         ),
     ],

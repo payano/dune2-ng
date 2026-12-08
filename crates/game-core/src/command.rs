@@ -7,6 +7,7 @@
 use alloc::vec::Vec;
 
 use crate::building::BuildingId;
+use crate::combat::Target;
 use crate::fx::FxVec;
 use crate::production::Item;
 use crate::rules::{BuildingKind, PlayerId};
@@ -29,20 +30,35 @@ pub enum Order {
     /// next order (or carry on harvesting). Skipped if the building is no refinery of the
     /// owner's when the order starts; ends if it goes away on the way.
     Unload(BuildingId),
+    /// Armed units only: chase this enemy unit or building and fire at it until it is
+    /// destroyed (see [`combat`](crate::combat)). Skipped if it is gone or the player's own
+    /// when the order starts.
+    Attack(Target),
+    /// Armed units only: drive to this position, taking on enemies met on the way (see
+    /// [`combat`](crate::combat)). Ends when the unit stops with nothing left to fight.
+    /// Skipped like [`Order::Move`].
+    AttackMove(FxVec),
+    /// Armed units only: go to this position and defend it, chasing enemies that come near
+    /// and returning afterwards (see [`combat`](crate::combat)). Lasts until another order
+    /// is queued after it. Skipped like [`Order::Move`].
+    Guard(FxVec),
 }
 
 impl Order {
-    /// Where the order leads, as a point in tile units: the target, the ore tile's centre or
-    /// the refinery footprint's centre (`None` if it is gone).
+    /// Where the order leads, as a point in tile units: the target point, the ore tile's
+    /// centre, the refinery footprint's centre, or the attacked unit's position or
+    /// building's centre (`None` if it is gone).
     #[must_use]
     pub fn point(&self, world: &crate::World) -> Option<FxVec> {
+        let centre = |b: &crate::Building| {
+            let half = |o: i32, s: i32| crate::Fx::from_ratio(2 * o + s, 2);
+            FxVec::new(half(b.origin.0, b.size.0), half(b.origin.1, b.size.1))
+        };
         match *self {
-            Order::Move(p) => Some(p),
+            Order::Move(p) | Order::AttackMove(p) | Order::Guard(p) => Some(p),
             Order::Harvest((x, y)) => Some(FxVec::tile_center(x, y)),
-            Order::Unload(b) => world.building(b).map(|b| {
-                let half = |o: i32, s: i32| crate::Fx::from_ratio(2 * o + s, 2);
-                FxVec::new(half(b.origin.0, b.size.0), half(b.origin.1, b.size.1))
-            }),
+            Order::Unload(b) | Order::Attack(Target::Building(b)) => world.building(b).map(centre),
+            Order::Attack(Target::Unit(u)) => world.unit(u).map(|u| u.pos),
         }
     }
 }
@@ -56,7 +72,8 @@ pub enum Command {
     /// `player` gives `units` an [`Order`]: at once (`queue` false: it replaces whatever they
     /// were doing and had queued), or after the orders they already have (`queue` true; a
     /// unit with none starts it at once). Unknown ids and units of other players are ignored;
-    /// so are units the order does not apply to (only harvesters harvest and unload). See
+    /// so are units the order does not apply to (only harvesters harvest and unload, only
+    /// armed units attack, attack-move and guard). See
     /// [`Order`] for when an order is ignored or ends.
     Order {
         /// Who gives the order.

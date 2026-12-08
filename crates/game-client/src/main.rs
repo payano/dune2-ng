@@ -10,6 +10,7 @@ mod bench;
 mod build_panel;
 mod buildings;
 mod camera;
+mod combat_view;
 mod diag;
 mod display;
 mod groups;
@@ -69,6 +70,16 @@ fn main() -> ExitCode {
                 let names: Vec<&str> = rules.buildings.iter().map(|b| b.name.as_str()).collect();
                 eprintln!(
                     "error: {flag}: no building type '{name}' (known: {})",
+                    names.join(", ")
+                );
+                return ExitCode::from(EXIT_USAGE);
+            }
+        }
+        for (name, _, _) in &view.spawn {
+            if rules.unit_kind(name).is_none() {
+                let names: Vec<&str> = rules.units.iter().map(|u| u.name.as_str()).collect();
+                eprintln!(
+                    "error: --spawn: no unit type '{name}' (known: {})",
                     names.join(", ")
                 );
                 return ExitCode::from(EXIT_USAGE);

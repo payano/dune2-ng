@@ -27,6 +27,47 @@ pub struct UnitKind(pub u16);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BuildingKind(pub u16);
 
+/// An armour type: an index into [`Rules::armours`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ArmourKind(pub u16);
+
+/// A weapon type: an index into [`Rules::weapons`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct WeaponKind(pub u16);
+
+/// The stats of one weapon type (see [`combat`](crate::combat)).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WeaponType {
+    /// Identifier used by data files (e.g. `"cannon"`).
+    pub name: String,
+    /// Hit points a hit takes from a target before armour, `1..=`[`Rules::MAX_HEALTH`].
+    pub damage: u32,
+    /// The farthest a target may be when the weapon fires, in tiles: from the shooter's
+    /// position to a unit's position or the nearest point of a building's footprint.
+    /// `(0, `[`Rules::MAX_RANGE`]`]`.
+    pub range: Fx,
+    /// Ticks from one shot to the next. Positive.
+    pub reload: u32,
+    /// How far its projectile flies per tick, in tiles. Positive.
+    pub projectile_speed: Fx,
+    /// Percent of `damage` dealt to each armour type, indexed by [`ArmourKind`]; one entry
+    /// per armour type, each at most [`Rules::MAX_VERSUS`].
+    pub versus: Vec<u32>,
+}
+
+impl WeaponType {
+    /// The hit points a hit takes from a target with `armour`.
+    #[must_use]
+    pub fn damage_to(&self, armour: ArmourKind) -> u32 {
+        let pct = self
+            .versus
+            .get(usize::from(armour.0))
+            .copied()
+            .unwrap_or(100);
+        u32::try_from(u64::from(self.damage) * u64::from(pct) / 100).unwrap_or(u32::MAX)
+    }
+}
+
 /// The stats of one unit type.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnitType {
@@ -38,6 +79,12 @@ pub struct UnitType {
     pub harvester: Option<HarvesterStats>,
     /// Where and for what the unit is produced; `None` for units only placed at setup.
     pub recipe: Option<Recipe>,
+    /// Hit points when new, `1..=`[`Rules::MAX_HEALTH`].
+    pub health: u32,
+    /// What it is hit as.
+    pub armour: ArmourKind,
+    /// What it fires, if it is armed. Harvesters are never armed.
+    pub weapon: Option<WeaponKind>,
 }
 
 /// How a unit or building type is produced (see [`production`](crate::production)).
@@ -80,6 +127,10 @@ pub struct BuildingType {
     pub power: i32,
     /// Where and for what the building is produced; `None` for buildings only placed at setup.
     pub recipe: Option<Recipe>,
+    /// Hit points when placed, `1..=`[`Rules::MAX_HEALTH`].
+    pub health: u32,
+    /// What it is hit as.
+    pub armour: ArmourKind,
 }
 
 /// All rule tables.
@@ -97,6 +148,13 @@ pub struct Rules {
     /// is: production slows to the share of the power use that is supplied, but never below
     /// this. `0..=100`.
     pub low_power_min_speed: u32,
+    /// Armour type names, indexed by [`ArmourKind`].
+    pub armours: Vec<String>,
+    /// Weapon types, indexed by [`WeaponKind`].
+    pub weapons: Vec<WeaponType>,
+    /// How far beyond its weapon's range a unit on an attack-move or guard order goes after
+    /// an enemy, in tiles (see [`combat`](crate::combat)). `0..=`[`Rules::MAX_RANGE`].
+    pub chase_range: Fx,
 }
 
 /// Why a [`Rules`] table is unusable.
@@ -122,6 +180,16 @@ pub enum RulesError {
     BadPower(String),
     /// `low_power_min_speed` above 100.
     BadLowPowerSpeed(u32),
+    /// A unit or building whose health is zero or above [`Rules::MAX_HEALTH`].
+    BadHealth(String),
+    /// A unit or building with an armour type that does not exist.
+    BadArmour(String),
+    /// A unit with a weapon that does not exist, or an armed harvester.
+    BadArmament(String),
+    /// A weapon with a value out of range, or not one `versus` entry per armour type.
+    BadWeapon(String),
+    /// `chase_range` outside `0..=MAX_RANGE`.
+    BadChaseRange,
 }
 
 impl fmt::Display for RulesError {
@@ -152,6 +220,27 @@ impl fmt::Display for RulesError {
             RulesError::BadLowPowerSpeed(pct) => {
                 write!(f, "low_power_min_speed {pct} is more than 100 (percent)")
             }
+            RulesError::BadHealth(name) => {
+                write!(f, "`{name}`: health must be 1..={}", Rules::MAX_HEALTH)
+            }
+            RulesError::BadArmour(name) => write!(f, "`{name}`: unknown armour type"),
+            RulesError::BadArmament(name) => write!(
+                f,
+                "unit `{name}`: unknown weapon, or a harvester with a weapon"
+            ),
+            RulesError::BadWeapon(name) => write!(
+                f,
+                "weapon `{name}`: damage 1..={}, range up to {} tiles, positive reload and \
+                 projectile speed, and one versus entry (at most {}%) per armour type",
+                Rules::MAX_HEALTH,
+                Rules::MAX_RANGE.to_int_floor(),
+                Rules::MAX_VERSUS
+            ),
+            RulesError::BadChaseRange => write!(
+                f,
+                "chase_range must be 0..={} tiles",
+                Rules::MAX_RANGE.to_int_floor()
+            ),
             RulesError::BadBuildDistance(d) => write!(
                 f,
                 "build_distance {d} outside 0..={}",
@@ -168,6 +257,12 @@ impl Rules {
     pub const MAX_BUILD_DISTANCE: i32 = 32;
     /// The most power one building supplies or uses.
     pub const MAX_POWER: i32 = 100_000;
+    /// The most hit points a unit or building has, and the most damage a weapon deals.
+    pub const MAX_HEALTH: u32 = 1_000_000;
+    /// The longest weapon range and chase range, in tiles.
+    pub const MAX_RANGE: Fx = Fx::from_int(16);
+    /// The highest damage percentage against an armour type.
+    pub const MAX_VERSUS: u32 = 1000;
 
     /// Checks the tables for values the simulation cannot work with.
     ///
@@ -219,7 +314,65 @@ impl Rules {
         if self.low_power_min_speed > 100 {
             return Err(RulesError::BadLowPowerSpeed(self.low_power_min_speed));
         }
+        self.validate_combat()
+    }
+
+    /// The combat part of [`Rules::validate`].
+    fn validate_combat(&self) -> Result<(), RulesError> {
+        if self.armours.len() > usize::from(u16::MAX) || self.weapons.len() > usize::from(u16::MAX)
+        {
+            return Err(RulesError::TooManyTypes);
+        }
+        check_names(self.armours.iter().map(String::as_str))?;
+        check_names(self.weapons.iter().map(|w| w.name.as_str()))?;
+        let health = 1..=Self::MAX_HEALTH;
+        let range = |r: Fx| r > Fx::ZERO && r <= Self::MAX_RANGE;
+        if let Some(w) = self.weapons.iter().find(|w| {
+            !health.contains(&w.damage)
+                || !range(w.range)
+                || w.reload == 0
+                || w.projectile_speed <= Fx::ZERO
+                || w.versus.len() != self.armours.len()
+                || w.versus.iter().any(|&v| v > Self::MAX_VERSUS)
+        }) {
+            return Err(RulesError::BadWeapon(w.name.clone()));
+        }
+        let armour = |a: ArmourKind| usize::from(a.0) < self.armours.len();
+        for (name, hp, kind) in self
+            .units
+            .iter()
+            .map(|u| (&u.name, u.health, u.armour))
+            .chain(self.buildings.iter().map(|b| (&b.name, b.health, b.armour)))
+        {
+            if !health.contains(&hp) {
+                return Err(RulesError::BadHealth(name.clone()));
+            }
+            if !armour(kind) {
+                return Err(RulesError::BadArmour(name.clone()));
+            }
+        }
+        if let Some(unit) = self.units.iter().find(|u| {
+            u.weapon
+                .is_some_and(|w| u.harvester.is_some() || usize::from(w.0) >= self.weapons.len())
+        }) {
+            return Err(RulesError::BadArmament(unit.name.clone()));
+        }
+        if self.chase_range < Fx::ZERO || self.chase_range > Self::MAX_RANGE {
+            return Err(RulesError::BadChaseRange);
+        }
         Ok(())
+    }
+
+    /// The weapon type of `kind`, if it exists.
+    #[must_use]
+    pub fn weapon(&self, kind: WeaponKind) -> Option<&WeaponType> {
+        self.weapons.get(usize::from(kind.0))
+    }
+
+    /// The weapon a `kind` unit fires, if it exists and is armed.
+    #[must_use]
+    pub fn unit_weapon(&self, kind: UnitKind) -> Option<&WeaponType> {
+        self.weapon(self.unit(kind)?.weapon?)
     }
 
     /// The unit type of `kind`, if it exists.
@@ -289,10 +442,14 @@ impl Rules {
     /// A 64-bit FNV-1a hash of every value in the tables, the same on every platform. Feeds,
     /// as little-endian bytes: the unit count (`u64`), then per unit its name (length as
     /// `u64`, then UTF-8 bytes), speed (raw `i32`) and harvester stats (`u8` `0` for none, or
-    /// `1` followed by capacity, gather and unload rate as `u32`) and recipe; the building
-    /// count (`u64`), then per building its name, footprint width and height (`i32`),
-    /// refinery flag (`u8`), power (`i32`) and recipe; then `build_distance` (`i32`) and
-    /// `low_power_min_speed` (`u32`). A recipe is `u8` `0`
+    /// `1` followed by capacity, gather and unload rate as `u32`), recipe, health (`u32`),
+    /// armour (`u16`) and weapon (`u8` `0` for none, or `1` and the kind as `u16`); the
+    /// building count (`u64`), then per building its name, footprint width and height
+    /// (`i32`), refinery flag (`u8`), power (`i32`), recipe, health (`u32`) and armour
+    /// (`u16`); then `build_distance` (`i32`) and `low_power_min_speed` (`u32`); the armour
+    /// count (`u64`) and each name; the weapon count (`u64`), then per weapon its name, damage
+    /// (`u32`), range, reload (`u32`), projectile speed, the versus count (`u64`) and each
+    /// percentage (`u32`); then `chase_range`. A recipe is `u8` `0`
     /// for none, or `1` followed by `made_at` (`u16`), cost and ticks (`u32`).
     #[must_use]
     pub fn hash(&self) -> u64 {
@@ -311,6 +468,15 @@ impl Rules {
                 }
             }
             hash_recipe(&mut hash, unit.recipe);
+            hash.u32(unit.health);
+            hash.u16(unit.armour.0);
+            match unit.weapon {
+                None => hash.u8(0),
+                Some(w) => {
+                    hash.u8(1);
+                    hash.u16(w.0);
+                }
+            }
         }
         hash.u64(self.buildings.len() as u64);
         for building in &self.buildings {
@@ -320,9 +486,28 @@ impl Rules {
             hash.u8(u8::from(building.refinery));
             hash.i32(building.power);
             hash_recipe(&mut hash, building.recipe);
+            hash.u32(building.health);
+            hash.u16(building.armour.0);
         }
         hash.i32(self.build_distance);
         hash.u32(self.low_power_min_speed);
+        hash.u64(self.armours.len() as u64);
+        for armour in &self.armours {
+            hash.str(armour);
+        }
+        hash.u64(self.weapons.len() as u64);
+        for weapon in &self.weapons {
+            hash.str(&weapon.name);
+            hash.u32(weapon.damage);
+            hash.fx(weapon.range);
+            hash.u32(weapon.reload);
+            hash.fx(weapon.projectile_speed);
+            hash.u64(weapon.versus.len() as u64);
+            for &pct in &weapon.versus {
+                hash.u32(pct);
+            }
+        }
+        hash.fx(self.chase_range);
         hash.finish()
     }
 }
@@ -371,6 +556,10 @@ pub(crate) mod tests {
     /// makes everything else: the unit (100 credits, 4 ticks), the harvester (200, 6), the
     /// refinery (300, 5) and the 1×1 (50, 2). Power: the yard supplies 20, the 2×2 uses 10
     /// and the 1×1 supplies 30; short of power, production runs at no less than 25%.
+    /// Combat: armour types `light` and `heavy`; the unit (100 hit points, light) carries a
+    /// `gun` (10 damage, half against heavy, 3 tiles, every 5 ticks, shells at half a tile
+    /// per tick); the harvester has 200 points of heavy armour, buildings 500. Units chase
+    /// 2 tiles beyond their range.
     pub(crate) fn rules() -> Rules {
         let at_yard = |cost, ticks| {
             Some(Recipe {
@@ -386,6 +575,9 @@ pub(crate) mod tests {
                     speed: Fx::from_ratio(1, 4),
                     harvester: None,
                     recipe: at_yard(100, 4),
+                    health: 100,
+                    armour: ArmourKind(0),
+                    weapon: Some(WeaponKind(0)),
                 },
                 UnitType {
                     name: "harvester".to_string(),
@@ -396,6 +588,9 @@ pub(crate) mod tests {
                         unload_rate: 100,
                     }),
                     recipe: at_yard(200, 6),
+                    health: 200,
+                    armour: ArmourKind(1),
+                    weapon: None,
                 },
             ],
             buildings: vec![
@@ -406,6 +601,8 @@ pub(crate) mod tests {
                     refinery: false,
                     power: 20,
                     recipe: None,
+                    health: 500,
+                    armour: ArmourKind(1),
                 },
                 BuildingType {
                     name: "plant".to_string(),
@@ -414,6 +611,8 @@ pub(crate) mod tests {
                     refinery: true,
                     power: -10,
                     recipe: at_yard(300, 5),
+                    health: 500,
+                    armour: ArmourKind(1),
                 },
                 BuildingType {
                     name: "post".to_string(),
@@ -422,10 +621,22 @@ pub(crate) mod tests {
                     refinery: false,
                     power: 30,
                     recipe: at_yard(50, 2),
+                    health: 500,
+                    armour: ArmourKind(1),
                 },
             ],
             build_distance: 2,
             low_power_min_speed: 25,
+            armours: vec!["light".to_string(), "heavy".to_string()],
+            weapons: vec![WeaponType {
+                name: "gun".to_string(),
+                damage: 10,
+                range: Fx::from_int(3),
+                reload: 5,
+                projectile_speed: Fx::HALF,
+                versus: vec![100, 50],
+            }],
+            chase_range: Fx::from_int(2),
         }
     }
 
@@ -495,10 +706,81 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn invalid_combat_rules_are_reported() {
+        let weapon = |f: fn(&mut WeaponType)| {
+            let mut r = rules();
+            f(&mut r.weapons[0]);
+            r.validate()
+        };
+        let bad = Err(RulesError::BadWeapon("gun".into()));
+        assert_eq!(weapon(|w| w.damage = 0), bad);
+        assert_eq!(weapon(|w| w.range = Fx::ZERO), bad);
+        assert_eq!(weapon(|w| w.range = Rules::MAX_RANGE + Fx::EPSILON), bad);
+        assert_eq!(weapon(|w| w.reload = 0), bad);
+        assert_eq!(weapon(|w| w.projectile_speed = Fx::ZERO), bad);
+        assert_eq!(
+            weapon(|w| {
+                w.versus.pop();
+            }),
+            bad
+        );
+        assert_eq!(weapon(|w| w.versus[1] = Rules::MAX_VERSUS + 1), bad);
+        assert_eq!(weapon(|w| w.range = Rules::MAX_RANGE), Ok(()));
+        let mut r = rules();
+        r.units[1].health = 0;
+        assert_eq!(r.validate(), Err(RulesError::BadHealth("harvester".into())));
+        let mut r = rules();
+        r.buildings[2].health = Rules::MAX_HEALTH + 1;
+        assert_eq!(r.validate(), Err(RulesError::BadHealth("post".into())));
+        let mut r = rules();
+        r.buildings[0].armour = ArmourKind(2);
+        assert_eq!(r.validate(), Err(RulesError::BadArmour("yard".into())));
+        let mut r = rules();
+        r.units[0].weapon = Some(WeaponKind(1));
+        assert_eq!(r.validate(), Err(RulesError::BadArmament("unit".into())));
+        let mut r = rules();
+        r.units[1].weapon = Some(WeaponKind(0));
+        assert_eq!(
+            r.validate(),
+            Err(RulesError::BadArmament("harvester".into()))
+        );
+        let mut r = rules();
+        r.chase_range = -Fx::EPSILON;
+        assert_eq!(r.validate(), Err(RulesError::BadChaseRange));
+        let mut r = rules();
+        r.armours[1] = "light".into();
+        assert_eq!(r.validate(), Err(RulesError::DuplicateName("light".into())));
+    }
+
+    #[test]
+    fn damage_follows_the_armour_table() {
+        let r = rules();
+        let gun = r.unit_weapon(UnitKind(0)).expect("armed");
+        assert_eq!(gun.damage_to(ArmourKind(0)), 10);
+        assert_eq!(gun.damage_to(ArmourKind(1)), 5);
+        assert!(r.unit_weapon(UnitKind(1)).is_none());
+        let mut big = gun.clone();
+        (big.damage, big.versus[0]) = (Rules::MAX_HEALTH, Rules::MAX_VERSUS);
+        assert_eq!(big.damage_to(ArmourKind(0)), 10 * Rules::MAX_HEALTH);
+    }
+
+    #[test]
     fn every_value_changes_the_hash() {
         let base = rules().hash();
         assert_eq!(base, rules().hash());
-        let changes: [fn(&mut Rules); 18] = [
+        let changes: [fn(&mut Rules); 32] = [
+            |r| r.units[0].health += 1,
+            |r| r.units[0].armour = ArmourKind(1),
+            |r| r.units[0].weapon = None,
+            |r| r.units[1].weapon = Some(WeaponKind(0)),
+            |r| r.buildings[0].health += 1,
+            |r| r.buildings[0].armour = ArmourKind(0),
+            |r| r.armours[0].push('x'),
+            |r| r.weapons[0].damage += 1,
+            |r| r.weapons[0].range += Fx::EPSILON,
+            |r| r.weapons[0].reload += 1,
+            |r| r.weapons[0].projectile_speed += Fx::EPSILON,
+            |r| r.weapons[0].versus[1] += 1,
             |r| r.buildings[1].power += 1,
             |r| r.low_power_min_speed += 1,
             |r| r.units[0].recipe = None,
@@ -519,6 +801,8 @@ pub(crate) mod tests {
             |r| {
                 r.buildings.pop();
             },
+            |r| r.chase_range += Fx::EPSILON,
+            |r| r.weapons.clear(),
         ];
         for change in changes {
             let mut r = rules();

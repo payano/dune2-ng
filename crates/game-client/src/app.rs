@@ -123,6 +123,20 @@ pub fn build(mode: Mode, rules: game_core::Rules) -> Result<App, String> {
             .map_err(|error| format!("--place {name} at {origin:?}: {error:?}"))?;
         placed.push(id);
     }
+    for (name, player, (x, y)) in &view.spawn {
+        let kind = world
+            .rules()
+            .unit_kind(name)
+            .expect("main checks --spawn against the rules");
+        if !world.map().is_passable(*x, *y) {
+            return Err(format!("--spawn {name} at ({x}, {y}): not open ground"));
+        }
+        world.spawn_unit(
+            game_core::PlayerId(*player),
+            kind,
+            game_core::FxVec::tile_center(*x, *y),
+        );
+    }
     if !view.orders.is_empty() {
         let points = view
             .orders
@@ -174,6 +188,7 @@ pub fn build(mode: Mode, rules: game_core::Rules) -> Result<App, String> {
             HudPlugin,
             OrdersPlugin,
             GroupsPlugin,
+            crate::combat_view::CombatViewPlugin,
         ))
         .insert_resource(Sim::new(world, START_SEED))
         .insert_resource(roster)

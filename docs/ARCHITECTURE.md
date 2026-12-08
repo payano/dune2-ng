@@ -49,11 +49,11 @@
 ## The core contract
 ```rust
 // input
-enum Command { Order { order: Order::{Move, Harvest, Unload}, queue, .. }, PlaceBuilding { .. }, Queue { .. }, Cancel { .. }, SetRally { .. }, Attack { .. }, ... }
+enum Command { Order { order: Order::{Move, Harvest, Unload, Attack, AttackMove, Guard}, queue, .. }, PlaceBuilding { .. }, Queue { .. }, Cancel { .. }, SetRally { .. }, ... }
 // advance
 world.step(&commands_for_this_tick);
 // output
-world.units(), world.buildings(), world.map(), world.players()  // read-only views
+world.units(), world.buildings(), world.projectiles(), world.map(), world.players()  // read-only views
 world.drain_events()   // "unit fired", "building finished", "mission won" → sounds, effects, UI
 world.checksum()       // u64 over all state, for desync detection and tests
 ```
@@ -77,7 +77,7 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
 ## Client modules today (`crates/game-client/src`)
 - `main.rs`: parses arguments and loads the data files (`game_data::load_shipped_rules`, exit 65 if they fail)
   before Bevy starts, builds the app, maps `AppExit` to the process exit code.
-- `args.rs`: CLI (`--windowed`, `--screenshot <path> [--frames <n>] [--pick <x,y>] [--select <x0,y0,x1,y1>] [--ghost <name,x,y>] [--produce <name,...>] [--rally <x,y>] [--ticks <n>] [--place <name,x,y>]... [--construct <pct>] [--order <x,y>]...`, `--zoom <distance>`,
+- `args.rs`: CLI (`--windowed`, `--screenshot <path> [--frames <n>] [--pick <x,y>] [--select <x0,y0,x1,y1>] [--ghost <name,x,y>] [--produce <name,...>] [--rally <x,y>] [--ticks <n>] [--place <name,x,y>]... [--spawn <name,player,x,y>]... [--construct <pct>] [--order <x,y>]...`, `--zoom <distance>`,
   `--center <x,y>`, `--yaw <deg>`, `--bench`, `--terrain-lod <n>`, `--help`); exit 64 on bad usage. `--zoom`/`--center`/`--yaw` set the camera's starting distance
   (tiles), focus tile and heading.
 - `app.rs`: builds the Bevy app per mode (play: winit window; screenshot: no window, `WinitPlugin` disabled,
@@ -107,12 +107,18 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   `move_orders` turns the selection into one move order per unit to its `formation` slot (a grid centred on
   the target with rows across the direction of travel, blocked slots moved to the nearest open grid points;
   queued orders lay it out from the end of each unit's route).
-- `orders.rs`: `OrdersPlugin` (M2-12): right click → `smart_orders` by what is under the cursor (enemy unit: move
-  to it until combat brings attack; own refinery: harvesters `Order::Unload`; ore: harvesters `Order::Harvest`, each
-  on its own ore tile near the click; else move), units the order does not fit move instead; Shift queues.
+- `orders.rs`: `OrdersPlugin` (M2-12, M3-02): right click → `smart_orders` by what is under the cursor (enemy unit
+  or building: armed units `Order::Attack`, the rest move there; own refinery: harvesters `Order::Unload`; ore:
+  harvesters `Order::Harvest`, each on its own ore tile near the click; else move), units the order does not fit
+  move instead; Shift queues. F arms an attack-move (`AttackMoveMode`, in `PlacementInput` so its left click
+  does not select; `attack_move_orders`: formation slots, unarmed units move along); H gives `guard_orders`.
   Waypoint markers (`route`: unit, current order's point, queued orders' points) drawn with an `OrderGizmos` gizmo
   group over everything, for selected units with a queue or all selected while Shift is held; a fading marker on
   each click in the order's colour. `ScreenOrders` (`--order`) right-clicks tiles in screenshot mode.
+- `combat_view.rs`: `CombatViewPlugin` (M3-01): a glowing ball with a streak per sim projectile (interpolated
+  like units, at muzzle height), a fading fire puff where each vanished projectile was heading, and health
+  bars (gizmos over everything, along the screen's horizontal) over damaged units and buildings and selected
+  units. Turrets turn toward each unit's `aim` in `units.rs` (`UnitView::turret`).
 - `groups.rs`: `GroupsPlugin` (M2-12): ten control groups (`ControlGroups`, client-side unit ids): Ctrl+number
   saves, Shift+number adds, number selects, a second press within 0.35 s moves the camera to the group.
   Rings on the ground under selected units (separate entities, so they do not count toward picking bounds) and a
@@ -310,6 +316,17 @@ Today (`game-core`):
   more than they supply produces at the supplied share, floored at the rules' `low_power_min_speed` percent:
   their producers advance only on ticks where `⌊(t+1)·n/d⌋ > ⌊t·n/d⌋` (the world tick), evenly spread and
   with no extra state; each advance costs as at full power, so items cost the same and take longer.
+- `combat.rs` (M3-01, M3-02): units and buildings have `health` (from their type) and an armour type; weapon
+  types (damage, range, reload ticks, projectile speed, percent against each armour type) and armour names
+  come from `weapons.ron`. Each tick after the economy, armed units in id order settle their `aim` by their
+  order (`Attack`: the target, chased; `AttackMove`/`Guard`: the nearest enemy within range plus
+  `chase_range` of the unit or the guarded point, chased, then back on the way or to the post; anything else:
+  the nearest enemy in range, without changing course), then fire when it is in range and `cooldown` is 0,
+  launching a guided `Projectile` (sorted by id, in the checksum). After movement, projectiles fly toward
+  their target's current point and hit it on arrival (`damage_to` its armour); then units and buildings at 0
+  health are removed (a building's tiles are unblocked, the pathfinder refreshed). An `Attack` ends when
+  its target is gone, an `AttackMove` when the unit stops with no aim, a `Guard` when an order is queued
+  after it. Only armed units take these orders; harvesters are never armed.
 - `crowd.rs`: separation (units are discs 0.7 tiles wide, pushed apart along the line between them, capped
   per tick, never into impassable tiles or out of sight of their next waypoint), keep-right side steps for
   oncoming units, waypoint skipping when the one after is in sight, and arrival rules for groups (stop on

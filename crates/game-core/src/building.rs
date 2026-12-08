@@ -47,6 +47,9 @@ pub struct Building {
     pub size: (i32, i32),
     /// Its production queue and rally point (see [`production`](crate::production)).
     pub production: Production,
+    /// Hit points left; positive (a building at zero is removed in the step that took them;
+    /// see [`combat`](crate::combat)).
+    pub health: u32,
 }
 
 impl Building {

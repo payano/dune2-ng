@@ -24,6 +24,7 @@
 extern crate alloc;
 
 pub mod building;
+pub mod combat;
 pub mod command;
 pub mod crowd;
 pub mod economy;
@@ -38,6 +39,7 @@ pub mod rules;
 pub mod world;
 
 pub use building::{Building, BuildingId, PlaceError};
+pub use combat::{Projectile, ProjectileId, Target};
 pub use command::{Command, Order};
 pub use economy::{Harvest, Job};
 pub use fx::{Fx, FxVec};
@@ -47,7 +49,7 @@ pub use power::Power;
 pub use production::{Item, Production, QUEUE_LIMIT};
 pub use rng::Rng;
 pub use rules::{
-    BuildingKind, BuildingType, HarvesterStats, PlayerId, Recipe, Rules, RulesError, UnitKind,
-    UnitType,
+    ArmourKind, BuildingKind, BuildingType, HarvesterStats, PlayerId, Recipe, Rules, RulesError,
+    UnitKind, UnitType, WeaponKind, WeaponType,
 };
 pub use world::{TICKS_PER_SECOND, Unit, UnitId, World};
