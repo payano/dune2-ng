@@ -125,6 +125,101 @@ mod tests {
         assert!(busy, "the AI's yard is producing");
     }
 
+    /// Soak test length: a little over eight minutes of game time.
+    const SOAK_TICKS: usize = 10_000;
+
+    /// What one soak run leaves behind for comparison.
+    struct SoakRun {
+        /// [`World::checksum`] after every tick.
+        trace: Vec<u64>,
+        /// Hash of each tick's commands, so a divergence can be told apart from its cause.
+        commands: Vec<u64>,
+        ais: Vec<Ai>,
+        units_destroyed: usize,
+        buildings_destroyed: usize,
+        outcome: Option<Outcome>,
+    }
+
+    /// Every player played by the AI on the shipped data, from the starting setup of `seed`,
+    /// for [`SOAK_TICKS`] ticks (on past an outcome: a finished game keeps stepping).
+    fn soak(seed: u64, rules: &game_core::Rules, config: &AiConfig) -> SoakRun {
+        let mut world = scenario::start(seed, rules.clone());
+        let mut ais: Vec<Ai> = (0..PLAYERS)
+            .map(|p| Ai::new(PlayerId(p), config.clone()))
+            .collect();
+        let mut run = SoakRun {
+            trace: Vec::with_capacity(SOAK_TICKS),
+            commands: Vec::with_capacity(SOAK_TICKS),
+            ais: Vec::new(),
+            units_destroyed: 0,
+            buildings_destroyed: 0,
+            outcome: None,
+        };
+        for _ in 0..SOAK_TICKS {
+            let commands: Vec<Command> = ais.iter_mut().flat_map(|ai| ai.think(&world)).collect();
+            // Debug output is fine as a fingerprint here: both runs are the same build.
+            let mut hash = std::hash::DefaultHasher::new();
+            std::hash::Hash::hash(&format!("{commands:?}"), &mut hash);
+            run.commands.push(std::hash::Hasher::finish(&hash));
+            world.step(&commands);
+            run.trace.push(world.checksum());
+            for event in world.events() {
+                match event {
+                    game_core::Event::UnitDestroyed { .. } => run.units_destroyed += 1,
+                    game_core::Event::BuildingDestroyed { .. } => run.buildings_destroyed += 1,
+                    game_core::Event::PlayerDefeated { .. } => {}
+                }
+            }
+        }
+        run.outcome = world.outcome();
+        println!(
+            "soak seed {seed:#x}: {} units and {} buildings destroyed, waves {:?}, outcome {:?}: {}",
+            run.units_destroyed,
+            run.buildings_destroyed,
+            ais.iter().map(Ai::waves).collect::<Vec<_>>(),
+            run.outcome,
+            summary(&world)
+        );
+        run.ais = ais;
+        run
+    }
+
+    /// M3-07: AI against AI for 10 000 ticks, twice from the same start; the two runs must
+    /// agree on the checksum after every tick. Exercises everything the AIs touch (building,
+    /// production, harvesting, power, pathing, combat, destruction, fog) over a long game,
+    /// where the determinism test's scripted 2000 ticks do not reach.
+    #[test]
+    fn soak_ai_vs_ai_runs_agree_on_every_checksum() {
+        let (rules, config) = shipped();
+        // A start where both AIs attack and bases fall (many seeds end one-sided early).
+        let seed = 5;
+        let (a, b) = (soak(seed, &rules, &config), soak(seed, &rules, &config));
+        let first_split = |x: &[u64], y: &[u64]| x.iter().zip(y).position(|(x, y)| x != y);
+        if let Some(tick) = first_split(&a.trace, &b.trace) {
+            let cause = match first_split(&a.commands, &b.commands) {
+                Some(t) if t <= tick => format!("the AIs' commands differed first, at tick {t}"),
+                _ => "the commands were the same: the step itself diverged".to_owned(),
+            };
+            panic!("the runs diverge after tick {tick}; {cause}");
+        }
+        assert_eq!(a.trace.len(), SOAK_TICKS);
+        assert_eq!(a.commands, b.commands);
+        assert_eq!(a.ais, b.ais, "the AIs end in the same state");
+        assert_eq!(a.outcome, b.outcome);
+        // The run must have been a real game, or it soaks nothing.
+        assert!(
+            a.ais.iter().all(|ai| ai.waves() > 0),
+            "every AI attacked at least once: {:?}",
+            a.ais.iter().map(Ai::waves).collect::<Vec<_>>()
+        );
+        assert!(a.units_destroyed >= 10, "units died: {}", a.units_destroyed);
+        assert!(
+            a.buildings_destroyed > 0,
+            "buildings fell: {}",
+            a.buildings_destroyed
+        );
+    }
+
     /// Ten minutes of game time.
     const TEN_MINUTES: u64 = 10 * 60 * 20;
 

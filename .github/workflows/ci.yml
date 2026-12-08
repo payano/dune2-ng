@@ -1,0 +1,36 @@
+# Format, lint and the whole test suite (including the AI-vs-AI soak test, M3-07) on every
+# push and pull request. Tests run in release like locally (see CLAUDE.md), plus game-core in
+# a dev build for its overflow-panic tests.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  # Incremental output is not reused between CI runs; it only bloats the cache.
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Bevy's window and gamepad crates link against these (no audio: Bevy runs without bevy_audio).
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libudev-dev libwayland-dev libxkbcommon-dev
+      # rust-toolchain.toml picks stable with clippy and rustfmt.
+      - name: Toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Tests (release)
+        run: cargo test --workspace --release
+      - name: game-core tests (dev, overflow checks)
+        run: cargo test -p game-core

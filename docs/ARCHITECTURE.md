@@ -452,7 +452,7 @@ Later:
 | Mission scripting (if needed) | **Rhai** (`no_float`) | Deterministic embedded scripting |
 | Networking (later) | **quinn** (QUIC/UDP) or **matchbox** (WebRTC) | Lockstep command exchange |
 | Map editing | In-game editor (egui) + procedural generator | Tiled import optional |
-| Tests | `cargo test`, determinism tests, headless sim runs | Screenshot mode in the client for visual checks |
+| Tests | `cargo test`, determinism tests, headless sim runs, AI-vs-AI soak (CI: `.github/workflows/ci.yml`) | Screenshot mode in the client for visual checks |
 | Lint and format | clippy (`-D warnings`), rustfmt | |
 | Packaging | `cargo build --profile dist` per platform (fat LTO, stripped) | Linux first; Windows/macOS builds later (CI) |
 | Content tools (outside code) | AI music/voice/image tools, asset packs, artists | All content original or properly licensed |
