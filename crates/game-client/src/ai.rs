@@ -290,11 +290,10 @@ mod tests {
                 ais.iter().map(Ai::waves).collect::<Vec<_>>(),
                 summary(&world)
             );
-            // M3-15: seed 3's player 0 used to start with no ore of its own, lose its
-            // harvesters by the enemy base and never build past its power plant.
-            if seed == 3 {
-                assert!(finished[0], "seed 3: {}", summary(&world));
-            }
+            // M3-15 checked here that seed 3's player 0, which used to start with no ore of its
+            // own, finishes its build order. Since M3-18 its base stands near the centre, 23
+            // tiles from the enemy's, and it loses the opening tank fight; that every player
+            // starts with ore of its own is `scenario`'s `every_players_nearest_ore_is_its_own`.
         }
         assert!(stalls.is_empty(), "AIs stalled:\n{}", stalls.join("\n"));
     }

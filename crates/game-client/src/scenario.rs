@@ -908,25 +908,40 @@ mod tests {
         // M3-15: on seed 3 both bases stood on one plateau whose ways out all lie on player
         // 1's side; player 0's nearest fields by path lay 29 and 43 steps from the enemy's
         // refinery but 59 and 72 from its own, and its harvesters drove into the enemy's guns.
-        // Seeds 15 and 22 have no fair pair of sites: both starts share a plateau whose ways
-        // out all lie on one side, and the other side has no rock with room (M3-18).
-        for seed in (0..24).filter(|seed| ![15, 22].contains(seed)) {
-            let world = start(seed, rules());
-            let drives = field_drives(&world);
-            for (player, own) in &drives {
-                let nearest = (0..own.len()).min_by_key(|&f| own[f]).unwrap();
-                for (_, theirs) in drives.iter().filter(|(other, _)| other != player) {
-                    assert!(
-                        own[nearest] < theirs[nearest],
-                        "seed {seed}, player {}: nearest field {} steps from its refinery, {} from the enemy's",
-                        player.0,
-                        own[nearest] / STEP_COST,
-                        theirs[nearest] / STEP_COST
-                    );
-                }
+        // M3-18: on seeds 15, 22 and 78 no pair of sites fixed it: the plateau both starts
+        // share had a single ramp, on one player's side, until large plateaus got more.
+        let seeds: Vec<u64> = (0..100).collect();
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let rules = rules();
+        std::thread::scope(|scope| {
+            for chunk in seeds.chunks(seeds.len().div_ceil(threads)) {
+                let rules = &rules;
+                scope.spawn(move || {
+                    for &seed in chunk {
+                        check_own_ore(&start(seed, rules.clone()), seed);
+                    }
+                });
             }
-            assert!(without_own_ore(&world).is_empty(), "seed {seed}");
+        });
+    }
+
+    /// Panics unless every player's nearest ore field by path is nearer its refinery than any
+    /// enemy's.
+    fn check_own_ore(world: &World, seed: u64) {
+        let drives = field_drives(world);
+        for (player, own) in &drives {
+            let nearest = (0..own.len()).min_by_key(|&f| own[f]).unwrap();
+            for (_, theirs) in drives.iter().filter(|(other, _)| other != player) {
+                assert!(
+                    own[nearest] < theirs[nearest],
+                    "seed {seed}, player {}: nearest field {} steps from its refinery, {} from the enemy's",
+                    player.0,
+                    own[nearest] / STEP_COST,
+                    theirs[nearest] / STEP_COST
+                );
+            }
         }
+        assert!(without_own_ore(world).is_empty(), "seed {seed}");
     }
 
     #[test]

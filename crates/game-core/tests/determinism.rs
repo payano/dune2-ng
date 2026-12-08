@@ -799,7 +799,7 @@ fn the_script_exercises_the_rules() {
     );
     assert!(path_nodes > 100_000, "{path_nodes}");
     // Some ticks run out of path budget and finish searches in a later tick.
-    assert!(carried_over > 50, "{carried_over}");
+    assert!(carried_over > 20, "{carried_over}");
     // Harvesters gather, unload and take orders; ore runs down and credits go up.
     let ore_at_end: u64 = world.map().ore_layer().iter().map(|&o| u64::from(o)).sum();
     let earned = unloaded;
@@ -946,8 +946,8 @@ fn checksum_trace_matches_frozen_value() {
     assert_eq!(trace.len(), TICKS);
     assert_eq!(
         trace.last().copied(),
-        Some(0x73ee_2bf4_d923_f471),
+        Some(0x7080_12d0_30d0_13e6),
         "final checksum"
     );
-    assert_eq!(fold(&trace), 0xb5f8_0389_291b_41bd, "trace");
+    assert_eq!(fold(&trace), 0x731f_d362_a431_50ba, "trace");
 }

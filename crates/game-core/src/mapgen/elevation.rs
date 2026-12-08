@@ -28,7 +28,9 @@
 //! Ramps join the walkable regions (4-connected passable tiles) into one, like a spanning
 //! tree grown from the largest region: among all sites that join a reached region to an
 //! unreached one, the generator places the one ranked first by a seeded hash, and repeats until
-//! no site is left. Afterwards every walkable region but the largest is reported as closed:
+//! no site is left. A tree gives a large plateau a single way down, which can lie far from most
+//! of it, so plateaus then get spare ramps, spread out by walking distance on top
+//! ([`add_spare_ramps`]). Afterwards every walkable region but the largest is reported as closed:
 //! regions no site fits, such as tiny plateaus or ground walled in by mountains and the map
 //! edge.
 //!
@@ -224,6 +226,15 @@ fn place_ramps(map: &mut Map, seed: u64) -> ElevationReport {
         };
         reach(new, &mut reached, &mut queue);
     }
+    add_spare_ramps(
+        map,
+        &regions,
+        &sites,
+        &reached,
+        &mut reserved,
+        seed,
+        &mut report,
+    );
 
     // Count again rather than trust the bookkeeping: a ramp's foot can also make a side tile
     // walkable and so join a region nobody reached, and a side wall can take the tile that
@@ -235,6 +246,105 @@ fn place_ramps(map: &mut Map, seed: u64) -> ElevationReport {
         .map(|r| joined.first[r])
         .collect();
     report
+}
+
+/// How far, in steps across a plateau, a spare ramp's approach must lie from every way down
+/// the plateau already has (see [`add_spare_ramps`]).
+const RAMP_SPACING: u32 = 32;
+
+/// Gives large plateaus more ways down than the one that joined them: for each plateau (a
+/// region above level 0, in region order), the site farthest from its ramps by walking on it
+/// is built, as long as that is at least [`RAMP_SPACING`] steps, and this repeats until no such
+/// site is left (ties go to the site ranked first, as in [`place_ramps`]). Only sites between
+/// regions already joined to the largest count.
+///
+/// One ramp per plateau leaves every way off a large plateau on one side of it; bases on its far
+/// side then drive around the whole plateau, past whoever sits by the ramp, to reach the ground
+/// below.
+fn add_spare_ramps(
+    map: &mut Map,
+    regions: &Regions,
+    sites: &[Site],
+    reached: &[bool],
+    reserved: &mut [bool],
+    seed: u64,
+    report: &mut ElevationReport,
+) {
+    let width = map.width();
+    for region in 0..regions.count() {
+        let (fx, fy) = regions.first[region];
+        let raised = map
+            .tile_corners(fx, fy)
+            .is_some_and(|c| c.iter().all(|&h| h > 0));
+        if !raised || !reached[region] {
+            continue;
+        }
+        let mut candidates: Vec<&Site> = sites
+            .iter()
+            .filter(|s| s.upper == region && reached[s.lower])
+            .collect();
+        loop {
+            // Ways onto the plateau: the approach rows of its ramps, both new and old.
+            let starts: Vec<(i32, i32)> = report
+                .ramps
+                .iter()
+                .flat_map(|ramp| (0..RAMP_WIDTH).map(move |v| Site::tile(ramp, -1, v)))
+                .filter(|&(x, y)| map.in_bounds(x, y) && regions.at(width, x, y) == Some(region))
+                .collect();
+            let steps = walk(map, regions, region, &starts);
+            let approach = |site: &Site| {
+                let (x, y) = Site::tile(&site.ramp, -1, RAMP_WIDTH / 2);
+                steps[tile_index(width, x, y)]
+            };
+            candidates.retain(|site| {
+                approach(site) >= RAMP_SPACING && !site.footprint(map).any(|t| reserved[t])
+            });
+            let Some(best) = candidates
+                .iter()
+                .enumerate()
+                .max_by_key(|(_, site)| (approach(site), site.rank(seed)))
+                .map(|(i, _)| i)
+            else {
+                break;
+            };
+            let site = candidates.swap_remove(best);
+            let footprint: Vec<usize> = site.footprint(map).collect();
+            if site.try_build(map) {
+                for t in footprint {
+                    reserved[t] = true;
+                }
+                report.ramps.push(site.ramp);
+            }
+        }
+    }
+}
+
+/// Steps on foot (4-connected, through passable tiles of `region`) from the nearest of
+/// `starts` to every tile; `u32::MAX` where none leads.
+fn walk(map: &Map, regions: &Regions, region: usize, starts: &[(i32, i32)]) -> Vec<u32> {
+    let width = map.width();
+    let mut steps = vec![u32::MAX; map.terrain_layer().len()];
+    let mut queue = alloc::collections::VecDeque::new();
+    for &(x, y) in starts {
+        if map.is_passable(x, y) && steps[tile_index(width, x, y)] == u32::MAX {
+            steps[tile_index(width, x, y)] = 0;
+            queue.push_back((x, y));
+        }
+    }
+    while let Some((x, y)) = queue.pop_front() {
+        let next = steps[tile_index(width, x, y)] + 1;
+        for (dx, dy) in DIRECTIONS {
+            let (nx, ny) = (x + dx, y + dy);
+            if map.is_passable(nx, ny)
+                && regions.at(width, nx, ny) == Some(region)
+                && steps[tile_index(width, nx, ny)] == u32::MAX
+            {
+                steps[tile_index(width, nx, ny)] = next;
+                queue.push_back((nx, ny));
+            }
+        }
+    }
+    steps
 }
 
 /// The walkable regions of a map: 4-connected components of passable tiles. Moving diagonally
@@ -528,12 +638,17 @@ mod tests {
 
     /// A sand map `side` tiles square with a raised rock block of `block` tiles at (2, 2).
     fn plateau(side: i32, block: i32) -> (Map, Vec<u8>) {
-        let mut map = Map::new(side, side);
+        plateau_of((side, side), (block, block))
+    }
+
+    /// A sand map of `size` tiles with a raised rock block of `block` tiles at (2, 2).
+    fn plateau_of((width, height): (i32, i32), (bw, bh): (i32, i32)) -> (Map, Vec<u8>) {
+        let mut map = Map::new(width, height);
         let mut levels = vec![0; map.terrain_layer().len()];
-        for y in 2..2 + block {
-            for x in 2..2 + block {
+        for y in 2..2 + bh {
+            for x in 2..2 + bw {
                 map.set_terrain(x, y, Terrain::Rock);
-                levels[tile_index(side, x, y)] = 1;
+                levels[tile_index(width, x, y)] = 1;
             }
         }
         write_corners(&mut map, &levels);
@@ -571,5 +686,38 @@ mod tests {
         assert_eq!(report.ramps.len(), 1);
         assert!(report.closed.is_empty());
         assert!(sunken_plateaus(&map, &levels).is_empty());
+    }
+
+    #[test]
+    fn a_long_plateau_gets_ways_down_along_it() {
+        // M3-18: a plateau 90 tiles long. One ramp joins it; with only that one, its far end
+        // lay up to 80 steps from the way down.
+        let (mut map, _) = plateau_of((96, 20), (90, 9));
+        let before = Regions::of(&map);
+        let plateau = before.at(96, 10, 6).expect("the plateau's top is walkable");
+        let report = place_ramps(&mut map, 3);
+        assert!(report.closed.is_empty());
+        assert!(report.ramps.len() >= 3, "{:?}", report.ramps);
+        // Every tile of the top lies near a ramp, by walking on the plateau.
+        let starts: Vec<(i32, i32)> = (report.ramps.iter())
+            .flat_map(|ramp| (0..RAMP_WIDTH).map(move |v| Site::tile(ramp, -1, v)))
+            .collect();
+        let steps = walk(&map, &before, plateau, &starts);
+        let farthest = (0..steps.len())
+            .filter(|&i| before.of_tile[i] == Some(plateau) && steps[i] != u32::MAX)
+            .map(|i| steps[i])
+            .max();
+        assert!(
+            farthest.is_some_and(|f| f < RAMP_SPACING + 4),
+            "{farthest:?} {:?}",
+            report.ramps
+        );
+        // No two ramps crowd each other.
+        for (i, a) in report.ramps.iter().enumerate() {
+            for b in &report.ramps[i + 1..] {
+                let apart = (a.top.0 - b.top.0).abs() + (a.top.1 - b.top.1).abs();
+                assert!(apart >= 16, "{a:?} {b:?}");
+            }
+        }
     }
 }

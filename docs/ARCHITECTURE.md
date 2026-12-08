@@ -430,7 +430,9 @@ Later:
   corners, so they always connect. Buildings need flat tiles (slope 0).
 - The generator (`mapgen::elevation`) raises solid highland to level 1 and mountains to level 2. A corner
   takes the lowest level of its tiles, so the plateau's outer ring of tiles is the cliff. Ramps are straight
-  wedges 3 lanes wide and 4 tiles long, placed as a spanning tree over the walkable regions. A ramp that
+  wedges 3 lanes wide and 4 tiles long, placed as a spanning tree over the walkable regions. Large plateaus
+  then get spare ramps: the site farthest from the plateau's ramps by walking on it is built while that is at
+  least `RAMP_SPACING` (32) steps, so no part of a big plateau has its only way down on the far side. A ramp that
   would cut a region apart is refused by a local check. `generate_with_report` lists the ramps and the
   regions left closed (tiny plateaus, ground walled in by mountains and the map edge).
 - Every *base area* (4-connected buildable tiles holding a 3×3 square, `mapgen::ore::base_areas`) stays open and

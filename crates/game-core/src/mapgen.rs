@@ -18,8 +18,9 @@
 //! 3. **Dunes** are the lowland tiles highest on a *dune* field whose lattice is stretched along
 //!    a map diagonal, which draws elongated belts.
 //! 4. **Heights**: solid highland becomes plateaus with cliff edges, mountains rise above them,
-//!    and ramps join the walkable regions. A plateau no ramp fits that has room for a base is
-//!    sunk to the ground around it (see [`elevation`](self::elevation) for the rules).
+//!    and ramps join the walkable regions, with more on large plateaus. A plateau no ramp fits
+//!    that has room for a base is sunk to the ground around it (see
+//!    [`elevation`](self::elevation) for the rules).
 //! 5. **Ore** lies on the lowland (sand and dune) tiles highest on a finer *ore* field, which
 //!    makes compact fields. Tiles deep inside a field carry more ore than its rim. Where a base
 //!    area would be more than a short drive from ore, the field is raised near it (see
@@ -1328,7 +1329,7 @@ mod tests {
     fn generated_maps_match_frozen_fingerprints() {
         let mixed = with_mix(params(77, 31, 0xdead_beef), (12, 6, 30, 20));
         for (params, expected) in [
-            (MapGenParams::default(), 8_808_447_297_200_264_011),
+            (MapGenParams::default(), 7_767_313_569_867_585_795),
             (mixed, 6_726_694_778_382_111_589),
         ] {
             assert_eq!(fingerprint(&generate(&params)), expected, "{params:?}");
