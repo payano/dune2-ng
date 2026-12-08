@@ -49,7 +49,7 @@
 ## The core contract
 ```rust
 // input
-enum Command { Move { .. }, PlaceBuilding { .. }, Queue { .. }, Cancel { .. }, SetRally { .. }, Attack { .. }, ... }
+enum Command { Order { order: Order::{Move, Harvest, Unload}, queue, .. }, PlaceBuilding { .. }, Queue { .. }, Cancel { .. }, SetRally { .. }, Attack { .. }, ... }
 // advance
 world.step(&commands_for_this_tick);
 // output
@@ -77,7 +77,7 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
 ## Client modules today (`crates/game-client/src`)
 - `main.rs`: parses arguments and loads the data files (`game_data::load_shipped_rules`, exit 65 if they fail)
   before Bevy starts, builds the app, maps `AppExit` to the process exit code.
-- `args.rs`: CLI (`--windowed`, `--screenshot <path> [--frames <n>] [--pick <x,y>] [--select <x0,y0,x1,y1>] [--ghost <name,x,y>] [--produce <name,...>] [--rally <x,y>] [--ticks <n>] [--place <name,x,y>]... [--construct <pct>]`, `--zoom <distance>`,
+- `args.rs`: CLI (`--windowed`, `--screenshot <path> [--frames <n>] [--pick <x,y>] [--select <x0,y0,x1,y1>] [--ghost <name,x,y>] [--produce <name,...>] [--rally <x,y>] [--ticks <n>] [--place <name,x,y>]... [--construct <pct>] [--order <x,y>]...`, `--zoom <distance>`,
   `--center <x,y>`, `--yaw <deg>`, `--bench`, `--terrain-lod <n>`, `--help`); exit 64 on bad usage. `--zoom`/`--center`/`--yaw` set the camera's starting distance
   (tiles), focus tile and heading.
 - `app.rs`: builds the Bevy app per mode (play: winit window; screenshot: no window, `WinitPlugin` disabled,
@@ -103,9 +103,18 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   its slope; heading derived from the last tick's movement and eased in game time. Pure helpers (`interpolate`,
   `facing_yaw`, `turn_towards`, `ground_normal`) are tested, including a fixed-timestep run at several refresh rates.
 - `selection.rs`: `SelectionPlugin` (M1-13): `Selection` (unit ids, client-side) from left click
-  (`Picker::pick`) and drag box (`Picker::box_select`), Shift toggles/adds, Alt is left to the camera; right click
-  on the ground turns the selection into one `Command::Move` per unit to its `formation` slot (a grid centred on
-  the target with rows across the direction of travel, blocked slots moved to the nearest open grid points).
+  (`Picker::pick`) and drag box (`Picker::box_select`), Shift toggles/adds, Alt is left to the camera;
+  `move_orders` turns the selection into one move order per unit to its `formation` slot (a grid centred on
+  the target with rows across the direction of travel, blocked slots moved to the nearest open grid points;
+  queued orders lay it out from the end of each unit's route).
+- `orders.rs`: `OrdersPlugin` (M2-12): right click → `smart_orders` by what is under the cursor (enemy unit: move
+  to it until combat brings attack; own refinery: harvesters `Order::Unload`; ore: harvesters `Order::Harvest`, each
+  on its own ore tile near the click; else move), units the order does not fit move instead; Shift queues.
+  Waypoint markers (`route`: unit, current order's point, queued orders' points) drawn with an `OrderGizmos` gizmo
+  group over everything, for selected units with a queue or all selected while Shift is held; a fading marker on
+  each click in the order's colour. `ScreenOrders` (`--order`) right-clicks tiles in screenshot mode.
+- `groups.rs`: `GroupsPlugin` (M2-12): ten control groups (`ControlGroups`, client-side unit ids): Ctrl+number
+  saves, Shift+number adds, number selects, a second press within 0.35 s moves the camera to the group.
   Rings on the ground under selected units (separate entities, so they do not count toward picking bounds) and a
   UI drag rectangle. `ScreenSelect` (`--select`, screenshot mode) applies a fixed box. Pure logic tested.
 - `buildings.rs`: `BuildingsPlugin` (M2-05): one model per sim building (`BuildingView { id }`), standing on the
@@ -278,6 +287,12 @@ Today (`game-core`):
   are served each tick: gather on ore (`per_tick` share of a per-second rate, no rounding drift) → full, drive
   to the nearest dock tile beside an own refinery → unload into credits (one per ore unit) → back to the nearest
   ore; rest 2 s when there is nothing to do; a player's move order takes it out of the loop until it stops.
+- Orders (`command.rs`, `World::run_orders`, M2-12): `Command::Order` gives units an `Order` at once or queued
+  (`queue`); a unit carries `order` (current player order) and `queue` (next first), both in the checksum. Each
+  tick after commands, units whose order is done (a move: stopped; an unload: no longer returning to or
+  unloading at that refinery) start the next queued order that can still start. `Harvest` (harvesters only) hands
+  the harvester to its loop heading for that ore tile and ends the queue; `Unload` sends it to that refinery
+  (docks of that one only) and continues the queue afterwards.
   "Nearest" is by path cost: a bounded Dijkstra flood with the pathfinder's step costs (ore: up to 65 536
   tiles; docks: only if one is in the harvester's region). Other harvesters' ore tiles count as claimed, so a
   group spreads over a field. Harvester stats (`HarvesterStats`) and the refinery flag come from the data files.

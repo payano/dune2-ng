@@ -328,11 +328,7 @@ mod tests {
             Some(FxVec::tile_center(14, 4))
         );
         // Sent to the other ore tile, it obeys, then gathers there.
-        let order = Command::Move {
-            player: P0,
-            units: alloc::vec![id],
-            target: FxVec::tile_center(17, 1),
-        };
+        let order = Command::move_to(P0, alloc::vec![id], FxVec::tile_center(17, 1));
         world.step(&[order]);
         assert_eq!(harvest(&world, id).job, Job::Manual);
         let mut steps = 0;
@@ -347,6 +343,85 @@ mod tests {
         }
         assert_eq!(world.map().get(14, 4).unwrap().ore, 500);
         assert!(world.map().get(17, 1).unwrap().ore < 500);
+    }
+
+    fn order(id: UnitId, order: crate::command::Order, queue: bool) -> Command {
+        Command::Order {
+            player: P0,
+            units: alloc::vec![id],
+            order,
+            queue,
+        }
+    }
+
+    #[test]
+    fn a_harvest_order_sends_the_harvester_to_that_ore_and_ends_the_queue() {
+        use crate::command::Order;
+        let (mut world, id) = field(&[((10, 4), 500), ((17, 1), 500)], true);
+        world.step(&[
+            order(id, Order::Move(FxVec::tile_center(12, 6)), false),
+            order(id, Order::Harvest((17, 1)), true),
+            order(id, Order::Move(FxVec::tile_center(2, 7)), true),
+        ]);
+        assert_eq!(world.unit(id).unwrap().queue.len(), 2);
+        let mut steps = 0;
+        while world.unit(id).unwrap().pos.tile() != (17, 1) {
+            world.step(&[]);
+            steps += 1;
+            assert!(steps < 300);
+        }
+        // The move queued after the harvest was dropped; it gathers the ordered tile, not
+        // the nearer one.
+        let unit = world.unit(id).unwrap();
+        assert!(unit.queue.is_empty() && unit.order.is_none());
+        for _ in 0..20 {
+            world.step(&[]);
+        }
+        assert!(world.map().get(17, 1).unwrap().ore < 500);
+        assert_eq!(world.map().get(10, 4).unwrap().ore, 500);
+    }
+
+    #[test]
+    fn an_unload_order_goes_to_that_refinery_then_takes_the_next_order() {
+        use crate::command::Order;
+        let mut map = Map::new(24, 8);
+        for y in 0..8 {
+            for x in (0..4).chain(20..24) {
+                map.set_terrain(x, y, Terrain::Rock);
+            }
+        }
+        map.set_ore(8, 4, 500);
+        let mut world = World::new(rules(), map, 7);
+        world.spawn_building(P0, BuildingKind(2), (0, 0)).unwrap();
+        world.spawn_building(P0, REFINERY, (1, 3)).unwrap();
+        world.spawn_building(P0, BuildingKind(2), (21, 0)).unwrap();
+        let far = world.spawn_building(P0, REFINERY, (21, 3)).unwrap();
+        // On ore, nearer the west refinery.
+        let id = world.spawn_unit(P0, HARVESTER, FxVec::tile_center(8, 4));
+        for _ in 0..20 {
+            world.step(&[]);
+        }
+        let cargo = harvest(&world, id).cargo;
+        assert!(cargo > 0);
+        let back = FxVec::tile_center(15, 6);
+        world.step(&[
+            order(id, Order::Unload(far), false),
+            order(id, Order::Move(back), true),
+        ]);
+        assert_eq!(harvest(&world, id).job, Job::Return(far));
+        let mut steps = 0;
+        while world.unit(id).unwrap().order != Some(Order::Move(back)) {
+            world.step(&[]);
+            steps += 1;
+            assert!(steps < 400);
+        }
+        // It unloaded everything at the far refinery, then drove on.
+        assert!(world.credits(P0) >= cargo);
+        assert_eq!(harvest(&world, id).job, Job::Manual);
+        assert!(world.unit(id).unwrap().pos.x > crate::fx::Fx::from_int(18));
+        // Unloading at a building that is no refinery is ignored.
+        world.step(&[order(id, Order::Unload(BuildingId(0)), false)]);
+        assert_eq!(world.unit(id).unwrap().order, Some(Order::Move(back)));
     }
 
     #[test]

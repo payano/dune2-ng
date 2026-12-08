@@ -659,11 +659,11 @@ mod tests {
         app.world_mut()
             .resource_mut::<PendingCommands>()
             .0
-            .push(Command::Move {
-                player: LOCAL_PLAYER,
-                units: vec![UnitId(0)],
-                target: FxVec::tile_center(1, 1),
-            });
+            .push(Command::move_to(
+                LOCAL_PLAYER,
+                vec![UnitId(0)],
+                FxVec::tile_center(1, 1),
+            ));
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(NEW_MAP_KEY);

@@ -38,7 +38,7 @@ pub mod rules;
 pub mod world;
 
 pub use building::{Building, BuildingId, PlaceError};
-pub use command::Command;
+pub use command::{Command, Order};
 pub use economy::{Harvest, Job};
 pub use fx::{Fx, FxVec};
 pub use map::{Map, Terrain, Tile};

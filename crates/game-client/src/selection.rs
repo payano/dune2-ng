@@ -4,8 +4,8 @@
 //! - Left drag draws a box and selects the units inside it ([`Picker::box_select`]).
 //! - Shift: a click toggles the unit, a box adds its units; clicking empty ground keeps the
 //!   selection.
-//! - Right click on the ground orders the selected units there in a formation
-//!   ([`formation`]): one [`Command::Move`] per unit, each to its own slot.
+//! - Right click gives the selected units orders (`orders.rs`); moves go in a formation
+//!   ([`formation`], [`move_orders`]): one move order per unit, each to its own slot.
 //! - Alt with the left button turns the camera (`camera/mod.rs`), so it does not select.
 //! - Only the local player's units ([`LOCAL_PLAYER`]) can be selected and ordered: clicking
 //!   another player's unit counts as clicking the ground, and boxes skip them. Orders carry
@@ -23,14 +23,14 @@ use std::f32::consts::FRAC_PI_2;
 
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
-use game_core::{Command, UnitId, World};
+use game_core::{Command, Order, UnitId, World};
 
 use crate::build_panel::is_choosing_rally;
 use crate::models::{Model, ModelKind};
 use crate::picking::{Picker, Pointer};
 use crate::placement::is_placing;
 use crate::scenario::LOCAL_PLAYER;
-use crate::sim::{self, PendingCommands, Sim};
+use crate::sim::{self, Sim};
 use crate::units::{UnitView, UnitsSet};
 
 /// A press that moves less than this (logical pixels) is a click, more is a box.
@@ -56,7 +56,7 @@ impl Plugin for SelectionPlugin {
                 Update,
                 (
                     forget_missing,
-                    (select, order)
+                    select
                         .run_if(not(resource_exists::<ScreenSelect>))
                         .run_if(not(is_placing))
                         .run_if(not(is_choosing_rally)),
@@ -227,23 +227,35 @@ pub fn selectable(world: &World, id: UnitId) -> bool {
 }
 
 /// The move orders for `selection` to `target`: one per unit of the local player, in id
-/// order.
-pub fn move_orders(world: &World, selection: &BTreeSet<UnitId>, target: Vec2) -> Vec<Command> {
+/// order; queued after their current orders if `queue`, and then laid out from where the
+/// units will be by then.
+pub fn move_orders(
+    world: &World,
+    selection: &BTreeSet<UnitId>,
+    target: Vec2,
+    queue: bool,
+) -> Vec<Command> {
     let units: Vec<(UnitId, Vec2)> = selection
         .iter()
         .filter_map(|&id| {
             let unit = world.unit(id).filter(|u| u.owner == LOCAL_PLAYER)?;
-            Some((id, sim::to_vec2(unit.pos)))
+            let from = if queue {
+                crate::orders::route_end(world, id)?
+            } else {
+                sim::to_vec2(unit.pos)
+            };
+            Some((id, from))
         })
         .collect();
     let mut slots = formation(&units, target, SPACING, open_ground(world));
     slots.sort_by_key(|&(id, _)| id);
     slots
         .into_iter()
-        .map(|(id, slot)| Command::Move {
+        .map(|(id, slot)| Command::Order {
             player: LOCAL_PLAYER,
             units: vec![id],
-            target: sim::to_fx_vec(slot),
+            order: Order::Move(sim::to_fx_vec(slot)),
+            queue,
         })
         .collect()
 }
@@ -332,26 +344,6 @@ fn select(
     } else {
         *press = Some(held);
     }
-}
-
-/// Right click on the ground: the selected units move there in formation.
-fn order(
-    buttons: Res<ButtonInput<MouseButton>>,
-    pointer: Res<Pointer>,
-    sim: Res<Sim>,
-    selection: Res<Selection>,
-    mut pending: ResMut<PendingCommands>,
-) {
-    if !buttons.just_pressed(MouseButton::Right) || selection.0.is_empty() {
-        return;
-    }
-    let Some(hit) = pointer.pick.terrain else {
-        return;
-    };
-    let target = Vec2::new(hit.point.x, hit.point.z);
-    pending
-        .0
-        .extend(move_orders(sim.world(), &selection.0, target));
 }
 
 /// Screenshot mode: selects what [`ScreenSelect`]'s box holds, every frame (units get their
@@ -651,7 +643,7 @@ mod tests {
         assert!(selectable(&world, UnitId(0)) && !selectable(&world, theirs));
         assert!(!selectable(&world, UnitId(99)));
         let selection = ids(&[0, 2, 3, 4, 5, 99]);
-        let orders = move_orders(&world, &selection, Vec2::new(8.5, 8.5));
+        let orders = move_orders(&world, &selection, Vec2::new(8.5, 8.5), false);
         assert_eq!(
             orders.len(),
             4,
@@ -659,10 +651,11 @@ mod tests {
         );
         let mut seen = Vec::new();
         for order in &orders {
-            let Command::Move {
+            let Command::Order {
                 player,
                 units,
-                target,
+                order: Order::Move(target),
+                queue: false,
             } = order
             else {
                 panic!("{order:?}");

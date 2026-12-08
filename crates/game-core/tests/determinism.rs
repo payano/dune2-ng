@@ -12,7 +12,7 @@
 
 use game_core::{
     BuildingId, BuildingKind, BuildingType, Command, Fx, FxVec, HarvesterStats, Item, Job, Map,
-    MapGenParams, PlayerId, Recipe, Rng, Rules, UnitId, UnitKind, UnitType, World, mapgen,
+    MapGenParams, Order, PlayerId, Recipe, Rng, Rules, UnitId, UnitKind, UnitType, World, mapgen,
 };
 
 /// More ticks than the 1000 the backlog asks for: 100 s of game time.
@@ -166,6 +166,12 @@ impl Scenario {
             })
             .collect();
         let all_producers: Vec<BuildingId> = producers.iter().flatten().copied().collect();
+        let refineries: Vec<BuildingId> = world
+            .buildings()
+            .iter()
+            .filter(|b| b.kind == REFINERY)
+            .map(|b| b.id)
+            .collect();
         let unit_kinds = i32::try_from(world.rules().units.len()).unwrap();
         let building_kinds = i32::try_from(world.rules().buildings.len()).unwrap();
 
@@ -270,6 +276,11 @@ impl Scenario {
                             }
                             _ => {}
                         }
+                        // Mostly moves; now and then a harvest at a tile (ore or not) or an
+                        // unload at a building (a refinery or not, either player's, or gone).
+                        // Only harvesters take those, so they name harvesters more often.
+                        let kind = rng.range(0, 10);
+                        let for_harvesters = kind < 2;
                         let group = rng.range(1, 7);
                         // A few ids past the last unit: orders for units that do not exist.
                         // Duplicates within a group happen naturally.
@@ -281,7 +292,7 @@ impl Scenario {
                                 let id = u32::try_from(id).unwrap();
                                 if id >= UNITS {
                                     UnitId(id - UNITS + all_units)
-                                } else if rng.range(0, 30) == 0 {
+                                } else if rng.range(0, if for_harvesters { 2 } else { 30 }) == 0 {
                                     UnitId(UNITS + id % (all_units - UNITS))
                                 } else {
                                     UnitId(id)
@@ -290,11 +301,25 @@ impl Scenario {
                             .collect();
                         // Some targets lie off the map or on mountains: ignored orders.
                         let target = random_pos(&mut rng, -2, width + 2, -2, height + 2);
+                        let order = match kind {
+                            0 => Order::Harvest(target.tile()),
+                            // Mostly a refinery (either player's), else any id.
+                            1 => Order::Unload(if rng.range(0, 4) == 0 || refineries.is_empty() {
+                                BuildingId(u32::try_from(rng.range(0, 12)).unwrap())
+                            } else {
+                                let n = i32::try_from(refineries.len()).unwrap();
+                                refineries[usize::try_from(rng.range(0, n)).unwrap()]
+                            }),
+                            _ => Order::Move(target),
+                        };
+                        // A third of them queued after the units' current orders.
+                        let queue = rng.range(0, 3) == 0;
                         // Orders name units of either player: only the player's own obey.
-                        Command::Move {
+                        Command::Order {
                             player: owner,
                             units,
-                            target,
+                            order,
+                            queue,
                         }
                     })
                     .collect()
@@ -346,10 +371,11 @@ fn the_script_exercises_the_rules() {
     let commands = || log.iter().flatten();
     let moves = || {
         commands().filter_map(|c| match c {
-            Command::Move {
+            Command::Order {
                 player,
                 units,
-                target,
+                order: Order::Move(target),
+                ..
             } => Some((*player, units, target.tile())),
             _ => None,
         })
@@ -406,6 +432,7 @@ fn the_script_exercises_the_rules() {
     let units_at_start = world.units().len();
     let (mut paid_ticks, mut refunds, mut rallied) = (0, 0, 0);
     let (mut short_ticks, mut powered_up) = (0, 0);
+    let (mut queued, mut queue_started, mut harvest_orders, mut unload_orders) = (0, 0, 0, 0);
     for player in 0..PLAYERS {
         assert!(world.power(PlayerId(player)).is_short(), "starts short");
     }
@@ -477,6 +504,31 @@ fn the_script_exercises_the_rules() {
         if world.path_queue().len() > 0 {
             carried_over += 1;
         }
+        // Harvesters sent to ore: heading for the ordered tile right after the order.
+        for command in commands {
+            if let Command::Order {
+                units,
+                order: Order::Harvest((x, y)),
+                ..
+            } = command
+            {
+                harvest_orders += units
+                    .iter()
+                    .filter_map(|&id| world.unit(id))
+                    .filter(|u| u.target == Some(FxVec::tile_center(*x, *y)))
+                    .count();
+            }
+        }
+        for (was, unit) in before.iter().zip(world.units()) {
+            queued += usize::from(!unit.queue.is_empty());
+            // A queued order started: the queue shrank without being replaced.
+            if unit.queue.len() + 1 == was.queue.len() && unit.queue[..] == was.queue[1..] {
+                queue_started += 1;
+            }
+            if matches!(unit.order, Some(Order::Unload(_))) && was.order != unit.order {
+                unload_orders += 1;
+            }
+        }
         for ((was, unit), height) in before.iter().zip(world.units()).zip(&mut order_height) {
             if unit.target.is_some() && unit.path.len() > 1 {
                 detours += 1;
@@ -519,6 +571,11 @@ fn the_script_exercises_the_rules() {
     assert!(gathering > 500, "{gathering} harvester-ticks gathering");
     assert!(unloads > 15, "{unloads} unloads");
     assert!(manual > 10, "{manual} player orders to harvesters");
+    // Orders queue up and start in turn; harvesters are sent to ore and to refineries.
+    assert!(queued > 1000, "{queued} unit-ticks with orders queued");
+    assert!(queue_started > 20, "{queue_started} queued orders started");
+    assert!(harvest_orders > 5, "{harvest_orders} harvest orders");
+    assert!(unload_orders > 5, "{unload_orders} unload orders");
     assert!(earned > 1500, "{earned} credits earned");
     assert!(
         ore_at_start - ore_at_end >= u64::from(earned),
@@ -607,8 +664,8 @@ fn checksum_trace_matches_frozen_value() {
     assert_eq!(trace.len(), TICKS);
     assert_eq!(
         trace.last().copied(),
-        Some(0x03ba_84c1_5100_0748),
+        Some(0x145c_e280_31ef_3d49),
         "final checksum"
     );
-    assert_eq!(fold(&trace), 0x8d09_64f0_7a0a_b467, "trace");
+    assert_eq!(fold(&trace), 0x7abe_53da_8aa5_b3b6, "trace");
 }

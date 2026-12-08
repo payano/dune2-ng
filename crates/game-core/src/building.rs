@@ -244,11 +244,7 @@ mod world_tests {
     }
 
     fn move_to(player: PlayerId, units: &[UnitId], target: FxVec) -> Command {
-        Command::Move {
-            player,
-            units: units.to_vec(),
-            target,
-        }
+        Command::move_to(player, units.to_vec(), target)
     }
 
     /// Steps until every unit is idle; panics past `limit` steps. Checks every tick that no

@@ -75,6 +75,9 @@ pub struct View {
     /// Screenshot mode only: show the `place`d buildings under construction, this percent
     /// done.
     pub construct: Option<u8>,
+    /// Screenshot mode only: tiles to right-click in turn once the `select` box is selected,
+    /// all but the first queued (as with Shift).
+    pub orders: Vec<(i32, i32)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,6 +102,8 @@ pub enum ArgError {
     PlaceWithoutScreenshot,
     InvalidConstruct(String),
     ConstructWithoutPlace,
+    InvalidOrder(String),
+    OrderWithoutSelect,
     InvalidTicks(String),
     TicksWithoutScreenshot,
     InvalidProduce(String),
@@ -176,6 +181,10 @@ impl fmt::Display for ArgError {
                 )
             }
             Self::ConstructWithoutPlace => write!(f, "--construct needs --place"),
+            Self::InvalidOrder(value) => {
+                write!(f, "--order must be two integers like 40,12, got '{value}'")
+            }
+            Self::OrderWithoutSelect => write!(f, "--order needs --select"),
             Self::InvalidTicks(value) => {
                 write!(f, "--ticks must be a non-negative integer, got '{value}'")
             }
@@ -239,12 +248,20 @@ Options:
                         tile at X,Y at the start (repeatable; no distance rule)
   --construct <PCT>     With --place: show the placed buildings under construction, PCT
                         percent done (0 to 100)
+  --order <X,Y>         With --select: right-click tile X,Y with the selected units, as in
+                        play (repeatable: later ones are queued, as with Shift)
   -h, --help            Show this help
 
 Keys:
   Left click            Select a unit (Shift: add or remove it); on the ground: select none
   Left drag             Select the units in the box (Shift: add them)
-  Right click           Move the selected units there, in formation
+  Right click           Order the selected units: on ground, move there in formation; on
+                        ore, harvesters harvest; on your refinery, harvesters unload; on an
+                        enemy, move to it. Shift+right click: queue it after their orders
+                        (the planned route shows while Shift is held)
+  Ctrl+1..0             Save the selection as a control group
+  Shift+1..0            Add the selection to a control group
+  1..0                  Select a control group; twice quickly: also look at it
   Ctrl+left click, G    Ping the ground there (also Ctrl+click on the minimap)
   Space                 Move the camera to the latest ping
   Minimap               Bottom left. Left click or drag: look there. Right click: move the
@@ -378,6 +395,12 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
                     .map_err(|_| ArgError::InvalidPlace(raw.to_string_lossy().into_owned()))?;
                 view.place.push(place);
             }
+            Some("--order") => {
+                let raw = value(&mut args, "--order")?;
+                let tile = parse_center(raw.clone())
+                    .map_err(|_| ArgError::InvalidOrder(raw.to_string_lossy().into_owned()))?;
+                view.orders.push(tile);
+            }
             Some("--construct") => {
                 const FLAG: &str = "--construct";
                 let raw = value(&mut args, FLAG)?;
@@ -423,6 +446,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
     }
     if view.construct.is_some() && view.place.is_empty() {
         return Err(ArgError::ConstructWithoutPlace);
+    }
+    if !view.orders.is_empty() && view.select.is_none() {
+        return Err(ArgError::OrderWithoutSelect);
     }
     let mode = match (screenshot, frames) {
         (None, None) if bench => Mode::Bench {
@@ -743,6 +769,7 @@ mod tests {
             ping: None,
             place: Vec::new(),
             construct: None,
+            orders: Vec::new(),
         };
         assert_eq!(
             run(&["--zoom", "12.5", "--center", "40,-3"]),
@@ -1041,6 +1068,23 @@ mod tests {
             vec![("factory".into(), (4, 5)), ("refinery".into(), (10, 5))]
         );
         assert_eq!(view.construct, Some(40));
+        let Mode::Screenshot { view, .. } = run(&[
+            "--screenshot",
+            "a.png",
+            "--select",
+            "1,1,2,2",
+            "--order",
+            "4,5",
+            "--order",
+            "6,7",
+        ]) else {
+            panic!("screenshot mode");
+        };
+        assert_eq!(view.orders, [(4, 5), (6, 7)]);
+        assert_eq!(
+            parse_strs(&["--screenshot", "a.png", "--order", "4,5"]),
+            Err(ArgError::OrderWithoutSelect)
+        );
         assert_eq!(
             parse_strs(&["--screenshot", "a.png", "--place", "factory,4"]),
             Err(ArgError::InvalidPlace("factory,4".into()))

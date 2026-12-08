@@ -398,11 +398,7 @@ mod tests {
     }
 
     fn move_to(units: &[UnitId], target: FxVec) -> Command {
-        Command::Move {
-            player: PlayerId(0),
-            units: units.to_vec(),
-            target,
-        }
+        Command::move_to(PlayerId(0), units.to_vec(), target)
     }
 
     /// Steps `ticks` times, checking after every step that no unit stands on an impassable

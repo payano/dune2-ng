@@ -385,7 +385,10 @@ fn input(
         && buttons.just_pressed(MouseButton::Right)
         && let (Some(at), Some(selection)) = (at, selection)
     {
-        pending.0.extend(move_orders(world, &selection.0, at));
+        let queue = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+        pending
+            .0
+            .extend(move_orders(world, &selection.0, at, queue));
     }
 }
 

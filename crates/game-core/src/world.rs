@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 
 use crate::building::{self, Building, BuildingId, PlaceError};
-use crate::command::Command;
+use crate::command::{Command, Order};
 use crate::crowd::{self, Grid};
 use crate::economy::{self, Harvest, Job};
 use crate::fx::{Fx, FxVec};
@@ -68,6 +68,12 @@ pub struct Unit {
     pub(crate) stall: u8,
     /// The hold and job of a harvester (see [`economy`]); `None` for other unit types.
     pub harvest: Option<Harvest>,
+    /// The player's order being carried out ([`Order::Move`] or [`Order::Unload`]), or `None`
+    /// when the unit acts on its own: idle, or a harvester in its loop.
+    pub order: Option<Order>,
+    /// Orders to carry out after `order`, next first ([`Command::Order`] with `queue`).
+    /// Empty whenever `order` is `None`.
+    pub queue: Vec<Order>,
 }
 
 /// The whole simulation state.
@@ -177,6 +183,8 @@ impl World {
             arrive_radius: Fx::ZERO,
             stall: 0,
             harvest,
+            order: None,
+            queue: Vec::new(),
         });
         id
     }
@@ -451,6 +459,7 @@ impl World {
         for command in commands {
             self.apply(command);
         }
+        self.run_orders();
         self.run_production();
         self.run_economy();
         self.find_paths();
@@ -495,7 +504,10 @@ impl World {
     ///    the stall count (`u8`), then the harvest state: `u8` `0` for none, or `1` followed by
     ///    the cargo (`u32`) and the job: a `u8` tag (gather 0, return 1, unload 2, rest 3,
     ///    manual 4), then the refinery id (`u32`) for return and unload or the tick (`u64`)
-    ///    for rest.
+    ///    for rest. Then the order: `u8` `0` for none, or `1` followed by the order; then the
+    ///    queue length (`u64`) and each queued order. An order is a `u8` tag (move 0, harvest
+    ///    1, unload 2) followed by the target (x then y), the tile (`i32` x then y) or the
+    ///    refinery id (`u32`).
     /// 5. The next building id (`u32`), the building count (`u64`), then every building in id
     ///    order: id (`u32`), owner (`u8`), kind (`u16`), origin x and y, width and height
     ///    (`i32`), then its production: the queue length (`u64`), each item (`u8` `0` and the
@@ -555,17 +567,46 @@ impl World {
     /// Applies one command (see [`World::step`]).
     fn apply(&mut self, command: &Command) {
         match command {
-            Command::Move {
+            Command::Order {
                 player,
                 units,
-                target,
+                order,
+                queue,
             } => {
-                let ids: Vec<UnitId> = units
+                let (player, order, queue) = (*player, *order, *queue);
+                if !self.order_valid(player, order) {
+                    return;
+                }
+                let mut ids: Vec<UnitId> = units
                     .iter()
                     .copied()
-                    .filter(|&id| self.unit(id).is_some_and(|u| u.owner == *player))
+                    .filter(|&id| {
+                        self.unit(id)
+                            .is_some_and(|u| u.owner == player && order_applies(u, order))
+                    })
                     .collect();
-                self.order_move(ids, *target);
+                ids.sort_unstable();
+                ids.dedup();
+                // Units already under orders queue it; the rest start it now.
+                let mut start = Vec::new();
+                for id in ids {
+                    let unit = self.unit_mut(id).expect("existing units");
+                    if queue && unit.order.is_some() {
+                        unit.queue.push(order);
+                    } else {
+                        unit.queue.clear();
+                        start.push(id);
+                    }
+                }
+                match order {
+                    Order::Move(target) => self.order_move(start, target),
+                    _ => {
+                        for id in start {
+                            let i = self.unit_index(id).expect("existing units");
+                            self.begin(i, order);
+                        }
+                    }
+                }
             }
             &Command::PlaceBuilding {
                 owner,
@@ -633,6 +674,7 @@ impl World {
 
     /// Orders `ids` (existing units, in any order, duplicates allowed) to `target`, as one
     /// group; ignored if `target` is on an impassable or off-map tile (see [`World::step`]).
+    /// Their queued orders stay.
     fn order_move(&mut self, mut ids: Vec<UnitId>, target: FxVec) {
         let (tx, ty) = target.tile();
         if !self.map.is_passable(tx, ty) {
@@ -642,15 +684,102 @@ impl World {
         ids.dedup();
         let arrive_radius = crowd::arrival_radius(ids.len());
         for id in ids {
-            let unit = self.unit_mut(id).expect("existing units");
-            unit.target = Some(target);
-            unit.path.clear();
-            unit.arrive_radius = arrive_radius;
-            unit.stall = 0;
-            if let Some(harvest) = &mut unit.harvest {
-                harvest.job = Job::Manual;
+            let i = self.unit_index(id).expect("existing units");
+            self.begin_move(i, target, arrive_radius);
+        }
+    }
+
+    /// Whether `order` from `owner` can start now: a passable tile to move to or harvest at,
+    /// a refinery of the owner's to unload at.
+    fn order_valid(&self, owner: PlayerId, order: Order) -> bool {
+        match order {
+            Order::Move(target) => {
+                let (x, y) = target.tile();
+                self.map.is_passable(x, y)
             }
-            self.request_path(id);
+            Order::Harvest((x, y)) => self.map.is_passable(x, y),
+            Order::Unload(b) => self.building(b).is_some_and(|b| {
+                b.owner == owner && self.rules.building(b.kind).is_some_and(|t| t.refinery)
+            }),
+        }
+    }
+
+    /// Starts unit `i` moving to `target` under a move order.
+    fn begin_move(&mut self, i: usize, target: FxVec, arrive_radius: Fx) {
+        let unit = &mut self.units[i];
+        unit.order = Some(Order::Move(target));
+        unit.target = Some(target);
+        unit.path.clear();
+        unit.arrive_radius = arrive_radius;
+        unit.stall = 0;
+        if let Some(harvest) = &mut unit.harvest {
+            harvest.job = Job::Manual;
+        }
+        let id = unit.id;
+        self.request_path(id);
+    }
+
+    /// Starts `order` (valid, see [`World::order_valid`], and applying to the unit) for unit
+    /// `i` on its own. Returns whether it started: an unload with no way to its refinery does
+    /// not.
+    fn begin(&mut self, i: usize, order: Order) -> bool {
+        let unit = &self.units[i];
+        let (id, owner, tile) = (unit.id, unit.owner, unit.pos.tile());
+        let (job, target) = match order {
+            Order::Move(target) => {
+                self.begin_move(i, target, crowd::arrival_radius(1));
+                return true;
+            }
+            Order::Harvest((x, y)) => (Job::Gather, FxVec::tile_center(x, y)),
+            Order::Unload(refinery) => match self.head_for_refinery(owner, tile, Some(refinery)) {
+                (job @ Job::Return(_), Some(target)) => (job, target),
+                _ => return false,
+            },
+        };
+        let unit = &mut self.units[i];
+        if matches!(order, Order::Harvest(_)) {
+            // Harvesting has no end: it ends the queue too.
+            unit.order = None;
+            unit.queue.clear();
+        } else {
+            unit.order = Some(order);
+        }
+        unit.harvest.as_mut().expect("orders for harvesters").job = job;
+        unit.target = Some(target);
+        unit.path.clear();
+        unit.arrive_radius = crowd::arrival_radius(1);
+        unit.stall = 0;
+        self.request_path(id);
+        true
+    }
+
+    /// Ends the orders that are done, in unit id order, and starts each such unit's next
+    /// queued order, skipping those that can no longer start. A move is done when the unit
+    /// stops; an unload when the harvester is no longer returning to or unloading at that
+    /// refinery.
+    fn run_orders(&mut self) {
+        for i in 0..self.units.len() {
+            let unit = &self.units[i];
+            let done = match unit.order {
+                None => continue,
+                Some(Order::Move(_)) => unit.target.is_none(),
+                Some(Order::Unload(b)) => !matches!(
+                    unit.harvest.map(|h| h.job),
+                    Some(Job::Return(r) | Job::Unload(r)) if r == b
+                ),
+                Some(Order::Harvest(_)) => true,
+            };
+            if !done {
+                continue;
+            }
+            self.units[i].order = None;
+            let owner = self.units[i].owner;
+            while !self.units[i].queue.is_empty() {
+                let next = self.units[i].queue.remove(0);
+                if self.order_valid(owner, next) && self.begin(i, next) {
+                    break;
+                }
+            }
         }
     }
 
@@ -756,7 +885,7 @@ impl World {
                         if let Some((x, y)) = found {
                             order = Some(FxVec::tile_center(x, y));
                         } else if harvest.cargo > 0 {
-                            (harvest.job, order) = self.head_for_refinery(owner, tile);
+                            (harvest.job, order) = self.head_for_refinery(owner, tile, None);
                         } else {
                             harvest.job = Job::Rest(self.tick + economy::REST_TICKS);
                         }
@@ -772,7 +901,13 @@ impl World {
                             unit.path.clear();
                             unit.stall = 0;
                         } else if idle {
-                            (harvest.job, order) = self.head_for_refinery(owner, tile);
+                            // An unload order sticks to its refinery.
+                            let only =
+                                (unit.order == Some(Order::Unload(refinery))).then_some(refinery);
+                            (harvest.job, order) = self.head_for_refinery(owner, tile, only);
+                            if only.is_some() && order.is_none() {
+                                harvest.job = Job::Gather;
+                            }
                         }
                     }
                     _ => harvest.job = Job::Gather,
@@ -805,13 +940,25 @@ impl World {
     }
 
     /// The job and move order of a harvester of `owner` at `tile` that wants to unload: to
-    /// the nearest reachable refinery dock, or a rest if there is none.
-    fn head_for_refinery(&self, owner: PlayerId, tile: (i32, i32)) -> (Job, Option<FxVec>) {
+    /// the nearest reachable refinery dock (of `only`, if given), or a rest if there is none.
+    fn head_for_refinery(
+        &self,
+        owner: PlayerId,
+        tile: (i32, i32),
+        only: Option<BuildingId>,
+    ) -> (Job, Option<FxVec>) {
+        let buildings = match only {
+            Some(id) => match self.buildings.binary_search_by_key(&id, |b| b.id) {
+                Ok(i) => core::slice::from_ref(&self.buildings[i]),
+                Err(_) => &[],
+            },
+            None => &self.buildings[..],
+        };
         match economy::nearest_dock(
             &self.rules,
             &self.map,
             &self.pathfinder,
-            &self.buildings,
+            buildings,
             owner,
             tile,
         ) {
@@ -1148,6 +1295,46 @@ fn hash_unit(hash: &mut Fnv1a, unit: &Unit) {
             }
         }
     }
+    match unit.order {
+        None => hash.u8(0),
+        Some(order) => {
+            hash.u8(1);
+            hash_order(hash, order);
+        }
+    }
+    hash.u64(unit.queue.len() as u64);
+    for &order in &unit.queue {
+        hash_order(hash, order);
+    }
+}
+
+/// Feeds `order` into `hash`: a `u8` tag (move 0, harvest 1, unload 2), then the target (x
+/// then y), the tile (`i32` x then y) or the refinery id (`u32`).
+fn hash_order(hash: &mut Fnv1a, order: Order) {
+    match order {
+        Order::Move(p) => {
+            hash.u8(0);
+            hash.fx_vec(p);
+        }
+        Order::Harvest((x, y)) => {
+            hash.u8(1);
+            hash.i32(x);
+            hash.i32(y);
+        }
+        Order::Unload(b) => {
+            hash.u8(2);
+            hash.u32(b.0);
+        }
+    }
+}
+
+/// Whether `order` is one `unit` can carry out: anyone moves, only harvesters harvest and
+/// unload.
+fn order_applies(unit: &Unit, order: Order) -> bool {
+    match order {
+        Order::Move(_) => true,
+        Order::Harvest(_) | Order::Unload(_) => unit.harvest.is_some(),
+    }
 }
 
 /// The 64-bit FNV-1a hash of a byte stream, with helpers that feed values as little-endian
@@ -1243,11 +1430,7 @@ mod tests {
     }
 
     fn move_to(units: &[UnitId], target: FxVec) -> Command {
-        Command::Move {
-            player: PlayerId(0),
-            units: units.to_vec(),
-            target,
-        }
+        Command::move_to(PlayerId(0), units.to_vec(), target)
     }
 
     fn unit(world: &World, id: UnitId) -> &Unit {
@@ -1286,6 +1469,79 @@ mod tests {
     // ---------------------------------------------------------------------------------------
     // Ticks and commands
     // ---------------------------------------------------------------------------------------
+
+    fn queue_move(units: &[UnitId], target: FxVec) -> Command {
+        Command::Order {
+            player: PlayerId(0),
+            units: units.to_vec(),
+            order: Order::Move(target),
+            queue: true,
+        }
+    }
+
+    #[test]
+    fn queued_moves_run_one_after_another() {
+        let mut world = World::new(rules(), Map::new(12, 12), 1);
+        let id = world.spawn_with_speed(centre(1, 1), Fx::from_ratio(1, 2));
+        let (a, b, c) = (centre(6, 1), centre(6, 6), centre(1, 6));
+        world.step(&[
+            move_to(&[id], a),
+            queue_move(&[id], b),
+            queue_move(&[id], c),
+        ]);
+        assert_eq!(unit(&world, id).order, Some(Order::Move(a)));
+        assert_eq!(unit(&world, id).queue, [Order::Move(b), Order::Move(c)]);
+        // Each leg ends where it should before the next one starts.
+        let mut visited = Vec::new();
+        for _ in 0..200 {
+            world.step(&[]);
+            let u = unit(&world, id);
+            if u.target.is_none() && visited.last() != Some(&u.pos) {
+                visited.push(u.pos);
+            }
+        }
+        assert_eq!(visited, [a, b, c]);
+        assert_eq!(unit(&world, id).order, None);
+        assert!(unit(&world, id).queue.is_empty());
+    }
+
+    #[test]
+    fn queueing_on_an_idle_unit_starts_at_once_and_an_order_replaces_the_queue() {
+        let mut world = World::new(rules(), Map::new(12, 12), 1);
+        let id = world.spawn_with_speed(centre(1, 1), Fx::ZERO);
+        world.step(&[queue_move(&[id], centre(5, 5))]);
+        assert_eq!(unit(&world, id).target, Some(centre(5, 5)));
+        assert!(unit(&world, id).queue.is_empty());
+        world.step(&[
+            queue_move(&[id], centre(6, 6)),
+            queue_move(&[id], centre(7, 7)),
+        ]);
+        assert_eq!(unit(&world, id).queue.len(), 2);
+        // A plain order drops the queue and goes at once.
+        world.step(&[move_to(&[id], centre(2, 8))]);
+        assert_eq!(unit(&world, id).target, Some(centre(2, 8)));
+        assert!(unit(&world, id).queue.is_empty());
+        // An order to an impassable tile is ignored whole: the queue stays too.
+        world.step(&[queue_move(&[id], centre(6, 6))]);
+        world.step(&[move_to(&[id], centre(-1, 3))]);
+        assert_eq!(unit(&world, id).target, Some(centre(2, 8)));
+        assert_eq!(unit(&world, id).queue, [Order::Move(centre(6, 6))]);
+    }
+
+    #[test]
+    fn only_harvesters_take_harvest_and_unload_orders() {
+        let mut world = World::new(rules(), Map::new(8, 8), 1);
+        let id = world.spawn_with_speed(centre(1, 1), Fx::ZERO);
+        let harvest = Command::Order {
+            player: PlayerId(0),
+            units: vec![id],
+            order: Order::Harvest((5, 5)),
+            queue: false,
+        };
+        world.step(&[harvest]);
+        assert_eq!(unit(&world, id).target, None);
+        assert_eq!(unit(&world, id).order, None);
+    }
 
     #[test]
     fn step_increments_the_tick() {
@@ -1952,6 +2208,8 @@ mod tests {
                     arrive_radius: Fx::from_raw(45_875),
                     stall: 0,
                     harvest: None,
+                    order: Some(Order::Move(raw_vec(half, TILE + half))),
+                    queue: Vec::new(),
                 },
                 Unit {
                     id: UnitId(1),
@@ -1965,10 +2223,12 @@ mod tests {
                     arrive_radius: Fx::ZERO,
                     stall: 0,
                     harvest: None,
+                    order: None,
+                    queue: Vec::new(),
                 },
             ]
         );
-        assert_eq!(world.checksum(), 0x8ec2_2bb5_f83f_32dc);
+        assert_eq!(world.checksum(), 0xa64c_02cf_85b3_42e0);
     }
 
     /// Gives unit 1 of [`small_scenario`] an empty hold and `job`.
@@ -1980,7 +2240,7 @@ mod tests {
     fn checksum_changes_when_any_piece_of_state_changes() {
         type Mutation = (&'static str, fn(&mut World));
         let base = small_scenario();
-        let mutations: [Mutation; 57] = [
+        let mutations: [Mutation; 66] = [
             ("tick", |w| w.tick += 1),
             ("rng", |w| {
                 w.rng.next_u32();
@@ -2029,6 +2289,30 @@ mod tests {
             ("job rest", |w| set_job(w, Job::Rest(0))),
             ("rest until", |w| set_job(w, Job::Rest(1))),
             ("job manual", |w| set_job(w, Job::Manual)),
+            ("order cleared", |w| w.units[0].order = None),
+            ("order move", |w| {
+                w.units[1].order = Some(Order::Move(FxVec::ZERO))
+            }),
+            ("move target", |w| {
+                w.units[0].order = Some(Order::Move(FxVec::ZERO));
+            }),
+            ("order harvest", |w| {
+                w.units[1].order = Some(Order::Harvest((0, 0)))
+            }),
+            ("harvest tile", |w| {
+                w.units[1].order = Some(Order::Harvest((0, 1)))
+            }),
+            ("order unload", |w| {
+                w.units[1].order = Some(Order::Unload(BuildingId(0)));
+            }),
+            ("unload at", |w| {
+                w.units[1].order = Some(Order::Unload(BuildingId(1)))
+            }),
+            ("queued", |w| w.units[0].queue.push(Order::Harvest((0, 0)))),
+            ("queued order", |w| {
+                w.units[0].queue.push(Order::Harvest((0, 0)));
+                w.units[0].queue.push(Order::Harvest((1, 0)));
+            }),
             ("credits entry", |w| w.credits.push(0)),
             ("credits", |w| *w.credits_mut(PlayerId(0)) = 1),
             ("path queue", |w| w.path_queue.push_back(UnitId(1))),

@@ -12,22 +12,61 @@ use crate::production::Item;
 use crate::rules::{BuildingKind, PlayerId};
 use crate::world::UnitId;
 
+/// What a player orders a unit to do ([`Command::Order`]). A unit carries out one order at
+/// a time ([`Unit::order`](crate::Unit::order)) and keeps the rest queued
+/// ([`Unit::queue`](crate::Unit::queue)), next first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Order {
+    /// Drive to this position (tile units). Ends when the unit stops (it may stop short in a
+    /// crowd, or at the nearest reachable tile). Skipped if the tile is impassable or off the
+    /// map when the order starts.
+    Move(FxVec),
+    /// Harvesters only: drive to this ore tile and gather there, then carry on harvesting on
+    /// their own (see [`economy`](crate::economy)). Harvesting has no end, so it ends the
+    /// queue: orders queued after it are dropped when it starts.
+    Harvest((i32, i32)),
+    /// Harvesters only: drive to this refinery of the owner's and unload there, then take the
+    /// next order (or carry on harvesting). Skipped if the building is no refinery of the
+    /// owner's when the order starts; ends if it goes away on the way.
+    Unload(BuildingId),
+}
+
+impl Order {
+    /// Where the order leads, as a point in tile units: the target, the ore tile's centre or
+    /// the refinery footprint's centre (`None` if it is gone).
+    #[must_use]
+    pub fn point(&self, world: &crate::World) -> Option<FxVec> {
+        match *self {
+            Order::Move(p) => Some(p),
+            Order::Harvest((x, y)) => Some(FxVec::tile_center(x, y)),
+            Order::Unload(b) => world.building(b).map(|b| {
+                let half = |o: i32, s: i32| crate::Fx::from_ratio(2 * o + s, 2);
+                FxVec::new(half(b.origin.0, b.size.0), half(b.origin.1, b.size.1))
+            }),
+        }
+    }
+}
+
 /// One order for [`World::step`](crate::World::step).
 ///
 /// Commands are validated during the step, not when built: they may refer to units that died
 /// between issue and execution, which is normal in lockstep play.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Command {
-    /// `player` orders `units` to move to `target`, a world position in tile units. Unknown
-    /// ids and units of other players are ignored, and so is the whole order if `target` is
-    /// on an impassable or off-map tile.
-    Move {
+    /// `player` gives `units` an [`Order`]: at once (`queue` false: it replaces whatever they
+    /// were doing and had queued), or after the orders they already have (`queue` true; a
+    /// unit with none starts it at once). Unknown ids and units of other players are ignored;
+    /// so are units the order does not apply to (only harvesters harvest and unload). See
+    /// [`Order`] for when an order is ignored or ends.
+    Order {
         /// Who gives the order.
         player: PlayerId,
         /// The units to order, in any order; duplicates are harmless.
         units: Vec<UnitId>,
-        /// Destination in tile units.
-        target: FxVec,
+        /// What to do.
+        order: Order,
+        /// Whether to do it after the orders already given.
+        queue: bool,
     },
     /// `owner` places a ready `kind` building with its north-west tile at `origin`, taking it
     /// from the queue of the owner's producer with the lowest id that holds one (see
@@ -73,4 +112,17 @@ pub enum Command {
         /// Where its finished units go, in tile units; `None` clears it.
         rally: Option<FxVec>,
     },
+}
+
+impl Command {
+    /// A [`Command::Order`] that moves `units` of `player` to `target` at once.
+    #[must_use]
+    pub fn move_to(player: PlayerId, units: Vec<UnitId>, target: FxVec) -> Command {
+        Command::Order {
+            player,
+            units,
+            order: Order::Move(target),
+            queue: false,
+        }
+    }
 }

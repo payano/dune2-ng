@@ -256,6 +256,8 @@ mod tests {
             arrive_radius: Fx::ZERO,
             stall: 0,
             harvest: None,
+            order: None,
+            queue: Vec::new(),
         };
         assert_eq!(exit_tile(&map, &[unit], &b, None), Some((5, 5)));
         // Walled in: nowhere to go.

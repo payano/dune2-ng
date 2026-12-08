@@ -149,11 +149,11 @@ mod tests {
         app.world_mut()
             .resource_mut::<PendingCommands>()
             .0
-            .push(Command::Move {
-                player: game_core::PlayerId(0),
-                units: Vec::new(),
-                target: FxVec::new(Fx::ONE, Fx::ONE),
-            });
+            .push(Command::move_to(
+                game_core::PlayerId(0),
+                Vec::new(),
+                FxVec::new(Fx::ONE, Fx::ONE),
+            ));
         app.world_mut().run_system_once(step_world).expect("run");
         assert_eq!(app.world().resource::<Sim>().world().tick(), 1);
         assert!(app.world().resource::<PendingCommands>().0.is_empty());

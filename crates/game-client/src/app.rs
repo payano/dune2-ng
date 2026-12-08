@@ -15,9 +15,11 @@ use crate::buildings::{BuildingsPlugin, ScreenConstruct};
 use crate::camera::{self, DEFAULT_DISTANCE, MAX_DISTANCE, MapView};
 use crate::diag::{DiagPlugin, Toggles};
 use crate::display;
+use crate::groups::GroupsPlugin;
 use crate::hud::HudPlugin;
 use crate::hud::pings::ScreenPing;
 use crate::models::ModelsPlugin;
+use crate::orders::{OrdersPlugin, ScreenOrders};
 use crate::perf::PerfOverlayPlugin;
 use crate::picking::{PickingPlugin, ScreenPick};
 use crate::placement::{PlacementInput, PlacementPlugin, ScreenGhost};
@@ -121,6 +123,13 @@ pub fn build(mode: Mode, rules: game_core::Rules) -> Result<App, String> {
             .map_err(|error| format!("--place {name} at {origin:?}: {error:?}"))?;
         placed.push(id);
     }
+    if !view.orders.is_empty() {
+        let points = view
+            .orders
+            .iter()
+            .map(|&(x, y)| Vec2::new(x as f32 + 0.5, y as f32 + 0.5));
+        app.insert_resource(ScreenOrders(points.collect()));
+    }
     if let Some(percent) = view.construct {
         app.insert_resource(ScreenConstruct {
             buildings: placed,
@@ -163,6 +172,8 @@ pub fn build(mode: Mode, rules: game_core::Rules) -> Result<App, String> {
             PlacementPlugin,
             BuildPanelPlugin,
             HudPlugin,
+            OrdersPlugin,
+            GroupsPlugin,
         ))
         .insert_resource(Sim::new(world, START_SEED))
         .insert_resource(roster)
