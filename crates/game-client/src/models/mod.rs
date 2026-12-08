@@ -11,8 +11,10 @@
 //!
 //! Buildings work the same way: [`spawn_building`] spawns the model of a sim building type
 //! ([`BuildingKind`]); the library builds one per type in the sim's rules at startup, from
-//! its name and footprint ([`structures::blueprint`], placeholders until M2-11). Their root
-//! carries [`BuildingModel`], not [`Model`], so picking does not take them for units.
+//! its name and footprint ([`structures::blueprint`]). Their root carries [`BuildingModel`],
+//! not [`Model`], so picking does not take them for units. A building can be spawned under
+//! construction: then it also gets its [`PartName::Scaffold`], and [`set_construction`] poses
+//! its parts for how far along it is ([`construction_pose`]).
 //!
 //! Where the meshes come from is the library's business. Today [`designs::blueprint`] builds
 //! them in code with the [`kit`]; a loaded higher-poly glTF model can later fill the same
@@ -104,6 +106,10 @@ pub enum PartName {
     Body,
     /// Turns about its mount's vertical axis, following [`TurretYaw`].
     Turret,
+    /// A building's slab: stays put while the building goes up.
+    Foundation,
+    /// Scaffolding around a building under construction; not spawned otherwise.
+    Scaffold,
 }
 
 /// A model's geometry: its parts, each with a mount relative to the model's origin (the
@@ -241,19 +247,21 @@ pub fn spawn_model(
             Visibility::default(),
         ))
         .id();
-    spawn_parts(commands, library, library.parts(kind), team, root);
+    spawn_parts(commands, library, library.parts(kind), team, root, None);
     root
 }
 
 /// Spawns the model of a `kind` building in `team` colour at `placement` (the ground point
-/// under the footprint's centre). Returns the root entity, or `None` if the library has no
-/// model for `kind`.
+/// under the footprint's centre). With `construction` (0 to 1) it is shown that far along
+/// being built, scaffold included; without, finished. Returns the root entity, or `None` if
+/// the library has no model for `kind`.
 pub fn spawn_building(
     commands: &mut Commands,
     library: &ModelLibrary,
     kind: BuildingKind,
     team: TeamColor,
     placement: Transform,
+    construction: Option<f32>,
 ) -> Option<Entity> {
     let parts = library.buildings.get(usize::from(kind.0))?;
     let root = commands
@@ -264,21 +272,74 @@ pub fn spawn_building(
             Visibility::default(),
         ))
         .id();
-    spawn_parts(commands, library, parts, team, root);
+    let parts = parts
+        .iter()
+        .filter(|p| construction.is_some() || p.name != PartName::Scaffold);
+    spawn_parts(commands, library, parts, team, root, construction);
     Some(root)
 }
 
-/// Spawns `parts` under `root`, each with its fixed and team meshes.
-fn spawn_parts(
+/// How far construction must be for the scaffold to stand at full height, before the body
+/// starts to rise.
+const SCAFFOLD_UP: f32 = 0.15;
+
+/// A building part's pose `progress` of the way (0 to 1) through construction, relative to
+/// its mount: the scaffold shoots up first, then the body grows out of the slab. Smallest
+/// scale is 1% (a zero scale has no inverse for lighting).
+pub fn construction_pose(name: PartName, progress: f32) -> Transform {
+    let p = progress.clamp(0.0, 1.0);
+    let rise = match name {
+        PartName::Scaffold => (p / SCAFFOLD_UP).min(1.0),
+        PartName::Body => {
+            let t = ((p - SCAFFOLD_UP) / (1.0 - SCAFFOLD_UP)).clamp(0.0, 1.0);
+            // Smoothstep: starts and settles gently.
+            t * t * (3.0 - 2.0 * t)
+        }
+        PartName::Foundation | PartName::Turret => 1.0,
+    };
+    Transform::from_scale(Vec3::new(1.0, rise.max(0.01), 1.0))
+}
+
+/// Poses a building's parts `progress` (0 to 1) through construction; at 1 the scaffold is
+/// taken down and the building stands finished.
+pub fn set_construction(
+    commands: &mut Commands,
+    root_children: &Children,
+    parts: &mut Query<(&PartName, &mut Transform)>,
+    progress: f32,
+) {
+    for &child in root_children {
+        let Ok((&name, mut transform)) = parts.get_mut(child) else {
+            continue;
+        };
+        if name == PartName::Scaffold && progress >= 1.0 {
+            commands.entity(child).despawn();
+            continue;
+        }
+        let pose = construction_pose(name, progress);
+        if transform.scale != pose.scale {
+            transform.scale = pose.scale;
+        }
+    }
+}
+
+/// Spawns `parts` under `root`, each with its fixed and team meshes, posed for
+/// `construction` if given.
+fn spawn_parts<'a>(
     commands: &mut Commands,
     library: &ModelLibrary,
-    parts: &[PartAsset],
+    parts: impl IntoIterator<Item = &'a PartAsset>,
     team: TeamColor,
     root: Entity,
+    construction: Option<f32>,
 ) {
     for part in parts {
+        let mount = match construction {
+            Some(p) => part.mount * construction_pose(part.name, p),
+            None => part.mount,
+        };
         let entity = commands
-            .spawn((part.name, part.mount, Visibility::default(), ChildOf(root)))
+            .spawn((part.name, mount, Visibility::default(), ChildOf(root)))
             .id();
         let slots = [
             (&part.fixed, &library.fixed_material),
@@ -388,6 +449,23 @@ mod tests {
         assert_eq!(sa[0], sb[0], "fixed slot identical");
         assert_eq!(sa[1].0, sb[1].0, "team mesh shared");
         assert_ne!(sa[1].1, sb[1].1, "team material differs");
+    }
+
+    #[test]
+    fn construction_raises_the_scaffold_then_the_body() {
+        let y = |name, p| construction_pose(name, p).scale.y;
+        assert_eq!(y(PartName::Foundation, 0.0), 1.0);
+        assert_eq!(y(PartName::Scaffold, 0.0), 0.01);
+        assert_eq!(y(PartName::Scaffold, SCAFFOLD_UP), 1.0);
+        assert_eq!(y(PartName::Body, SCAFFOLD_UP), 0.01);
+        let mut last = 0.0;
+        for i in 0..=20 {
+            let h = y(PartName::Body, i as f32 / 20.0);
+            assert!(h >= last, "the body only rises");
+            last = h;
+        }
+        assert_eq!(last, 1.0);
+        assert_eq!(construction_pose(PartName::Body, 1.0).scale, Vec3::ONE);
     }
 
     #[test]

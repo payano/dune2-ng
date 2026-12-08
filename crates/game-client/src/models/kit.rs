@@ -65,7 +65,6 @@ impl MeshData {
     }
 
     /// Smallest and largest corner of the axis-aligned box around all vertices.
-    #[cfg(test)]
     pub fn bounds(&self) -> Option<(Vec3, Vec3)> {
         let mut points = self.positions.iter().map(|&p| Vec3::from(p));
         let first = points.next()?;
@@ -145,7 +144,6 @@ pub struct PartMeshes {
 
 impl PartMeshes {
     /// Bounds over both meshes.
-    #[cfg(test)]
     pub fn bounds(&self) -> Option<(Vec3, Vec3)> {
         match (self.fixed.bounds(), self.team.bounds()) {
             (Some(a), Some(b)) => Some((a.0.min(b.0), a.1.max(b.1))),

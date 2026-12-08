@@ -1,26 +1,60 @@
-//! Draws the simulation's buildings (M2-05): one placeholder model per [`World`] building, in
-//! its owner's colour, standing on the ground under its footprint. Buildings never move, so
+//! Draws the simulation's buildings (M2-05): one model per [`World`] building, in its
+//! owner's colour, standing on the ground under its footprint. Buildings never move, so
 //! models are only spawned (new building) and despawned (building gone, or a new world).
+//!
+//! # Construction (M2-11)
+//! A building placed during play goes up before the player's eyes: scaffold first, then the
+//! building rises out of its slab, over [`CONSTRUCT_TICKS`] of game time. This is only a
+//! view: the sim's building is complete (powered, producing) from the tick it is placed.
+//! Counting sim ticks, not seconds, makes it pause with the game and follow its speed.
+//! Buildings already standing when a world is first shown (the start) are shown finished.
 
 use bevy::prelude::*;
 use game_core::{BuildingId, World};
 
-use crate::models::{ModelLibrary, spawn_building};
+use crate::models::{ModelLibrary, PartName, set_construction, spawn_building};
 use crate::scenario::Roster;
 use crate::sim::{self, Sim};
 use crate::terrain::STEP_HEIGHT;
+
+/// How long the construction animation runs, in sim ticks (2.5 s at 1x).
+pub const CONSTRUCT_TICKS: u64 = 50;
 
 pub struct BuildingsPlugin;
 
 impl Plugin for BuildingsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, sync_buildings);
+        app.add_systems(Update, (sync_buildings, animate_construction).chain());
     }
 }
 
 /// On a building model's root: which sim building it shows.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BuildingView(pub BuildingId);
+
+/// On a building model's root while it is shown going up: the sim tick it first appeared.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Construction {
+    pub start: u64,
+}
+
+/// Screenshot mode only (`--construct`): show these buildings under construction, held at
+/// `progress` (0 to 1).
+#[derive(Resource, Debug, Clone)]
+pub struct ScreenConstruct {
+    pub buildings: Vec<BuildingId>,
+    pub progress: f32,
+}
+
+/// How far (0 to 1) a building that appeared at tick `start` is built at tick `now` plus
+/// `overstep` (the fraction of the next tick already passed).
+pub fn construction_progress(start: u64, now: u64, overstep: f32) -> f32 {
+    #[expect(clippy::cast_precision_loss, reason = "a few dozen ticks")]
+    let elapsed = now.saturating_sub(start) as f32 + overstep;
+    #[expect(clippy::cast_precision_loss, reason = "a constant")]
+    let total = CONSTRUCT_TICKS as f32;
+    (elapsed / total).clamp(0.0, 1.0)
+}
 
 /// The map point (tile units) at the centre of a footprint.
 pub fn footprint_centre(origin: (i32, i32), size: (i32, i32)) -> Vec2 {
@@ -40,6 +74,7 @@ fn sync_buildings(
     mut commands: Commands,
     sim: Res<Sim>,
     library: Option<Res<ModelLibrary>>,
+    screen: Option<Res<ScreenConstruct>>,
     views: Query<(Entity, &BuildingView)>,
     mut generation: Local<Option<u32>>,
 ) {
@@ -63,8 +98,46 @@ fn sync_buildings(
         }
         let at = footprint_placement(world, building.origin, building.size);
         let team = Roster::team(building.owner);
-        if let Some(entity) = spawn_building(&mut commands, &library, building.kind, team, at) {
+        let held = screen
+            .as_ref()
+            .filter(|s| s.buildings.contains(&building.id))
+            .map(|s| s.progress);
+        // Seen first in a running world: placed just now.
+        let rising = (!fresh).then_some(0.0);
+        let construction = held.or(rising);
+        if let Some(entity) = spawn_building(
+            &mut commands,
+            &library,
+            building.kind,
+            team,
+            at,
+            construction,
+        ) {
             commands.entity(entity).insert(BuildingView(building.id));
+            if held.is_none() && rising.is_some() {
+                commands.entity(entity).insert(Construction {
+                    start: world.tick(),
+                });
+            }
+        }
+    }
+}
+
+/// Moves each building under construction along, and finishes it at the end.
+fn animate_construction(
+    mut commands: Commands,
+    sim: Res<Sim>,
+    fixed: Res<Time<Fixed>>,
+    rising: Query<(Entity, &Construction, &Children)>,
+    mut parts: Query<(&PartName, &mut Transform)>,
+) {
+    let now = sim.world().tick();
+    let overstep = fixed.overstep_fraction();
+    for (entity, construction, children) in &rising {
+        let progress = construction_progress(construction.start, now, overstep);
+        set_construction(&mut commands, children, &mut parts, progress);
+        if progress >= 1.0 {
+            commands.entity(entity).remove::<Construction>();
         }
     }
 }
@@ -75,8 +148,40 @@ mod tests {
     use game_core::{Command, Map, PlayerId, Terrain};
 
     use super::*;
-    use crate::models::{BuildingModel, ModelsPlugin, TeamColor};
+    use crate::models::{BuildingModel, ModelsPlugin, PartName, TeamColor};
     use crate::sim::{PendingCommands, step_world};
+
+    #[test]
+    fn construction_runs_over_its_ticks() {
+        assert_eq!(construction_progress(10, 10, 0.0), 0.0);
+        assert_eq!(
+            construction_progress(10, 5, 0.5),
+            0.5 / CONSTRUCT_TICKS as f32
+        );
+        assert!((construction_progress(10, 10 + CONSTRUCT_TICKS / 2, 0.0) - 0.5).abs() < 1e-6);
+        assert_eq!(construction_progress(10, 10 + CONSTRUCT_TICKS, 0.3), 1.0);
+    }
+
+    /// The building roots and the part names under each, by building id.
+    fn parts(app: &mut App) -> Vec<(BuildingId, bool, Vec<PartName>)> {
+        let mut out = app
+            .world_mut()
+            .run_system_once(
+                |roots: Query<(&BuildingView, &Children, Has<Construction>)>,
+                 names: Query<&PartName>| {
+                    roots
+                        .iter()
+                        .map(|(v, children, rising)| {
+                            let names = children.iter().filter_map(|c| names.get(c).ok());
+                            (v.0, rising, names.copied().collect::<Vec<_>>())
+                        })
+                        .collect::<Vec<_>>()
+                },
+            )
+            .expect("query");
+        out.sort_by_key(|(id, _, _)| *id);
+        out
+    }
 
     #[test]
     fn footprints_are_centred() {
@@ -127,6 +232,11 @@ mod tests {
         app.update();
         let models = shown(&mut app);
         assert_eq!(models.len(), 2);
+        // The start's buildings stand finished: no scaffold, not rising.
+        for (_, rising, names) in parts(&mut app) {
+            assert!(!rising);
+            assert!(names.contains(&PartName::Body) && !names.contains(&PartName::Scaffold));
+        }
         assert_eq!(models[0].1.team, TeamColor::Blue);
         assert_eq!(models[1].1.team, TeamColor::Red);
         assert_eq!(models[0].2, Vec3::new(3.5, 0.0, 3.5));
@@ -178,6 +288,19 @@ mod tests {
         app.update();
         app.update();
         assert_eq!(shown(&mut app).len(), 3);
+        // Placed during play: it goes up, scaffold first.
+        let placed = parts(&mut app).pop().unwrap();
+        assert!(placed.1, "rising");
+        assert!(placed.2.contains(&PartName::Scaffold));
+        for _ in 0..CONSTRUCT_TICKS {
+            step(&mut app, None);
+        }
+        app.update();
+        app.update();
+        let placed = parts(&mut app).pop().unwrap();
+        assert!(!placed.1, "finished");
+        assert!(!placed.2.contains(&PartName::Scaffold));
+        assert!(placed.2.contains(&PartName::Body));
         app.world_mut()
             .resource_mut::<Sim>()
             .replace(rock_world(), 1);

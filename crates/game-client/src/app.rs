@@ -11,7 +11,7 @@ use bevy::winit::WinitPlugin;
 use crate::args::{Mode, View};
 use crate::bench::BenchPlugin;
 use crate::build_panel::BuildPanelPlugin;
-use crate::buildings::BuildingsPlugin;
+use crate::buildings::{BuildingsPlugin, ScreenConstruct};
 use crate::camera::{self, DEFAULT_DISTANCE, MAX_DISTANCE, MapView};
 use crate::diag::{DiagPlugin, Toggles};
 use crate::display;
@@ -110,6 +110,23 @@ pub fn build(mode: Mode, rules: game_core::Rules) -> Result<App, String> {
     }
     let roster = Roster::new(&rules);
     let mut world = scenario::start(START_SEED, rules);
+    let mut placed = Vec::new();
+    for (name, origin) in &view.place {
+        let kind = world
+            .rules()
+            .building_kind(name)
+            .expect("main checks --place against the rules");
+        let id = world
+            .spawn_building(scenario::LOCAL_PLAYER, kind, *origin)
+            .map_err(|error| format!("--place {name} at {origin:?}: {error:?}"))?;
+        placed.push(id);
+    }
+    if let Some(percent) = view.construct {
+        app.insert_resource(ScreenConstruct {
+            buildings: placed,
+            progress: f32::from(percent) / 100.0,
+        });
+    }
     if let Some(names) = &view.produce {
         let orders = scenario::produce_orders(&world, scenario::LOCAL_PLAYER, names)
             .map_err(|error| format!("--produce: {error}"))?;

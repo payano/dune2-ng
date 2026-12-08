@@ -69,6 +69,12 @@ pub struct View {
     pub rally: Option<(i32, i32)>,
     /// Screenshot mode only: a ping (one that does not fade) on this tile.
     pub ping: Option<(i32, i32)>,
+    /// Screenshot mode only: buildings (type name, north-west tile) to give player 0 at the
+    /// start, before `produce` and `ticks`. Placed without the distance rule.
+    pub place: Vec<(String, (i32, i32))>,
+    /// Screenshot mode only: show the `place`d buildings under construction, this percent
+    /// done.
+    pub construct: Option<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,6 +95,10 @@ pub enum ArgError {
     SelectWithoutScreenshot,
     InvalidGhost(String),
     GhostWithoutScreenshot,
+    InvalidPlace(String),
+    PlaceWithoutScreenshot,
+    InvalidConstruct(String),
+    ConstructWithoutPlace,
     InvalidTicks(String),
     TicksWithoutScreenshot,
     InvalidProduce(String),
@@ -154,6 +164,18 @@ impl fmt::Display for ArgError {
                 "--ghost must be a building name and a tile like power_plant,40,12, got '{value}'"
             ),
             Self::GhostWithoutScreenshot => write!(f, "--ghost only applies to --screenshot"),
+            Self::InvalidPlace(value) => write!(
+                f,
+                "--place must be a building name and a tile like factory,40,12, got '{value}'"
+            ),
+            Self::PlaceWithoutScreenshot => write!(f, "--place only applies to --screenshot"),
+            Self::InvalidConstruct(value) => {
+                write!(
+                    f,
+                    "--construct must be a percent from 0 to 100, got '{value}'"
+                )
+            }
+            Self::ConstructWithoutPlace => write!(f, "--construct needs --place"),
             Self::InvalidTicks(value) => {
                 write!(f, "--ticks must be a non-negative integer, got '{value}'")
             }
@@ -213,6 +235,10 @@ Options:
   --rally <X,Y>         With --screenshot: set the rally point of player 0's first producer
                         to tile X,Y at the start
   --ping <X,Y>          With --screenshot: show a ping on tile X,Y (it does not fade)
+  --place <NAME,X,Y>    With --screenshot: give player 0 a building NAME with its north-west
+                        tile at X,Y at the start (repeatable; no distance rule)
+  --construct <PCT>     With --place: show the placed buildings under construction, PCT
+                        percent done (0 to 100)
   -h, --help            Show this help
 
 Keys:
@@ -346,6 +372,24 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
                     .map_err(|_| ArgError::InvalidPing(raw.to_string_lossy().into_owned()))?;
                 set_once(&mut view.ping, tile, FLAG)?;
             }
+            Some("--place") => {
+                let raw = value(&mut args, "--place")?;
+                let place = parse_ghost(raw.clone())
+                    .map_err(|_| ArgError::InvalidPlace(raw.to_string_lossy().into_owned()))?;
+                view.place.push(place);
+            }
+            Some("--construct") => {
+                const FLAG: &str = "--construct";
+                let raw = value(&mut args, FLAG)?;
+                let percent = raw
+                    .to_str()
+                    .and_then(|s| s.parse::<u8>().ok())
+                    .filter(|&p| p <= 100)
+                    .ok_or_else(|| {
+                        ArgError::InvalidConstruct(raw.to_string_lossy().into_owned())
+                    })?;
+                set_once(&mut view.construct, percent, FLAG)?;
+            }
             _ => return Err(ArgError::Unknown(arg.to_string_lossy().into_owned())),
         }
     }
@@ -373,6 +417,12 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
     }
     if view.ping.is_some() && screenshot.is_none() {
         return Err(ArgError::PingWithoutScreenshot);
+    }
+    if !view.place.is_empty() && screenshot.is_none() {
+        return Err(ArgError::PlaceWithoutScreenshot);
+    }
+    if view.construct.is_some() && view.place.is_empty() {
+        return Err(ArgError::ConstructWithoutPlace);
     }
     let mode = match (screenshot, frames) {
         (None, None) if bench => Mode::Bench {
@@ -691,6 +741,8 @@ mod tests {
             produce: None,
             rally: None,
             ping: None,
+            place: Vec::new(),
+            construct: None,
         };
         assert_eq!(
             run(&["--zoom", "12.5", "--center", "40,-3"]),
@@ -967,6 +1019,50 @@ mod tests {
         assert_eq!(
             parse_strs(&["--center", "1,1", "--center", "2,2"]),
             Err(ArgError::Repeated("--center"))
+        );
+    }
+
+    #[test]
+    fn place_repeats_and_construct_needs_it() {
+        let Mode::Screenshot { view, .. } = run(&[
+            "--screenshot",
+            "a.png",
+            "--place",
+            "factory,4,5",
+            "--place",
+            "refinery,10,5",
+            "--construct",
+            "40",
+        ]) else {
+            panic!("screenshot mode");
+        };
+        assert_eq!(
+            view.place,
+            vec![("factory".into(), (4, 5)), ("refinery".into(), (10, 5))]
+        );
+        assert_eq!(view.construct, Some(40));
+        assert_eq!(
+            parse_strs(&["--screenshot", "a.png", "--place", "factory,4"]),
+            Err(ArgError::InvalidPlace("factory,4".into()))
+        );
+        assert_eq!(
+            parse_strs(&["--place", "factory,4,5"]),
+            Err(ArgError::PlaceWithoutScreenshot)
+        );
+        assert_eq!(
+            parse_strs(&["--screenshot", "a.png", "--construct", "40"]),
+            Err(ArgError::ConstructWithoutPlace)
+        );
+        assert_eq!(
+            parse_strs(&[
+                "--screenshot",
+                "a.png",
+                "--place",
+                "factory,4,5",
+                "--construct",
+                "101"
+            ]),
+            Err(ArgError::InvalidConstruct("101".into()))
         );
     }
 }

@@ -56,16 +56,22 @@ fn main() -> ExitCode {
             return ExitCode::from(EXIT_DATA);
         }
     };
-    if let args::Mode::Screenshot { view, .. } = &mode
-        && let Some((name, _)) = &view.ghost
-        && rules.building_kind(name).is_none()
-    {
-        let names: Vec<&str> = rules.buildings.iter().map(|b| b.name.as_str()).collect();
-        eprintln!(
-            "error: --ghost: no building type '{name}' (known: {})",
-            names.join(", ")
-        );
-        return ExitCode::from(EXIT_USAGE);
+    if let args::Mode::Screenshot { view, .. } = &mode {
+        let named = view
+            .ghost
+            .iter()
+            .map(|(name, _)| ("--ghost", name))
+            .chain(view.place.iter().map(|(name, _)| ("--place", name)));
+        for (flag, name) in named {
+            if rules.building_kind(name).is_none() {
+                let names: Vec<&str> = rules.buildings.iter().map(|b| b.name.as_str()).collect();
+                eprintln!(
+                    "error: {flag}: no building type '{name}' (known: {})",
+                    names.join(", ")
+                );
+                return ExitCode::from(EXIT_USAGE);
+            }
+        }
     }
     let mut app = match app::build(mode, rules) {
         Ok(app) => app,

@@ -77,7 +77,7 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
 ## Client modules today (`crates/game-client/src`)
 - `main.rs`: parses arguments and loads the data files (`game_data::load_shipped_rules`, exit 65 if they fail)
   before Bevy starts, builds the app, maps `AppExit` to the process exit code.
-- `args.rs`: CLI (`--windowed`, `--screenshot <path> [--frames <n>] [--pick <x,y>] [--select <x0,y0,x1,y1>] [--ghost <name,x,y>] [--produce <name,...>] [--rally <x,y>] [--ticks <n>]`, `--zoom <distance>`,
+- `args.rs`: CLI (`--windowed`, `--screenshot <path> [--frames <n>] [--pick <x,y>] [--select <x0,y0,x1,y1>] [--ghost <name,x,y>] [--produce <name,...>] [--rally <x,y>] [--ticks <n>] [--place <name,x,y>]... [--construct <pct>]`, `--zoom <distance>`,
   `--center <x,y>`, `--yaw <deg>`, `--bench`, `--terrain-lod <n>`, `--help`); exit 64 on bad usage. `--zoom`/`--center`/`--yaw` set the camera's starting distance
   (tiles), focus tile and heading.
 - `app.rs`: builds the Bevy app per mode (play: winit window; screenshot: no window, `WinitPlugin` disabled,
@@ -109,7 +109,11 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   Rings on the ground under selected units (separate entities, so they do not count toward picking bounds) and a
   UI drag rectangle. `ScreenSelect` (`--select`, screenshot mode) applies a fixed box. Pure logic tested.
 - `buildings.rs`: `BuildingsPlugin` (M2-05): one model per sim building (`BuildingView { id }`), standing on the
-  ground at the footprint's centre in its owner's colour; spawned and despawned by building id.
+  ground at the footprint's centre in its owner's colour; spawned and despawned by building id. Construction
+  (M2-11, view only: the sim building is complete when placed): a building first seen in a running world gets
+  `Construction { start }` and goes up over `CONSTRUCT_TICKS` sim ticks (scaffold, then the body rises), so it
+  pauses and speeds with the game; buildings present when a world is first shown stand finished. `ScreenConstruct`
+  (`--place` + `--construct`) holds placed buildings at a fixed progress for screenshots.
 - `placement.rs`: `PlacementPlugin` (M2-05): placing a building production made ready. The panel sets
   `Placement`; a ghost box over the footprint under the cursor is green or red by `World::can_place`, left click
   issues `Command::PlaceBuilding`, right click or Esc stops placing (the building stays ready). Runs in
@@ -144,7 +148,7 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   `spawn`, `control` (input → target) and `apply` (ease, sample terrain via `sim::ground_steps`, write `Transform`).
 - `models/`: `ModelsPlugin`, low-poly models made in code. `kit.rs` builds meshes from primitives (flat or soft
   normals, linear vertex colours, a faction-colour slot as a separate mesh); `designs.rs` holds a `Blueprint` (named
-  parts with mounts and meshes) per `ModelKind`; `structures.rs` the placeholder building models (`spawn_building`); `mod.rs` turns blueprints into a `ModelLibrary` of shared meshes and
+  parts with mounts and meshes) per `ModelKind`; `structures.rs` the building models (parts `Foundation`, `Body`, `Scaffold`; `spawn_building`, `construction_pose`, `set_construction`); `mod.rs` turns blueprints into a `ModelLibrary` of shared meshes and
   per-faction materials, `spawn_model` builds the entity hierarchy, `aim_turrets` applies `TurretYaw`. A glTF loader
   can later fill the same blueprints.
 - `picking/`: `PickingPlugin`. `ray.rs` is pure maths (glam only, tested): `Eye` (screen point ↔ ray), `Ground` (ray
