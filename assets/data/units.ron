@@ -11,14 +11,23 @@
 //     gather_rate: ore units gathered per second while standing on ore.
 //     unload_rate: ore units unloaded per second at a refinery; each is worth one credit.
 //   (Ore fields hold 300 ore units a tile at the rim to 900 in the middle.)
+//   build:     how the unit is produced (leave out for units only placed by maps):
+//     at:   the building type whose queue makes it.
+//     cost: credits, paid a little each tick of production.
+//     time: seconds at 1x game speed (rounded down to whole ticks).
 #![enable(implicit_some)]
 (
     units: [
-        (name: "tank", speed: "2.5"),
+        (
+            name: "tank",
+            speed: "2.5",
+            build: (at: "factory", cost: 400, time: "10"),
+        ),
         (
             name: "harvester",
             speed: "1.5",
             harvester: (capacity: 700, gather_rate: 50, unload_rate: 200),
+            build: (at: "factory", cost: 1000, time: "16"),
         ),
     ],
 )

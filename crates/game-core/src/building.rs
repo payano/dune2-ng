@@ -17,13 +17,13 @@
 //! 7. Unless placed at setup, the footprint is within [`Rules::build_distance`] tiles
 //!    (Chebyshev gap between rectangles) of a building of the same owner.
 //!
-//! Buildings appear complete for now; construction time and cost (M2-07) will start
-//! from [`World::step`](crate::World::step)'s placement, the one place buildings are created
-//! during play.
+//! During play a building is first produced (see [`production`](crate::production)), then
+//! placed by its owner, and stands complete from then on.
 
 use core::fmt;
 
 use crate::map::Map;
+use crate::production::Production;
 use crate::rules::{BuildingKind, PlayerId, Rules};
 use crate::world::Unit;
 
@@ -45,6 +45,8 @@ pub struct Building {
     pub origin: (i32, i32),
     /// Footprint width and height in tiles, from its type.
     pub size: (i32, i32),
+    /// Its production queue and rally point (see [`production`](crate::production)).
+    pub production: Production,
 }
 
 impl Building {
@@ -223,6 +225,9 @@ mod world_tests {
         map
     }
 
+    /// The yard of [`base_world`].
+    const YARD_ID: BuildingId = BuildingId(0);
+
     /// A rock world with a yard of player 0 at (2, 2), covering (2..5, 2..5).
     fn base_world(width: i32, height: i32) -> World {
         let mut world = World::new(rules(), rock_map(width, height), 1);
@@ -385,6 +390,7 @@ mod world_tests {
                 world.can_place(P0, POST, (x + 3, 3)),
                 Err(PlaceError::TooFar)
             );
+            world.stock(YARD_ID, POST);
             world.step(&[place(P0, POST, (x, 3))]);
             assert_eq!(world.buildings().len(), i + 2);
         }
@@ -393,10 +399,13 @@ mod world_tests {
     #[test]
     fn the_command_places_valid_buildings_and_ignores_the_rest() {
         let mut world = base_world(12, 10);
+        // A second yard in the south-west corner, far from everything tried below.
+        let second = world.spawn_building(P0, YARD, (0, 7)).expect("rock");
         let unit = world.spawn_with_speed(FxVec::tile_center(8, 8), Fx::ONE);
+        world.stock(YARD_ID, POST);
         let before = world.clone();
         // All invalid: unknown kind, off the map, too far, on the yard, on a unit, wrong
-        // owner.
+        // owner, and a valid site for a kind that is not ready.
         let invalid = [
             place(P0, BuildingKind(9), (6, 2)),
             place(P0, POST, (12, 0)),
@@ -404,8 +413,9 @@ mod world_tests {
             place(P0, POST, (3, 3)),
             place(P0, POST, (8, 8)),
             place(P1, POST, (6, 2)),
+            place(P0, PLANT, (6, 2)),
         ];
-        for command in &invalid {
+        for command in &invalid[..6] {
             let Command::PlaceBuilding {
                 owner,
                 kind,
@@ -416,18 +426,24 @@ mod world_tests {
             };
             assert!(world.can_place(owner, kind, origin).is_err(), "{command:?}");
         }
+        assert_eq!(world.can_place(P0, PLANT, (6, 2)), Ok(()));
         world.step(&invalid);
         let mut idle = before.clone();
         idle.step(&[]);
         assert_eq!(world.checksum(), idle.checksum(), "nothing changed");
         assert!(world.unit(unit).is_some());
 
-        // Two valid ones in one tick, applied in order: the second sees the first.
-        world.step(&[
-            place(P0, PLANT, (6, 2)),
-            place(P0, PLANT, (6, 3)),
-            place(P0, POST, (6, 4)),
-        ]);
+        // Two in one tick, applied in order: the first takes the lowest producer's plant, the
+        // second, on top of it, is refused and the second yard keeps its plant.
+        world.stock(YARD_ID, PLANT);
+        world.stock(second, PLANT);
+        world.step(&[place(P0, PLANT, (6, 2)), place(P0, PLANT, (6, 3))]);
+        assert!(world.building(YARD_ID).unwrap().production.queue.is_empty());
+        let rules = world.rules().clone();
+        let kept = &world.building(second).unwrap().production;
+        assert_eq!(kept.ready_building(&rules), Some(PLANT));
+        world.stock(YARD_ID, POST);
+        world.step(&[place(P0, POST, (6, 4))]);
         let placed: Vec<_> = world
             .buildings()
             .iter()
@@ -437,8 +453,9 @@ mod world_tests {
             placed,
             [
                 (BuildingId(0), P0, YARD, (2, 2), (3, 3)),
-                (BuildingId(1), P0, PLANT, (6, 2), (2, 2)),
-                (BuildingId(2), P0, POST, (6, 4), (1, 1)),
+                (BuildingId(1), P0, YARD, (0, 7), (3, 3)),
+                (BuildingId(2), P0, PLANT, (6, 2), (2, 2)),
+                (BuildingId(3), P0, POST, (6, 4), (1, 1)),
             ]
         );
         for (x, y) in [(6, 2), (7, 3), (6, 4), (2, 2), (4, 4)] {
@@ -446,13 +463,13 @@ mod world_tests {
             assert!(!world.map().is_passable(x, y));
         }
         assert!(!world.map().is_blocked(7, 4) && !world.map().is_blocked(8, 2));
-        assert_eq!(world.building_at(7, 3).map(|b| b.id), Some(BuildingId(1)));
+        assert_eq!(world.building_at(7, 3).map(|b| b.id), Some(BuildingId(2)));
         assert_eq!(world.building_at(7, 4), None);
         assert_eq!(
-            world.building(BuildingId(2)).map(|b| b.origin),
+            world.building(BuildingId(3)).map(|b| b.origin),
             Some((6, 4))
         );
-        assert_eq!(world.building(BuildingId(3)), None);
+        assert_eq!(world.building(BuildingId(4)), None);
     }
 
     #[test]
@@ -487,6 +504,7 @@ mod world_tests {
         world.step(&[move_to(P0, &[id], target)]);
         assert_eq!(world.unit(id).unwrap().path, [target], "straight line");
         // A 2×2 plant across its line, touching the yard's south-east corner.
+        world.stock(YARD_ID, PLANT);
         world.step(&[place(P0, PLANT, (5, 5))]);
         assert_eq!(world.buildings().len(), 2);
         run_until_idle(&mut world, 400);
@@ -499,8 +517,10 @@ mod world_tests {
         let id = world.spawn_with_speed(FxVec::tile_center(1, 8), Fx::from_ratio(1, 3));
         // A wall of posts south of the yard, down to the map's bottom edge but one row:
         // the only way east is through the gap at y = 11.
-        let posts: Vec<Command> = (5..11).map(|y| place(P0, POST, (4, y))).collect();
-        world.step(&posts);
+        for y in 5..11 {
+            world.stock(YARD_ID, POST);
+            world.step(&[place(P0, POST, (4, y))]);
+        }
         assert_eq!(world.buildings().len(), 7);
         let target = FxVec::tile_center(8, 8);
         world.step(&[move_to(P0, &[id], target)]);
@@ -516,6 +536,7 @@ mod world_tests {
         let mut world = base_world(16, 10);
         let id = world.spawn_with_speed(FxVec::tile_center(12, 8), Fx::from_ratio(1, 3));
         // The order and then, in the same tick, a building on its target.
+        world.stock(YARD_ID, POST);
         world.step(&[
             move_to(P0, &[id], FxVec::tile_center(6, 3)),
             place(P0, POST, (6, 3)),
@@ -553,6 +574,7 @@ mod world_tests {
         assert!(world.unit(id).unwrap().path.is_empty(), "search paused");
         let before = world.path_queue().collect::<Vec<_>>();
         assert_eq!(before, [id]);
+        world.stock(YARD_ID, POST);
         world.step(&[place(P0, POST, (14, 100))]);
         assert_eq!(world.buildings().len(), 2);
         while world.unit(id).unwrap().path.is_empty() {

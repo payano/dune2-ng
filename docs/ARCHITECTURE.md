@@ -49,7 +49,7 @@
 ## The core contract
 ```rust
 // input
-enum Command { Move { player, units, target }, Build { player, kind, tile }, Produce { .. }, Attack { .. }, ... }
+enum Command { Move { .. }, PlaceBuilding { .. }, Queue { .. }, Cancel { .. }, SetRally { .. }, Attack { .. }, ... }
 // advance
 world.step(&commands_for_this_tick);
 // output
@@ -77,7 +77,7 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
 ## Client modules today (`crates/game-client/src`)
 - `main.rs`: parses arguments and loads the data files (`game_data::load_shipped_rules`, exit 65 if they fail)
   before Bevy starts, builds the app, maps `AppExit` to the process exit code.
-- `args.rs`: CLI (`--windowed`, `--screenshot <path> [--frames <n>] [--pick <x,y>] [--select <x0,y0,x1,y1>] [--ghost <name,x,y>] [--ticks <n>]`, `--zoom <distance>`,
+- `args.rs`: CLI (`--windowed`, `--screenshot <path> [--frames <n>] [--pick <x,y>] [--select <x0,y0,x1,y1>] [--ghost <name,x,y>] [--produce <name,...>] [--rally <x,y>] [--ticks <n>]`, `--zoom <distance>`,
   `--center <x,y>`, `--yaw <deg>`, `--bench`, `--terrain-lod <n>`, `--help`); exit 64 on bad usage. `--zoom`/`--center`/`--yaw` set the camera's starting distance
   (tiles), focus tile and heading.
 - `app.rs`: builds the Bevy app per mode (play: winit window; screenshot: no window, `WinitPlugin` disabled,
@@ -110,10 +110,19 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   UI drag rectangle. `ScreenSelect` (`--select`, screenshot mode) applies a fixed box. Pure logic tested.
 - `buildings.rs`: `BuildingsPlugin` (M2-05): one model per sim building (`BuildingView { id }`), standing on the
   ground at the footprint's centre in its owner's colour; spawned and despawned by building id.
-- `placement.rs`: `PlacementPlugin` (M2-05), a debug build mode until the build panel (M2-09): B cycles building
-  types, a ghost box over the footprint under the cursor is green or red by `World::can_place`, left click
-  issues `Command::PlaceBuilding` (Shift keeps placing), right click or Esc cancels. Runs in `PlacementInput`
-  before selection and Esc-quits and consumes the buttons it uses. `ScreenGhost` (`--ghost`) for screenshots.
+- `placement.rs`: `PlacementPlugin` (M2-05): placing a building production made ready. The panel sets
+  `Placement`; a ghost box over the footprint under the cursor is green or red by `World::can_place`, left click
+  issues `Command::PlaceBuilding`, right click or Esc stops placing (the building stays ready). Runs in
+  `PlacementInput` before selection and Esc-quits and consumes the buttons it uses. `ScreenGhost` (`--ghost`) for
+  screenshots.
+- `build_panel.rs`: `BuildPanelPlugin` (M2-07), the production panel until the heads-up interface (M2-09): bottom
+  right, the local player's credits and one section per producer (rebuilt when the producers change) with a
+  button per item: name, cost, queued count, progress (text and bar), "no credits", READY. Left click queues
+  (`Command::Queue`) or, on a ready building, starts placing; right click cancels (`Command::Cancel`); Rally,
+  then a ground click, sets the rally point (`Command::SetRally`, right click on Rally clears it); flags mark
+  rally points. Hover comes from Bevy's UI picking (`Hovered`); its input runs before `PlacementInput` and
+  consumes the mouse buttons while the cursor is over the panel. `--produce` and `--rally` set up production
+  for screenshots (`scenario::produce_orders`).
 - `speed.rs`: `SpeedPlugin` (M1-14): P pauses, −/+ (and keypad) step through 0.5×–8× by scaling Bevy's virtual
   time, which feeds the fixed-timestep accumulator: more or fewer ticks per real second, same tick contents. The
   camera and the frame-time overlay use real time, so they keep working while paused.
@@ -258,6 +267,15 @@ Today (`game-core`):
   "Nearest" is by path cost: a bounded Dijkstra flood with the pathfinder's step costs (ore: up to 65 536
   tiles; docks: only if one is in the harvester's region). Other harvesters' ore tiles count as claimed, so a
   group spreads over a field. Harvester stats (`HarvesterStats`) and the refinery flag come from the data files.
+- `production.rs` (M2-07): every building carries a `Production` (queue of `Item`s, progress, credits spent,
+  rally point); unit and building types with a `Recipe` (`made_at` building kind, cost, ticks; from the data
+  files' `build` blocks) are made there. Each tick, after commands and before the economy, producers in id
+  order advance their first item by one tick if the owner can pay that tick's share (`due`: the cost spread
+  evenly, adding up exactly), so money shortfalls pause production and cancels refund what was paid. A
+  finished unit rolls out on the free passable tile around the footprint nearest the rally point (or the
+  middle of the south side) and drives to the rally point unless it is a harvester; with no room it waits. A
+  finished building is ready and holds up its queue until `PlaceBuilding` takes it (lowest producer id first);
+  placement during play needs one. At most `QUEUE_LIMIT` (5) items per queue.
 - `crowd.rs`: separation (units are discs 0.7 tiles wide, pushed apart along the line between them, capped
   per tick, never into impassable tiles or out of sight of their next waypoint), keep-right side steps for
   oncoming units, waypoint skipping when the one after is in sight, and arrival rules for groups (stop on

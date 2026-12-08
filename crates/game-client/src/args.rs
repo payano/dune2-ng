@@ -61,6 +61,11 @@ pub struct View {
     /// Screenshot mode only: run the simulation this many ticks (no orders) before the first
     /// frame, to show the game some time after the start.
     pub ticks: Option<u64>,
+    /// Screenshot mode only: unit and building type names to queue for player 0 at the start
+    /// (each at its first producer that makes it), before `ticks` run.
+    pub produce: Option<Vec<String>>,
+    /// Screenshot mode only: the rally point (a tile) of player 0's first producer.
+    pub rally: Option<(i32, i32)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +88,10 @@ pub enum ArgError {
     GhostWithoutScreenshot,
     InvalidTicks(String),
     TicksWithoutScreenshot,
+    InvalidProduce(String),
+    ProduceWithoutScreenshot,
+    InvalidRally(String),
+    RallyWithoutScreenshot,
 }
 
 impl fmt::Display for ArgError {
@@ -144,6 +153,15 @@ impl fmt::Display for ArgError {
                 write!(f, "--ticks must be a non-negative integer, got '{value}'")
             }
             Self::TicksWithoutScreenshot => write!(f, "--ticks only applies to --screenshot"),
+            Self::InvalidProduce(value) => write!(
+                f,
+                "--produce must be type names separated by commas like power_plant,tank, got '{value}'"
+            ),
+            Self::ProduceWithoutScreenshot => write!(f, "--produce only applies to --screenshot"),
+            Self::InvalidRally(value) => {
+                write!(f, "--rally must be two integers like 40,12, got '{value}'")
+            }
+            Self::RallyWithoutScreenshot => write!(f, "--rally only applies to --screenshot"),
         }
     }
 }
@@ -181,15 +199,21 @@ Options:
                         player 0 may build there, red if not
   --ticks <N>           With --screenshot: run the simulation N ticks (20 per second of
                         game time, no orders) before rendering
+  --produce <NAME,...>  With --screenshot: queue these units and buildings for player 0 at
+                        the start, before --ticks run
+  --rally <X,Y>         With --screenshot: set the rally point of player 0's first producer
+                        to tile X,Y at the start
   -h, --help            Show this help
 
 Keys:
   Left click            Select a unit (Shift: add or remove it); on the ground: select none
   Left drag             Select the units in the box (Shift: add them)
   Right click           Move the selected units there, in formation
-  B                     Debug: building placement; each press picks the next building type,
-                        then off. The preview follows the cursor (green: allowed, red: not);
-                        left click builds (Shift: keep placing), right click or Esc cancels
+  Production panel      Bottom right. Left click: queue one more, or place a READY building
+                        (the preview follows the cursor, green: allowed, red: not; left
+                        click builds, right click or Esc stops placing). Right click: cancel
+                        the last one queued (refunded). Rally, then a left click on the
+                        ground: where new units go; right click on Rally clears it
   P                     Pause and resume
   - / +                 Game speed slower / faster, 0.5x to 8x (also on the keypad)
   R                     Start over on a new random map
@@ -206,7 +230,7 @@ Keys:
   F8                    Debug: terrain detail auto, then forced to each level
   F9 / F10              Debug: soft shadow edges / terrain shader detail on and off
   F11, Alt+Enter        Toggle fullscreen
-  Esc                   Cancel building placement; otherwise quit
+  Esc                   Stop placing a building or choosing a rally point; otherwise quit
 ",
         width = crate::screenshot::WIDTH,
         height = crate::screenshot::HEIGHT,
@@ -282,6 +306,23 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
                     .ok_or_else(|| ArgError::InvalidTicks(raw.to_string_lossy().into_owned()))?;
                 set_once(&mut view.ticks, ticks, FLAG)?;
             }
+            Some("--produce") => {
+                const FLAG: &str = "--produce";
+                let raw = value(&mut args, FLAG)?;
+                let names = raw
+                    .to_str()
+                    .map(|s| s.split(',').map(str::to_owned).collect::<Vec<_>>())
+                    .filter(|names| names.iter().all(|n| !n.is_empty()))
+                    .ok_or_else(|| ArgError::InvalidProduce(raw.to_string_lossy().into_owned()))?;
+                set_once(&mut view.produce, names, FLAG)?;
+            }
+            Some("--rally") => {
+                const FLAG: &str = "--rally";
+                let raw = value(&mut args, FLAG)?;
+                let tile = parse_center(raw.clone())
+                    .map_err(|_| ArgError::InvalidRally(raw.to_string_lossy().into_owned()))?;
+                set_once(&mut view.rally, tile, FLAG)?;
+            }
             _ => return Err(ArgError::Unknown(arg.to_string_lossy().into_owned())),
         }
     }
@@ -300,6 +341,12 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
     }
     if view.ticks.is_some() && screenshot.is_none() {
         return Err(ArgError::TicksWithoutScreenshot);
+    }
+    if view.produce.is_some() && screenshot.is_none() {
+        return Err(ArgError::ProduceWithoutScreenshot);
+    }
+    if view.rally.is_some() && screenshot.is_none() {
+        return Err(ArgError::RallyWithoutScreenshot);
     }
     let mode = match (screenshot, frames) {
         (None, None) if bench => Mode::Bench {
@@ -615,6 +662,8 @@ mod tests {
             select: None,
             ghost: None,
             ticks: None,
+            produce: None,
+            rally: None,
         };
         assert_eq!(
             run(&["--zoom", "12.5", "--center", "40,-3"]),
@@ -780,6 +829,46 @@ mod tests {
         assert_eq!(
             parse_strs(&["--ghost", "a,1,2"]),
             Err(ArgError::GhostWithoutScreenshot)
+        );
+    }
+
+    #[test]
+    fn produce_is_a_list_of_names() {
+        let Mode::Screenshot { view, .. } =
+            run(&["--screenshot", "a.png", "--produce", "power_plant,tank"])
+        else {
+            panic!("screenshot mode");
+        };
+        assert_eq!(
+            view.produce,
+            Some(vec!["power_plant".to_owned(), "tank".to_owned()])
+        );
+        for bad in [",", "a,,b", "a,"] {
+            assert_eq!(
+                parse_strs(&["--screenshot", "a.png", "--produce", bad]),
+                Err(ArgError::InvalidProduce(bad.into())),
+            );
+        }
+        assert_eq!(
+            parse_strs(&["--produce", "tank"]),
+            Err(ArgError::ProduceWithoutScreenshot)
+        );
+    }
+
+    #[test]
+    fn rally_is_a_tile() {
+        let Mode::Screenshot { view, .. } = run(&["--screenshot", "a.png", "--rally", "4,-2"])
+        else {
+            panic!("screenshot mode");
+        };
+        assert_eq!(view.rally, Some((4, -2)));
+        assert_eq!(
+            parse_strs(&["--screenshot", "a.png", "--rally", "4"]),
+            Err(ArgError::InvalidRally("4".into()))
+        );
+        assert_eq!(
+            parse_strs(&["--rally", "1,2"]),
+            Err(ArgError::RallyWithoutScreenshot)
         );
     }
 

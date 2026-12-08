@@ -12,7 +12,8 @@ use bevy::prelude::*;
 use game_core::mapgen::{self, MapGenParams, ore};
 use game_core::path::{self, Pathfinder};
 use game_core::{
-    BuildingId, BuildingKind, FxVec, Map, PlaceError, PlayerId, Rules, UnitKind, World,
+    BuildingId, BuildingKind, Command, FxVec, Item, Map, PlaceError, PlayerId, Rules, UnitKind,
+    World,
 };
 
 use crate::models::{ModelKind, TeamColor};
@@ -402,6 +403,43 @@ fn distance_sq(a: (i32, i32), b: (i32, i32)) -> i32 {
     (a.0 - b.0).pow(2) + (a.1 - b.1).pow(2)
 }
 
+/// Orders that queue the types named in `names` for `player`, each at the player's
+/// producer with the lowest id that makes it.
+///
+/// # Errors
+/// The first name that is no unit or building type, or that no producer of `player` makes.
+pub fn produce_orders(
+    world: &World,
+    player: PlayerId,
+    names: &[String],
+) -> Result<Vec<Command>, String> {
+    let rules = world.rules();
+    names
+        .iter()
+        .map(|name| {
+            let item = rules
+                .unit_kind(name)
+                .map(Item::Unit)
+                .or_else(|| rules.building_kind(name).map(Item::Building))
+                .ok_or_else(|| format!("no unit or building type '{name}'"))?;
+            let made_at = rules
+                .recipe(item)
+                .ok_or_else(|| format!("'{name}' is not produced"))?
+                .made_at;
+            let producer = world
+                .buildings()
+                .iter()
+                .find(|b| b.owner == player && b.kind == made_at)
+                .ok_or_else(|| format!("player {} has nothing that makes '{name}'", player.0))?;
+            Ok(Command::Queue {
+                player,
+                producer: producer.id,
+                item,
+            })
+        })
+        .collect()
+}
+
 /// The seed after `seed` for R: a fixed sequence (SplitMix64), so a session's maps can be
 /// found again from the seeds the overlay shows.
 pub fn next_seed(seed: u64) -> u64 {
@@ -445,6 +483,32 @@ mod tests {
             }
         }
         map
+    }
+
+    #[test]
+    fn produce_orders_queue_at_the_players_producer() {
+        let world = start(0, rules());
+        let rules = world.rules();
+        let names = |list: &[&str]| list.iter().map(|&n| n.to_owned()).collect::<Vec<_>>();
+        let orders = produce_orders(&world, LOCAL_PLAYER, &names(&["power_plant"])).unwrap();
+        let yard = world
+            .buildings()
+            .iter()
+            .find(|b| b.owner == LOCAL_PLAYER && b.kind == BuildingKind(0))
+            .unwrap();
+        assert_eq!(
+            orders,
+            [Command::Queue {
+                player: LOCAL_PLAYER,
+                producer: yard.id,
+                item: Item::Building(rules.building_kind("power_plant").unwrap()),
+            }]
+        );
+        // No factory at the start; the yard itself is not produced; unknown names.
+        for bad in ["tank", "construction_yard", "nope"] {
+            let error = produce_orders(&world, LOCAL_PLAYER, &names(&[bad])).unwrap_err();
+            assert!(error.contains(bad), "{error}");
+        }
     }
 
     #[test]

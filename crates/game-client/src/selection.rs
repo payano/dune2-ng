@@ -25,6 +25,7 @@ use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use game_core::{Command, UnitId, World};
 
+use crate::build_panel::is_choosing_rally;
 use crate::models::{Model, ModelKind};
 use crate::picking::{Picker, Pointer};
 use crate::placement::is_placing;
@@ -57,7 +58,8 @@ impl Plugin for SelectionPlugin {
                     forget_missing,
                     (select, order)
                         .run_if(not(resource_exists::<ScreenSelect>))
-                        .run_if(not(is_placing)),
+                        .run_if(not(is_placing))
+                        .run_if(not(is_choosing_rally)),
                     select_on_screen.run_if(resource_exists::<ScreenSelect>),
                     (draw_rings, draw_box),
                 )

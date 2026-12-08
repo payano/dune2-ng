@@ -31,6 +31,7 @@ pub mod fx;
 pub mod map;
 pub mod mapgen;
 pub mod path;
+pub mod production;
 pub mod rng;
 pub mod rules;
 pub mod world;
@@ -41,8 +42,10 @@ pub use economy::{Harvest, Job};
 pub use fx::{Fx, FxVec};
 pub use map::{Map, Terrain, Tile};
 pub use mapgen::MapGenParams;
+pub use production::{Item, Production, QUEUE_LIMIT};
 pub use rng::Rng;
 pub use rules::{
-    BuildingKind, BuildingType, HarvesterStats, PlayerId, Rules, RulesError, UnitKind, UnitType,
+    BuildingKind, BuildingType, HarvesterStats, PlayerId, Recipe, Rules, RulesError, UnitKind,
+    UnitType,
 };
 pub use world::{TICKS_PER_SECOND, Unit, UnitId, World};

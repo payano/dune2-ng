@@ -96,6 +96,7 @@ mod tests {
         let yard = world.rules().building_kind("construction_yard").unwrap();
         world.spawn_building(PlayerId(0), yard, (2, 2)).unwrap();
         world.spawn_building(PlayerId(1), yard, (10, 10)).unwrap();
+        world.set_credits(PlayerId(0), 1000);
         world
     }
 
@@ -138,15 +139,42 @@ mod tests {
             .rules()
             .building_kind("power_plant")
             .unwrap();
-        app.world_mut()
-            .resource_mut::<PendingCommands>()
-            .0
-            .push(Command::PlaceBuilding {
+        // Produced at the yard, then placed.
+        let step = |app: &mut App, command: Option<Command>| {
+            app.world_mut()
+                .resource_mut::<PendingCommands>()
+                .0
+                .extend(command);
+            app.world_mut().run_system_once(step_world).expect("step");
+        };
+        step(
+            &mut app,
+            Some(Command::Queue {
+                player: PlayerId(0),
+                producer: BuildingId(0),
+                item: game_core::Item::Building(plant),
+            }),
+        );
+        let ticks = app
+            .world()
+            .resource::<Sim>()
+            .world()
+            .rules()
+            .building(plant)
+            .and_then(|t| t.recipe)
+            .expect("produced")
+            .ticks;
+        for _ in 1..ticks {
+            step(&mut app, None);
+        }
+        step(
+            &mut app,
+            Some(Command::PlaceBuilding {
                 owner: PlayerId(0),
                 kind: plant,
                 origin: (5, 2),
-            });
-        app.world_mut().run_system_once(step_world).expect("step");
+            }),
+        );
         app.update();
         app.update();
         assert_eq!(shown(&mut app).len(), 3);

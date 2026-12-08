@@ -11,6 +11,7 @@ use crate::economy::{self, Harvest, Job};
 use crate::fx::{Fx, FxVec};
 use crate::map::Map;
 use crate::path::{self, Pathfinder};
+use crate::production::{self, Item, Production, QUEUE_LIMIT};
 use crate::rng::Rng;
 use crate::rules::{BuildingKind, PlayerId, Rules, UnitKind};
 
@@ -150,10 +151,16 @@ impl World {
             self.map.is_passable(tx, ty),
             "spawn_unit on impassable tile ({tx}, {ty})"
         );
-        let ty = self
-            .rules
-            .unit(kind)
-            .unwrap_or_else(|| panic!("spawn_unit with unknown kind {kind:?}"));
+        assert!(
+            self.rules.unit(kind).is_some(),
+            "spawn_unit with unknown kind {kind:?}"
+        );
+        self.add_unit(owner, kind, pos)
+    }
+
+    /// Adds an idle `kind` unit of `owner` at `pos`, with its type's speed; `kind` exists.
+    fn add_unit(&mut self, owner: PlayerId, kind: UnitKind, pos: FxVec) -> UnitId {
+        let ty = self.rules.unit(kind).expect("checked by the caller");
         let (speed, harvest) = (ty.speed, ty.harvester.map(|_| Harvest::NEW));
         let id = UnitId(self.next_unit_id);
         self.next_unit_id += 1;
@@ -281,6 +288,7 @@ impl World {
             kind,
             origin,
             size,
+            production: Production::default(),
         });
         Ok(id)
     }
@@ -323,6 +331,23 @@ impl World {
         let id = self.spawn_unit(PlayerId(0), UnitKind(0), pos);
         self.unit_mut(id).expect("spawned").speed = speed;
         id
+    }
+
+    /// Makes `kind` a finished building at the head of `producer`'s queue, ready for a
+    /// [`Command::PlaceBuilding`], whatever the producer's type: for tests of placement.
+    #[cfg(test)]
+    pub(crate) fn stock(&mut self, producer: BuildingId, kind: BuildingKind) {
+        let recipe = self
+            .rules
+            .recipe(Item::Building(kind))
+            .expect("a producible kind");
+        let i = self
+            .buildings
+            .binary_search_by_key(&producer, |b| b.id)
+            .expect("an existing producer");
+        let p = &mut self.buildings[i].production;
+        p.queue = alloc::vec![Item::Building(kind)];
+        (p.progress, p.spent) = (recipe.ticks, recipe.cost);
     }
 
     /// Number of completed steps. Tick `n` covers game time `[n, n + 1) / TICKS_PER_SECOND` s.
@@ -370,30 +395,36 @@ impl World {
     ///    listed unit that exists and belongs to the ordering player, in id order, gets the
     ///    target, drops its waypoints (it stands still until its new path is ready) and joins
     ///    the end of the path queue unless it is already in it. If its search was under way,
-    ///    the search restarts. A `PlaceBuilding` that passes [`World::can_place`] adds the
-    ///    building (complete), blocks its tiles and refreshes the pathfinder; the search under
-    ///    way, if any, restarts. Units already moving keep their waypoints: one whose next leg
-    ///    now crosses the building is blocked at its edge and asks for a new path (see below),
-    ///    and a target on the footprint counts as unreachable (the path ends next to it).
-    /// 3. **Economy**, in id order: every harvester runs one tick of its loop (see
+    ///    the search restarts. A `PlaceBuilding` for a ready building that passes
+    ///    [`World::can_place`] takes it from its producer's queue, adds it (complete), blocks
+    ///    its tiles and refreshes the pathfinder; the search under way, if any, restarts.
+    ///    Units already moving keep their waypoints: one whose next leg now crosses the
+    ///    building is blocked at its edge and asks for a new path (see below), and a target on
+    ///    the footprint counts as unreachable (the path ends next to it). `Queue`, `Cancel`
+    ///    and `SetRally` change a producer's queue and rally point ([`production`]).
+    /// 3. **Production**, in building id order: the first item of each queue advances one
+    ///    tick if its owner can pay the tick's share; a finished unit rolls out and, unless it
+    ///    is a harvester, is ordered to the rally point like a `Move` of one unit
+    ///    ([`production`]).
+    /// 4. **Economy**, in id order: every harvester runs one tick of its loop (see
     ///    [`economy`]): gathers or unloads, or gives itself a move order, which joins the path
     ///    queue like a player's. A player's `Move` takes a harvester out of the loop until it
     ///    stops.
-    /// 4. **Paths**: serves the path queue from the front with a budget of
+    /// 5. **Paths**: serves the path queue from the front with a budget of
     ///    [`PATH_NODES_PER_TICK`] node pops; a search that runs out pauses and resumes next
     ///    tick (see [`path`]). A search runs from the unit's tile to its target's
     ///    tile, or to the nearest reachable tile if the target cannot be reached, and is
     ///    smoothed into waypoints ([`path::smooth`]) when it finishes. Short paths are ready in
     ///    the tick they are ordered, so most units start moving at once.
-    /// 5. **Movement**, in id order: a moving unit walks along its waypoints by up to `speed`,
+    /// 6. **Movement**, in id order: a moving unit walks along its waypoints by up to `speed`,
     ///    turning at waypoints without losing distance, unless it side-steps oncoming traffic
     ///    this tick ([`crowd`]). Reaching the last waypoint makes it idle. A unit
     ///    with zero speed keeps its orders without moving, unless it already stands on its
     ///    destination.
-    /// 6. **Crowds**: units touching an idle unit at their destination stop; overlapping units
+    /// 7. **Crowds**: units touching an idle unit at their destination stop; overlapping units
     ///    are pushed apart; units jammed near their destination stop ([`crowd`]).
-    /// 7. Units whose move was blocked (see below) request a new path, in id order.
-    /// 8. Increments [`World::tick`].
+    /// 8. Units whose move was blocked (see below) request a new path, in id order.
+    /// 9. Increments [`World::tick`].
     ///
     /// # Blocked moves
     /// A unit never enters an impassable tile ([`Map::is_passable`]: mountains and cliffs) or
@@ -412,6 +443,7 @@ impl World {
         for command in commands {
             self.apply(command);
         }
+        self.run_production();
         self.run_economy();
         self.find_paths();
 
@@ -458,7 +490,9 @@ impl World {
     ///    for rest.
     /// 5. The next building id (`u32`), the building count (`u64`), then every building in id
     ///    order: id (`u32`), owner (`u8`), kind (`u16`), origin x and y, width and height
-    ///    (`i32`).
+    ///    (`i32`), then its production: the queue length (`u64`), each item (`u8` `0` and the
+    ///    unit kind or `1` and the building kind, as `u16`), the progress and credits spent
+    ///    (`u32`), and the rally point (`u8` `0` for none, or `1` followed by x and y).
     /// 6. The credits: the number of entries (`u64`), then each player's (`u32`) by id.
     /// 7. The path queue: its length (`u64`) and each unit id (`u32`) from the front; then the
     ///    paused search (`u8` `0` for none, or `1` followed by its start, goal and node count
@@ -487,6 +521,7 @@ impl World {
             hash.i32(building.origin.1);
             hash.i32(building.size.0);
             hash.i32(building.size.1);
+            hash_production(&mut hash, &building.production);
         }
         hash.u64(self.credits.len() as u64);
         for &credits in &self.credits {
@@ -517,29 +552,12 @@ impl World {
                 units,
                 target,
             } => {
-                let (tx, ty) = target.tile();
-                if !self.map.is_passable(tx, ty) {
-                    return;
-                }
-                let mut ids: Vec<UnitId> = units
+                let ids: Vec<UnitId> = units
                     .iter()
                     .copied()
                     .filter(|&id| self.unit(id).is_some_and(|u| u.owner == *player))
                     .collect();
-                ids.sort_unstable();
-                ids.dedup();
-                let arrive_radius = crowd::arrival_radius(ids.len());
-                for id in ids {
-                    let unit = self.unit_mut(id).expect("filtered above");
-                    unit.target = Some(*target);
-                    unit.path.clear();
-                    unit.arrive_radius = arrive_radius;
-                    unit.stall = 0;
-                    if let Some(harvest) = &mut unit.harvest {
-                        harvest.job = Job::Manual;
-                    }
-                    self.request_path(id);
-                }
+                self.order_move(ids, *target);
             }
             &Command::PlaceBuilding {
                 owner,
@@ -547,7 +565,127 @@ impl World {
                 origin,
             } => {
                 // Invalid placements are ignored, like any command that no longer applies.
-                let _ = self.place(owner, kind, origin, true);
+                let rules = &self.rules;
+                let Some(producer) = self.buildings.iter().position(|b| {
+                    b.owner == owner && b.production.ready_building(rules) == Some(kind)
+                }) else {
+                    return;
+                };
+                if self.place(owner, kind, origin, true).is_ok() {
+                    self.buildings[producer].production.pop();
+                }
+            }
+            &Command::Queue {
+                player,
+                producer,
+                item,
+            } => {
+                let rules = &self.rules;
+                let made_here =
+                    |b: &Building| rules.recipe(item).is_some_and(|r| r.made_at == b.kind);
+                if let Some(b) = own_building_mut(&mut self.buildings, player, producer)
+                    && made_here(b)
+                    && b.production.queue.len() < QUEUE_LIMIT
+                {
+                    b.production.queue.push(item);
+                }
+            }
+            &Command::Cancel {
+                player,
+                producer,
+                item,
+            } => {
+                let refund = own_building_mut(&mut self.buildings, player, producer)
+                    .and_then(|b| b.production.cancel(item));
+                if let Some(refund) = refund {
+                    let credits = self.credits_mut(player);
+                    *credits = credits.saturating_add(refund);
+                }
+            }
+            &Command::SetRally {
+                player,
+                producer,
+                rally,
+            } => {
+                if rally.is_some_and(|p| {
+                    let (x, y) = p.tile();
+                    !self.map.is_passable(x, y)
+                }) {
+                    return;
+                }
+                let rules = &self.rules;
+                if let Some(b) = own_building_mut(&mut self.buildings, player, producer)
+                    && rules.is_producer(b.kind)
+                {
+                    b.production.rally = rally;
+                }
+            }
+        }
+    }
+
+    /// Orders `ids` (existing units, in any order, duplicates allowed) to `target`, as one
+    /// group; ignored if `target` is on an impassable or off-map tile (see [`World::step`]).
+    fn order_move(&mut self, mut ids: Vec<UnitId>, target: FxVec) {
+        let (tx, ty) = target.tile();
+        if !self.map.is_passable(tx, ty) {
+            return;
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        let arrive_radius = crowd::arrival_radius(ids.len());
+        for id in ids {
+            let unit = self.unit_mut(id).expect("existing units");
+            unit.target = Some(target);
+            unit.path.clear();
+            unit.arrive_radius = arrive_radius;
+            unit.stall = 0;
+            if let Some(harvest) = &mut unit.harvest {
+                harvest.job = Job::Manual;
+            }
+            self.request_path(id);
+        }
+    }
+
+    /// Runs one tick of every producer's queue, in building id order (see [`production`]).
+    fn run_production(&mut self) {
+        for i in 0..self.buildings.len() {
+            let building = &self.buildings[i];
+            let Some((item, recipe)) = building.production.head(&self.rules) else {
+                continue;
+            };
+            let owner = building.owner;
+            let (progress, spent) = (building.production.progress, building.production.spent);
+            if progress < recipe.ticks {
+                let share = production::due(recipe, progress, spent);
+                let credits = self.credits_mut(owner);
+                if *credits < share {
+                    continue;
+                }
+                *credits -= share;
+                let p = &mut self.buildings[i].production;
+                p.spent += share;
+                p.progress += 1;
+                if p.progress < recipe.ticks {
+                    continue;
+                }
+            }
+            let Item::Unit(kind) = item else {
+                // A finished building waits for its owner to place it.
+                continue;
+            };
+            let building = &self.buildings[i];
+            let rally = building.production.rally;
+            let Some((x, y)) = production::exit_tile(&self.map, &self.units, building, rally)
+            else {
+                continue;
+            };
+            self.buildings[i].production.pop();
+            let id = self.add_unit(owner, kind, FxVec::tile_center(x, y));
+            let harvester = self.unit(id).is_some_and(|u| u.harvest.is_some());
+            if let Some(rally) = rally
+                && !harvester
+            {
+                self.order_move(alloc::vec![id], rally);
             }
         }
     }
@@ -905,6 +1043,43 @@ fn hash_map(hash: &mut Fnv1a, map: &Map) {
     hash.bytes(map.height_layer());
     for &blocked in map.blocked_layer() {
         hash.u8(u8::from(blocked));
+    }
+}
+
+/// The building with `id` in `buildings` (sorted by id) if `player` owns it.
+fn own_building_mut(
+    buildings: &mut [Building],
+    player: PlayerId,
+    id: BuildingId,
+) -> Option<&mut Building> {
+    let i = buildings.binary_search_by_key(&id, |b| b.id).ok()?;
+    let building = &mut buildings[i];
+    (building.owner == player).then_some(building)
+}
+
+/// Feeds a building's `production` into `hash` (see [`World::checksum`]).
+fn hash_production(hash: &mut Fnv1a, production: &Production) {
+    hash.u64(production.queue.len() as u64);
+    for item in &production.queue {
+        match *item {
+            Item::Unit(kind) => {
+                hash.u8(0);
+                hash.u16(kind.0);
+            }
+            Item::Building(kind) => {
+                hash.u8(1);
+                hash.u16(kind.0);
+            }
+        }
+    }
+    hash.u32(production.progress);
+    hash.u32(production.spent);
+    match production.rally {
+        None => hash.u8(0),
+        Some(p) => {
+            hash.u8(1);
+            hash.fx_vec(p);
+        }
     }
 }
 
@@ -1772,7 +1947,7 @@ mod tests {
                 },
             ]
         );
-        assert_eq!(world.checksum(), 0x654c_d775_d23d_6b1b);
+        assert_eq!(world.checksum(), 0xfdf4_d046_6a58_f585);
     }
 
     /// Gives unit 1 of [`small_scenario`] an empty hold and `job`.
@@ -1784,7 +1959,7 @@ mod tests {
     fn checksum_changes_when_any_piece_of_state_changes() {
         type Mutation = (&'static str, fn(&mut World));
         let base = small_scenario();
-        let mutations: [Mutation; 50] = [
+        let mutations: [Mutation; 57] = [
             ("tick", |w| w.tick += 1),
             ("rng", |w| {
                 w.rng.next_u32();
@@ -1855,6 +2030,32 @@ mod tests {
             ("building y", |w| w.buildings[0].origin.1 += 1),
             ("building width", |w| w.buildings[0].size.0 += 1),
             ("building height", |w| w.buildings[0].size.1 += 1),
+            ("queue", |w| {
+                w.buildings[0]
+                    .production
+                    .queue
+                    .push(Item::Unit(UnitKind(0)));
+            }),
+            ("queued building", |w| {
+                w.buildings[0]
+                    .production
+                    .queue
+                    .push(Item::Building(BuildingKind(0)));
+            }),
+            ("queued kind", |w| {
+                w.buildings[0]
+                    .production
+                    .queue
+                    .push(Item::Unit(UnitKind(1)));
+            }),
+            ("progress", |w| w.buildings[0].production.progress += 1),
+            ("spent", |w| w.buildings[0].production.spent += 1),
+            ("rally", |w| {
+                w.buildings[0].production.rally = Some(FxVec::ZERO)
+            }),
+            ("rally x", |w| {
+                w.buildings[0].production.rally = Some(FxVec::new(Fx::EPSILON, Fx::ZERO));
+            }),
         ];
         let mut checksums = vec![base.checksum()];
         for (what, mutate) in mutations {

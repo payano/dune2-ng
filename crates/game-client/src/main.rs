@@ -7,6 +7,7 @@
 mod app;
 mod args;
 mod bench;
+mod build_panel;
 mod buildings;
 mod camera;
 mod diag;
@@ -65,7 +66,14 @@ fn main() -> ExitCode {
         );
         return ExitCode::from(EXIT_USAGE);
     }
-    match app::build(mode, rules).run() {
+    let mut app = match app::build(mode, rules) {
+        Ok(app) => app,
+        Err(err) => {
+            eprintln!("error: {err}");
+            return ExitCode::from(EXIT_USAGE);
+        }
+    };
+    match app.run() {
         AppExit::Success => ExitCode::SUCCESS,
         AppExit::Error(code) => ExitCode::from(code.get()),
     }

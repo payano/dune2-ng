@@ -357,7 +357,8 @@ mod tests {
         }
         assert_eq!(harvest(&world, id).cargo, 100);
         assert!(matches!(harvest(&world, id).job, Job::Rest(_)));
-        // A yard to build from, then a refinery: the harvester finds it after its rest.
+        // A refinery: the harvester finds it after its rest.
+        world.stock(BuildingId(0), REFINERY);
         let place = |kind, origin| Command::PlaceBuilding {
             owner: P0,
             kind,

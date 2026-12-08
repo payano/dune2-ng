@@ -1,8 +1,9 @@
 //! Determinism test (M1-08): the guard for every later simulation change.
 //!
-//! A scenario is a rules table, a generated map, a world seed, a construction yard and a
-//! refinery per player, starting credits, a set of spawned units (some of them harvesters) and a command log (moves and building placements) generated up front
-//! from its own seed, like a replay. Two worlds built from the same
+//! A scenario is a rules table, a generated map, a world seed, a construction yard, a
+//! refinery and a factory per player, starting credits, a set of spawned units (some of them
+//! harvesters) and a command log (moves, production orders, cancels, rally points and building
+//! placements) generated up front from its own seed, like a replay. Two worlds built from the same
 //! scenario must agree on [`World::checksum`] after every tick; changing any seed must change
 //! it. A frozen hash of the whole checksum trace catches changes between builds, platforms
 //! and optimisation levels (run the tests with `--release` too).
@@ -10,8 +11,8 @@
 //! Uses only the crate's public API, as a peer or a replay player would.
 
 use game_core::{
-    BuildingKind, BuildingType, Command, Fx, FxVec, HarvesterStats, Job, Map, MapGenParams,
-    PlayerId, Rng, Rules, UnitId, UnitKind, UnitType, World, mapgen,
+    BuildingId, BuildingKind, BuildingType, Command, Fx, FxVec, HarvesterStats, Item, Job, Map,
+    MapGenParams, PlayerId, Recipe, Rng, Rules, UnitId, UnitKind, UnitType, World, mapgen,
 };
 
 /// More ticks than the 1000 the backlog asks for: 100 s of game time.
@@ -21,20 +22,35 @@ const UNITS: u32 = 40;
 const HARVESTERS: u32 = 4;
 const PLAYERS: u8 = 2;
 
+const START_CREDITS: u32 = 3000;
+const YARD: BuildingKind = BuildingKind(0);
+const REFINERY: BuildingKind = BuildingKind(1);
+const FACTORY: BuildingKind = BuildingKind(3);
+
 /// Test rules, written out here so the frozen values do not depend on the shipped data
 /// files: unit types from a crawl to a little over a tile per tick, one of them a harvester,
-/// and three building sizes, the 3×2 one a refinery.
+/// all made at the factory; four building types, the 3×2 one a refinery, the 3×2 and 2×2
+/// made at the yard.
 fn rules() -> Rules {
-    let unit = |name: &str, sixteenths| UnitType {
+    let made = |made_at, cost, ticks| {
+        Some(Recipe {
+            made_at,
+            cost,
+            ticks,
+        })
+    };
+    let unit = |name: &str, sixteenths: i32| UnitType {
         name: name.into(),
         speed: Fx::from_ratio(sixteenths, 16),
         harvester: None,
+        recipe: made(FACTORY, 60 + 20 * sixteenths.unsigned_abs(), 30),
     };
-    let building = |name: &str, width, height| BuildingType {
+    let building = |name: &str, width, height, cost| BuildingType {
         name: name.into(),
         width,
         height,
         refinery: false,
+        recipe: made(YARD, cost, 40),
     };
     Rules {
         units: vec![
@@ -49,16 +65,26 @@ fn rules() -> Rules {
                     gather_rate: 60,
                     unload_rate: 200,
                 }),
+                recipe: made(FACTORY, 300, 60),
                 ..unit("harvester", 5)
             },
         ],
         buildings: vec![
-            building("yard", 3, 3),
+            BuildingType {
+                recipe: None,
+                ..building("yard", 3, 3, 0)
+            },
             BuildingType {
                 refinery: true,
-                ..building("refinery", 3, 2)
+                ..building("refinery", 3, 2, 400)
             },
-            building("small", 2, 2),
+            building("small", 2, 2, 150),
+            // Only at setup: random sites rarely fit a 3×3, and a ready one would hold up
+            // the yard for the rest of the run.
+            BuildingType {
+                recipe: None,
+                ..building("factory", 3, 3, 0)
+            },
         ],
         build_distance: 2,
     }
@@ -93,6 +119,12 @@ impl Scenario {
 
     /// Generates the map, spawns the units and writes the command log for every tick.
     fn build(&self) -> (World, Vec<Vec<Command>>) {
+        let (world, log, _) = self.build_with_producers();
+        (world, log)
+    }
+
+    /// [`Scenario::build`], plus every player's producers (yard first).
+    fn build_with_producers(&self) -> (World, Vec<Vec<Command>>, Vec<Vec<BuildingId>>) {
         let map = mapgen::generate(&self.map);
         let (width, height) = (map.width(), map.height());
         let mut world = World::new(rules(), map, self.world_seed);
@@ -103,26 +135,36 @@ impl Scenario {
         for player in 0..PLAYERS {
             let at = loop {
                 let at = (rng.range(0, width - 3), rng.range(0, height - 3));
-                if world
-                    .spawn_building(PlayerId(player), BuildingKind(0), at)
-                    .is_ok()
-                {
+                if world.spawn_building(PlayerId(player), YARD, at).is_ok() {
                     break at;
                 }
             };
             yards.push(at);
-            // A refinery within a few tiles of the yard, where one fits.
-            for _ in 0..50 {
-                let near = (rng.range(at.0 - 5, at.0 + 6), rng.range(at.1 - 5, at.1 + 6));
-                if world
-                    .spawn_building(PlayerId(player), BuildingKind(1), near)
-                    .is_ok()
-                {
-                    break;
+            // A refinery and a factory within a few tiles of the yard, where they fit.
+            for kind in [REFINERY, FACTORY] {
+                for _ in 0..200 {
+                    let near = (rng.range(at.0 - 6, at.0 + 7), rng.range(at.1 - 6, at.1 + 7));
+                    if world.spawn_building(PlayerId(player), kind, near).is_ok() {
+                        break;
+                    }
                 }
             }
-            world.set_credits(PlayerId(player), 1000 + u32::from(player));
+            world.set_credits(PlayerId(player), START_CREDITS + u32::from(player));
         }
+        let producers: Vec<Vec<BuildingId>> = (0..PLAYERS)
+            .map(|player| {
+                let rules = world.rules();
+                world
+                    .buildings()
+                    .iter()
+                    .filter(|b| b.owner == PlayerId(player) && rules.is_producer(b.kind))
+                    .map(|b| b.id)
+                    .collect()
+            })
+            .collect();
+        let all_producers: Vec<BuildingId> = producers.iter().flatten().copied().collect();
+        let unit_kinds = i32::try_from(world.rules().units.len()).unwrap();
+        let building_kinds = i32::try_from(world.rules().buildings.len()).unwrap();
 
         // Every kind but the harvester, which is last.
         let kinds = i32::try_from(world.rules().units.len()).unwrap() - 1;
@@ -166,15 +208,64 @@ impl Scenario {
                     .map(|_| {
                         let player = rng.range(0, i32::from(PLAYERS));
                         let owner = PlayerId(u8::try_from(player).unwrap());
-                        // One order in four places a building somewhere around the owner's
-                        // yard: some fit, many break a rule.
-                        if rng.range(0, 4) == 0 {
-                            let (yx, yy) = yards[usize::from(owner.0)];
-                            return Command::PlaceBuilding {
-                                owner,
-                                kind: BuildingKind(u16::try_from(rng.range(0, 3)).unwrap()),
-                                origin: (rng.range(yx - 4, yx + 5), rng.range(yy - 4, yy + 5)),
-                            };
+                        match rng.range(0, 8) {
+                            // Places a building somewhere around the owner's yard: it needs a
+                            // ready one of that kind, and many sites break a rule.
+                            0 | 1 => {
+                                let (yx, yy) = yards[usize::from(owner.0)];
+                                return Command::PlaceBuilding {
+                                    owner,
+                                    // Any kind but the yard, which is never made.
+                                    kind: BuildingKind(
+                                        u16::try_from(rng.range(1, building_kinds)).unwrap(),
+                                    ),
+                                    origin: (rng.range(yx - 4, yx + 5), rng.range(yy - 4, yy + 5)),
+                                };
+                            }
+                            // Production: mostly at the player's own producers, sometimes the
+                            // other player's (ignored), any item (some not made there).
+                            2..=4 => {
+                                let own = &producers[usize::from(owner.0)];
+                                let pool = if rng.range(0, 10) == 0 || own.is_empty() {
+                                    &all_producers
+                                } else {
+                                    own
+                                };
+                                let producer = pool[usize::try_from(
+                                    rng.range(0, i32::try_from(pool.len()).unwrap()),
+                                )
+                                .unwrap()];
+                                let item = if rng.range(0, 2) == 0 {
+                                    Item::Unit(UnitKind(
+                                        u16::try_from(rng.range(0, unit_kinds)).unwrap(),
+                                    ))
+                                } else {
+                                    Item::Building(BuildingKind(
+                                        u16::try_from(rng.range(0, building_kinds)).unwrap(),
+                                    ))
+                                };
+                                return match rng.range(0, 6) {
+                                    0 => Command::Cancel {
+                                        player: owner,
+                                        producer,
+                                        item,
+                                    },
+                                    1 => Command::SetRally {
+                                        player: owner,
+                                        producer,
+                                        // Some off the map or on mountains: ignored.
+                                        rally: (rng.range(0, 4) != 0).then(|| {
+                                            random_pos(&mut rng, -2, width + 2, -2, height + 2)
+                                        }),
+                                    },
+                                    _ => Command::Queue {
+                                        player: owner,
+                                        producer,
+                                        item,
+                                    },
+                                };
+                            }
+                            _ => {}
                         }
                         let group = rng.range(1, 7);
                         // A few ids past the last unit: orders for units that do not exist.
@@ -206,7 +297,7 @@ impl Scenario {
                     .collect()
             })
             .collect();
-        (world, log)
+        (world, log, producers)
     }
 }
 
@@ -257,7 +348,7 @@ fn the_script_exercises_the_rules() {
                 units,
                 target,
             } => Some((*player, units, target.tile())),
-            Command::PlaceBuilding { .. } => None,
+            _ => None,
         })
     };
     let ignored = moves()
@@ -278,6 +369,10 @@ fn the_script_exercises_the_rules() {
         .filter(|c| matches!(c, Command::PlaceBuilding { .. }))
         .count();
     let busy_ticks = log.iter().filter(|commands| commands.len() > 1).count();
+    let count = |f: fn(&Command) -> bool| commands().filter(|c| f(c)).count();
+    let queues = count(|c| matches!(c, Command::Queue { .. }));
+    let cancels = count(|c| matches!(c, Command::Cancel { .. }));
+    let rallies = count(|c| matches!(c, Command::SetRally { .. }));
 
     assert!(commands().count() > 400, "{}", commands().count());
     assert!(off_map > 10, "{off_map}");
@@ -287,7 +382,10 @@ fn the_script_exercises_the_rules() {
     );
     assert!(unknown_ids > 10, "{unknown_ids}");
     assert!(foreign_ids > 100, "{foreign_ids}");
-    assert!(placements > 40, "{placements}");
+    assert!(placements > 100, "{placements}");
+    assert!(queues > 100, "{queues}");
+    assert!(cancels > 20, "{cancels}");
+    assert!(rallies > 20, "{rallies}");
     assert!(busy_ticks > 100, "{busy_ticks}");
     for player in 0..PLAYERS {
         let units = world.units().iter().filter(|u| u.owner.0 == player);
@@ -301,7 +399,9 @@ fn the_script_exercises_the_rules() {
     let mut order_height = vec![None; world.units().len()];
     let (mut placed, mut rejected) = (0, 0);
     let ore_at_start: u64 = world.map().ore_layer().iter().map(|&o| u64::from(o)).sum();
-    let (mut gathering, mut unloads, mut manual) = (0, 0, 0);
+    let (mut gathering, mut unloads, mut manual, mut unloaded) = (0, 0, 0, 0);
+    let units_at_start = world.units().len();
+    let (mut paid_ticks, mut refunds, mut rallied) = (0, 0, 0);
     for commands in &log {
         let before = world.units().to_vec();
         let buildings_before = world.buildings().len();
@@ -309,7 +409,33 @@ fn the_script_exercises_the_rules() {
             .iter()
             .filter(|c| matches!(c, Command::PlaceBuilding { .. }))
             .count();
+        let producing_before: Vec<(u32, u32)> = world
+            .buildings()
+            .iter()
+            .map(|b| (b.production.spent, b.production.progress))
+            .collect();
+        let credits_before: Vec<u32> = (0..PLAYERS).map(|p| world.credits(PlayerId(p))).collect();
         world.step(commands);
+        for (b, &(spent, _)) in world.buildings().iter().zip(&producing_before) {
+            if b.production.spent > spent {
+                paid_ticks += 1;
+            }
+        }
+        // A cancel that gave money back: credits rose with no harvester unloading.
+        let unloading = world
+            .units()
+            .iter()
+            .any(|u| u.harvest.is_some_and(|h| matches!(h.job, Job::Unload(_))));
+        if !unloading
+            && (0..PLAYERS).any(|p| world.credits(PlayerId(p)) > credits_before[usize::from(p)])
+        {
+            refunds += 1;
+        }
+        for unit in &world.units()[before.len()..] {
+            if unit.target.is_some() {
+                rallied += 1;
+            }
+        }
         let added = world.buildings().len() - buildings_before;
         placed += added;
         rejected += tried - added;
@@ -321,6 +447,9 @@ fn the_script_exercises_the_rules() {
             if let (Some(a), Some(b)) = (was.harvest, unit.harvest) {
                 if b.cargo > a.cargo {
                     gathering += 1;
+                }
+                if b.cargo < a.cargo {
+                    unloaded += a.cargo - b.cargo;
                 }
                 if matches!(b.job, Job::Unload(_)) && !matches!(a.job, Job::Unload(_)) {
                     unloads += 1;
@@ -371,9 +500,7 @@ fn the_script_exercises_the_rules() {
     assert!(carried_over > 50, "{carried_over}");
     // Harvesters gather, unload and take orders; ore runs down and credits go up.
     let ore_at_end: u64 = world.map().ore_layer().iter().map(|&o| u64::from(o)).sum();
-    let earned: u32 = (0..PLAYERS)
-        .map(|p| world.credits(PlayerId(p)) - 1000 - u32::from(p))
-        .sum();
+    let earned = unloaded;
     assert!(gathering > 500, "{gathering} harvester-ticks gathering");
     assert!(unloads > 15, "{unloads} unloads");
     assert!(manual > 10, "{manual} player orders to harvesters");
@@ -382,8 +509,14 @@ fn the_script_exercises_the_rules() {
         ore_at_start - ore_at_end >= u64::from(earned),
         "{ore_at_start} -> {ore_at_end} ore, {earned} earned"
     );
-    // Bases grow, and many placements break a rule.
-    assert!(placed > 5, "{placed} placed");
+    // Producers pay as they go, units roll out (some to a rally point), cancels refund.
+    let produced = world.units().len() - units_at_start;
+    assert!(paid_ticks > 1500, "{paid_ticks} producer-ticks paid");
+    assert!(produced > 30, "{produced} units produced");
+    assert!(rallied > 10, "{rallied} units sent to a rally point");
+    assert!(refunds > 20, "{refunds} refunds");
+    // Bases grow from ready buildings, and many placements break a rule or have none ready.
+    assert!(placed > 2, "{placed} placed");
     assert!(rejected > 100, "{rejected} rejected");
     for unit in world.units() {
         let (tx, ty) = unit.pos.tile();
@@ -453,8 +586,8 @@ fn checksum_trace_matches_frozen_value() {
     assert_eq!(trace.len(), TICKS);
     assert_eq!(
         trace.last().copied(),
-        Some(0xf640_46e1_782f_46ea),
+        Some(0x025b_4184_1c64_209e),
         "final checksum"
     );
-    assert_eq!(fold(&trace), 0x6751_11ed_db97_6e8f, "trace");
+    assert_eq!(fold(&trace), 0x7a6d_3769_dd36_6993, "trace");
 }

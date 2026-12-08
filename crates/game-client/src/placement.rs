@@ -1,13 +1,15 @@
-//! Building placement (M2-05), a debug mode until the build panel exists (M2-09).
+//! Building placement (M2-05): placing a building that production has made ready.
 //!
-//! - B cycles through the building types in the rules, then back to off.
+//! - A left click on a ready building in the production panel (`build_panel.rs`) starts
+//!   placing it ([`Placement`]); the mode ends by itself when that building is no longer
+//!   ready (cancelled from the panel).
 //! - While placing, a translucent box over the footprint (the *ghost*) follows the tile under
 //!   the cursor: green if [`World::can_place`] allows the local player to build there, red if
 //!   not ([`Preview`] holds the verdict).
 //! - Left click issues [`Command::PlaceBuilding`] when the preview is green and leaves the
-//!   mode; Shift keeps placing. A click on red only logs the reason. The sim checks the same
-//!   rules again when the command executes.
-//! - Right click or Esc cancels.
+//!   mode. A click on red only logs the reason. The sim checks the same rules again when the
+//!   command executes, and takes the ready building from its queue.
+//! - Right click or Esc cancels placing; the building stays ready.
 //!
 //! # Input priority
 //! Placement runs before selection and before Esc-quits ([`PlacementInput`]), and *consumes*
@@ -27,8 +29,6 @@ use crate::scenario::LOCAL_PLAYER;
 use crate::sim::{PendingCommands, Sim};
 use crate::terrain::STEP_HEIGHT;
 
-/// Key that cycles through the building types (debug placement mode).
-pub const PLACE_KEY: KeyCode = KeyCode::KeyB;
 /// Ghost colours: allowed and not allowed.
 const GHOST_OK: Color = Color::srgba(0.25, 1.0, 0.35, 0.45);
 const GHOST_BAD: Color = Color::srgba(1.0, 0.18, 0.12, 0.5);
@@ -45,7 +45,7 @@ impl Plugin for PlacementPlugin {
             .add_systems(
                 Update,
                 (
-                    (cycle_kind, place).run_if(not(resource_exists::<ScreenGhost>)),
+                    place.run_if(not(resource_exists::<ScreenGhost>)),
                     preview_on_screen.run_if(resource_exists::<ScreenGhost>),
                     draw_ghost,
                 )
@@ -89,14 +89,6 @@ pub fn is_placing(placement: Option<Res<Placement>>) -> bool {
     placement.is_some_and(|p| p.0.is_some())
 }
 
-/// The next placement state for B: off → the first type → … → the last type → off.
-pub fn next_kind(current: Option<BuildingKind>, count: usize) -> Option<BuildingKind> {
-    let next = current.map_or(0, |kind| usize::from(kind.0) + 1);
-    (next < count)
-        .then(|| u16::try_from(next).ok().map(BuildingKind))
-        .flatten()
-}
-
 /// The footprint origin that centres a `size` footprint on the map point `p` (tile units):
 /// an odd side centres on the tile under `p`, an even side on the tile corner nearest `p`.
 pub fn origin_under(p: Vec2, size: (i32, i32)) -> (i32, i32) {
@@ -115,19 +107,6 @@ pub fn ghost(world: &World, kind: BuildingKind, origin: (i32, i32)) -> Ghost {
         kind,
         origin,
         verdict: world.can_place(LOCAL_PLAYER, kind, origin),
-    }
-}
-
-fn cycle_kind(keys: Res<ButtonInput<KeyCode>>, sim: Res<Sim>, mut placement: ResMut<Placement>) {
-    if keys.just_pressed(PLACE_KEY) {
-        placement.0 = next_kind(placement.0, sim.world().rules().buildings.len());
-        match placement
-            .0
-            .and_then(|kind| sim.world().rules().building(kind))
-        {
-            Some(ty) => info!("placing {} ({}x{})", ty.name, ty.width, ty.height),
-            None => info!("placement off"),
-        }
     }
 }
 
@@ -177,10 +156,8 @@ fn place(
                 kind,
                 origin: ghost.origin,
             });
-            if !keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {
-                placement.0 = None;
-                preview.set_if_neq(Preview(None));
-            }
+            placement.0 = None;
+            preview.set_if_neq(Preview(None));
         }
         Err(error) => info!("cannot build at {:?}: {error}", ghost.origin),
     }
@@ -310,15 +287,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn b_cycles_through_the_types_then_off() {
-        let k = |i| Some(BuildingKind(i));
-        assert_eq!(next_kind(None, 3), k(0));
-        assert_eq!(next_kind(k(0), 3), k(1));
-        assert_eq!(next_kind(k(2), 3), None);
-        assert_eq!(next_kind(None, 0), None);
-    }
-
-    #[test]
     fn the_footprint_is_centred_under_the_cursor() {
         // Odd sides: the tile under the cursor is the middle one.
         assert_eq!(origin_under(Vec2::new(5.2, 7.9), (3, 3)), (4, 6));
@@ -365,17 +333,9 @@ mod tests {
         });
     }
 
-    /// Presses `key` for one frame. There is no `InputPlugin` here, so the frame-end clear of
-    /// `just_pressed` is done by hand.
-    fn press_key(app: &mut App, key: KeyCode) {
-        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-        keys.release_all();
-        keys.clear();
-        keys.press(key);
-        app.update();
-        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-        keys.release(key);
-        keys.clear();
+    /// What a click on a ready building in the panel does.
+    fn start_placing(app: &mut App, kind: BuildingKind) {
+        app.world_mut().resource_mut::<Placement>().0 = Some(kind);
     }
 
     fn click(app: &mut App, button: MouseButton) {
@@ -391,11 +351,8 @@ mod tests {
     #[test]
     fn a_click_on_green_places_and_ends_the_mode() {
         let mut app = app();
-        press_key(&mut app, PLACE_KEY);
-        assert_eq!(app.world().resource::<Placement>().0, Some(BuildingKind(0)));
-        press_key(&mut app, PLACE_KEY);
         let refinery = BuildingKind(1);
-        assert_eq!(app.world().resource::<Placement>().0, Some(refinery));
+        start_placing(&mut app, refinery);
 
         // Too far from the yard: red, and a click does nothing.
         aim(&mut app, 12.0, 12.5);
@@ -424,7 +381,7 @@ mod tests {
     #[test]
     fn esc_and_right_click_cancel_and_are_consumed() {
         let mut app = app();
-        press_key(&mut app, PLACE_KEY);
+        start_placing(&mut app, BuildingKind(2));
         aim(&mut app, 7.0, 3.5);
         app.update();
         assert!(app.world().resource::<Preview>().0.is_some());
@@ -438,7 +395,7 @@ mod tests {
             "consumed: Esc does not quit"
         );
 
-        press_key(&mut app, PLACE_KEY);
+        start_placing(&mut app, BuildingKind(2));
         let mut buttons = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
         buttons.press(MouseButton::Right);
         app.update();

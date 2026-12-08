@@ -9,9 +9,9 @@
 //!
 //! # Files
 //! - `units.ron` ([`UnitsFile`]): unit types; speeds in tiles per second; harvesters' hold and
-//!   rates (ore units, per second).
-//! - `buildings.ron` ([`BuildingsFile`]): building types (footprints, which are refineries)
-//!   and the build distance.
+//!   rates (ore units, per second); how each is produced ([`BuildDef`]).
+//! - `buildings.ron` ([`BuildingsFile`]): building types (footprints, which are refineries,
+//!   how each is produced) and the build distance.
 //!
 //! The order of the entries is the kind id: the first unit is `UnitKind(0)`.
 
@@ -20,7 +20,10 @@ pub mod decimal;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use game_core::{BuildingType, HarvesterStats, Rules, RulesError, TICKS_PER_SECOND, UnitType};
+use game_core::{
+    BuildingKind, BuildingType, HarvesterStats, Recipe, Rules, RulesError, TICKS_PER_SECOND,
+    UnitType,
+};
 use serde::{Deserialize, Serialize};
 
 pub use decimal::Decimal;
@@ -48,6 +51,21 @@ pub struct UnitDef {
     /// Present for units that harvest ore.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harvester: Option<HarvesterDef>,
+    /// How it is produced; absent for units only placed by a map or mission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<BuildDef>,
+}
+
+/// How a unit or building type is produced (see [`Recipe`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BuildDef {
+    /// Name of the building type that makes it.
+    pub at: String,
+    /// Credits.
+    pub cost: u32,
+    /// Production time in seconds at 1× game speed; rounded down to whole ticks, at least one.
+    pub time: Decimal,
 }
 
 /// A harvester's hold and rates in `units.ron` (see [`HarvesterStats`]).
@@ -82,6 +100,9 @@ pub struct BuildingDef {
     /// Harvesters unload here.
     #[serde(default, skip_serializing_if = "is_false")]
     pub refinery: bool,
+    /// How it is produced; absent for buildings only placed by a map or mission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<BuildDef>,
 }
 
 #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's signature")]
@@ -153,12 +174,40 @@ pub fn parse_buildings(text: &str) -> Result<BuildingsFile, DataError> {
 /// Converts parsed files into the simulation's rule tables and validates them.
 ///
 /// Speeds go from tiles per second to tiles per tick (÷ [`TICKS_PER_SECOND`]), rounded toward
-/// zero to a raw fixed-point unit ([`Decimal::to_fx_per`]).
+/// zero to a raw fixed-point unit ([`Decimal::to_fx_per`]). Production times go from seconds
+/// to ticks, rounded down; `at` names are looked up among the building types.
 ///
 /// # Errors
 /// A value out of range, or tables [`Rules::validate`] rejects.
 pub fn to_rules(units: &UnitsFile, buildings: &BuildingsFile) -> Result<Rules, DataError> {
     let ticks = i32::try_from(TICKS_PER_SECOND).expect("20 ticks per second");
+    let recipe = |file: &str, name: &str, build: &Option<BuildDef>| -> Result<_, DataError> {
+        let Some(def) = build else {
+            return Ok(None);
+        };
+        let error = |message: String| DataError::Value {
+            file: file.into(),
+            message: format!("`{name}`: {message}"),
+        };
+        let made_at = buildings
+            .buildings
+            .iter()
+            .position(|b| b.name == def.at)
+            .and_then(|i| u16::try_from(i).ok())
+            .ok_or_else(|| error(format!("built at unknown building `{}`", def.at)))?;
+        let (units, scale) = def.time.parts();
+        let ticks = units
+            .checked_mul(i64::from(TICKS_PER_SECOND))
+            .map(|t| t / 10i64.pow(scale))
+            .and_then(|t| u32::try_from(t).ok())
+            .filter(|&t| t > 0)
+            .ok_or_else(|| error(format!("build time {} out of range", def.time)))?;
+        Ok(Some(Recipe {
+            made_at: BuildingKind(made_at),
+            cost: def.cost,
+            ticks,
+        }))
+    };
     let units = units
         .units
         .iter()
@@ -175,6 +224,7 @@ pub fn to_rules(units: &UnitsFile, buildings: &BuildingsFile) -> Result<Rules, D
                     gather_rate: h.gather_rate,
                     unload_rate: h.unload_rate,
                 }),
+                recipe: recipe(UNITS_FILE, &def.name, &def.build)?,
             })
         })
         .collect::<Result<Vec<_>, DataError>>()?;
@@ -183,13 +233,16 @@ pub fn to_rules(units: &UnitsFile, buildings: &BuildingsFile) -> Result<Rules, D
         buildings: buildings
             .buildings
             .iter()
-            .map(|def| BuildingType {
-                name: def.name.clone(),
-                width: def.size.0,
-                height: def.size.1,
-                refinery: def.refinery,
+            .map(|def| {
+                Ok(BuildingType {
+                    name: def.name.clone(),
+                    width: def.size.0,
+                    height: def.size.1,
+                    refinery: def.refinery,
+                    recipe: recipe(BUILDINGS_FILE, &def.name, &def.build)?,
+                })
             })
-            .collect(),
+            .collect::<Result<Vec<_>, DataError>>()?,
         build_distance: buildings.build_distance,
     };
     rules
@@ -311,6 +364,19 @@ mod tests {
         let refinery = rules.building_kind("refinery").unwrap();
         assert!(rules.building(refinery).unwrap().refinery);
         assert_eq!(rules.buildings.iter().filter(|b| b.refinery).count(), 1);
+        // Production: units at the factory, buildings at the yard, which is not produced.
+        let factory = rules.building_kind("factory").unwrap();
+        let tank_recipe = tank.recipe.expect("tanks are produced");
+        assert_eq!(tank_recipe.made_at, factory);
+        let def = units.units[0].build.as_ref().expect("in the file");
+        assert_eq!(tank_recipe.cost, def.cost);
+        let (time, scale) = def.time.parts();
+        assert_eq!(i64::from(tank_recipe.ticks), time * 20 / 10i64.pow(scale));
+        assert_eq!(yard.recipe, None);
+        for kind in [refinery, factory] {
+            let recipe = rules.building(kind).unwrap().recipe.expect("produced");
+            assert_eq!(recipe.made_at, BuildingKind(0));
+        }
     }
 
     #[test]
@@ -387,6 +453,21 @@ mod tests {
                 error: RulesError::BadHarvester(_)
             })
         ));
+        // Production: an unknown producer, a time under one tick.
+        let made = |at: &str, time: &str| {
+            format!(
+                r#"#![enable(implicit_some)] (units: [(name: "t", speed: "1",
+                    build: (at: "{at}", cost: 5, time: "{time}"))])"#
+            )
+        };
+        let error = rules_from_str(&made("nowhere", "1"), buildings).unwrap_err();
+        assert!(error.to_string().contains("nowhere"), "{error}");
+        let error = rules_from_str(&made("a", "0.04"), buildings).unwrap_err();
+        assert!(error.to_string().contains("build time"), "{error}");
+        let rules = rules_from_str(&made("a", "0.05"), buildings).unwrap();
+        assert_eq!(rules.units[0].recipe.unwrap().ticks, 1);
+        let rules = rules_from_str(&made("a", "2.57"), buildings).unwrap();
+        assert_eq!(rules.units[0].recipe.unwrap().ticks, 51);
         let error = load_rules(Path::new("/nonexistent")).unwrap_err();
         assert!(matches!(error, DataError::Io { .. }), "{error}");
     }

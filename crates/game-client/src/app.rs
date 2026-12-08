@@ -10,6 +10,7 @@ use bevy::winit::WinitPlugin;
 
 use crate::args::{Mode, View};
 use crate::bench::BenchPlugin;
+use crate::build_panel::BuildPanelPlugin;
 use crate::buildings::BuildingsPlugin;
 use crate::camera::{self, DEFAULT_DISTANCE, MAX_DISTANCE, MapView};
 use crate::diag::{DiagPlugin, Toggles};
@@ -34,9 +35,12 @@ const SKY: Color = Color::srgb(0.72, 0.62, 0.50);
 
 /// The app for `mode`, with a world made from `rules` (the loaded data files).
 ///
+/// # Errors
+/// `--produce` names something the local player cannot produce at the start.
+///
 /// # Panics
 /// If `--ghost` names a building type `rules` lack (`main` checks that first).
-pub fn build(mode: Mode, rules: game_core::Rules) -> App {
+pub fn build(mode: Mode, rules: game_core::Rules) -> Result<App, String> {
     let mut app = App::new();
     let view = match mode {
         Mode::Play { fullscreen, view } => {
@@ -45,7 +49,7 @@ pub fn build(mode: Mode, rules: game_core::Rules) -> App {
                     Update,
                     (
                         display::toggle_fullscreen,
-                        // Esc cancels building placement first (see placement.rs).
+                        // Esc cancels building placement or a rally point first.
                         display::quit_on_escape.after(PlacementInput),
                         scenario::new_map_on_key,
                     ),
@@ -101,11 +105,38 @@ pub fn build(mode: Mode, rules: game_core::Rules) -> App {
     }
     let roster = Roster::new(&rules);
     let mut world = scenario::start(START_SEED, rules);
+    if let Some(names) = &view.produce {
+        let orders = scenario::produce_orders(&world, scenario::LOCAL_PLAYER, names)
+            .map_err(|error| format!("--produce: {error}"))?;
+        for order in &orders {
+            if let game_core::Command::Queue { producer, item, .. } = order
+                && let Some(b) = world.building(*producer)
+            {
+                info!("--produce: {item:?} at {producer:?}, origin {:?}", b.origin);
+            }
+        }
+        world.step(&orders);
+    }
+    if let Some((x, y)) = view.rally {
+        let player = scenario::LOCAL_PLAYER;
+        let rules = world.rules();
+        let producer = world
+            .buildings()
+            .iter()
+            .find(|b| b.owner == player && rules.is_producer(b.kind))
+            .map(|b| b.id)
+            .ok_or("--rally: player 0 has no producer")?;
+        world.step(&[game_core::Command::SetRally {
+            player,
+            producer,
+            rally: Some(game_core::FxVec::tile_center(x, y)),
+        }]);
+    }
     for _ in 0..view.ticks.unwrap_or(0) {
         world.step(&[]);
     }
     app.add_plugins((SimPlugin, SpeedPlugin, UnitsPlugin, SelectionPlugin))
-        .add_plugins((BuildingsPlugin, PlacementPlugin))
+        .add_plugins((BuildingsPlugin, PlacementPlugin, BuildPanelPlugin))
         .insert_resource(Sim::new(world, START_SEED))
         .insert_resource(roster)
         .insert_resource(StartView(view))
@@ -118,7 +149,7 @@ pub fn build(mode: Mode, rules: game_core::Rules) -> App {
         .add_plugins((terrain::TerrainPlugin, ModelsPlugin, PickingPlugin))
         .add_systems(Startup, (spawn_camera, spawn_sun))
         .add_systems(Update, (camera::apply, fit_sun_cascades).chain());
-    app
+    Ok(app)
 }
 
 #[derive(Resource)]

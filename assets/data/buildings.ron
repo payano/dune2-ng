@@ -5,12 +5,31 @@
 //   name:           identifier used by maps, missions and the client.
 //   size:           footprint (width, height) in tiles, width along x (east).
 //   refinery:       harvesters of the owner unload ore here (default false).
+//   build:          how the building is produced (leave out for buildings only placed by maps):
+//     at:   the building type whose queue makes it; once finished it waits there until its
+//           owner places it.
+//     cost: credits, paid a little each tick of production.
+//     time: seconds at 1x game speed (rounded down to whole ticks).
+#![enable(implicit_some)]
 (
     build_distance: 2,
     buildings: [
         (name: "construction_yard", size: (3, 3)),
-        (name: "refinery", size: (3, 2), refinery: true),
-        (name: "power_plant", size: (2, 2)),
-        (name: "factory", size: (3, 3)),
+        (
+            name: "refinery",
+            size: (3, 2),
+            refinery: true,
+            build: (at: "construction_yard", cost: 1200, time: "20"),
+        ),
+        (
+            name: "power_plant",
+            size: (2, 2),
+            build: (at: "construction_yard", cost: 300, time: "8"),
+        ),
+        (
+            name: "factory",
+            size: (3, 3),
+            build: (at: "construction_yard", cost: 800, time: "15"),
+        ),
     ],
 )

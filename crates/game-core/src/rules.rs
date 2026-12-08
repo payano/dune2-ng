@@ -13,6 +13,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use crate::fx::Fx;
+use crate::production::Item;
 
 /// A player (owner of units and buildings). Player 0 is the local player in single-player.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -35,6 +36,19 @@ pub struct UnitType {
     pub speed: Fx,
     /// Set for units that gather ore and bring it to refineries (see [`economy`](crate::economy)).
     pub harvester: Option<HarvesterStats>,
+    /// Where and for what the unit is produced; `None` for units only placed at setup.
+    pub recipe: Option<Recipe>,
+}
+
+/// How a unit or building type is produced (see [`production`](crate::production)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Recipe {
+    /// The building type whose queue makes it.
+    pub made_at: BuildingKind,
+    /// Credits, paid a little each tick of production.
+    pub cost: u32,
+    /// Production time in ticks at full speed. Positive.
+    pub ticks: u32,
 }
 
 /// What a harvesting unit carries and how fast it loads and unloads. Rates are per second of
@@ -61,6 +75,8 @@ pub struct BuildingType {
     pub height: i32,
     /// Harvesters of the owner unload here.
     pub refinery: bool,
+    /// Where and for what the building is produced; `None` for buildings only placed at setup.
+    pub recipe: Option<Recipe>,
 }
 
 /// All rule tables.
@@ -93,6 +109,8 @@ pub enum RulesError {
     BadBuildDistance(i32),
     /// A harvester with a zero capacity or rate.
     BadHarvester(String),
+    /// A recipe with zero ticks, or made at a building kind that does not exist.
+    BadRecipe(String),
 }
 
 impl fmt::Display for RulesError {
@@ -110,6 +128,10 @@ impl fmt::Display for RulesError {
             RulesError::BadHarvester(name) => write!(
                 f,
                 "unit `{name}`: harvester capacity and rates must be positive"
+            ),
+            RulesError::BadRecipe(name) => write!(
+                f,
+                "`{name}`: production time must be positive and made_at an existing building"
             ),
             RulesError::BadBuildDistance(d) => write!(
                 f,
@@ -145,6 +167,15 @@ impl Rules {
                 .is_some_and(|h| h.capacity == 0 || h.gather_rate == 0 || h.unload_rate == 0)
         }) {
             return Err(RulesError::BadHarvester(unit.name.clone()));
+        }
+        let bad_recipe = |recipe: &Option<Recipe>| {
+            recipe.is_some_and(|r| r.ticks == 0 || self.building(r.made_at).is_none())
+        };
+        if let Some(unit) = self.units.iter().find(|u| bad_recipe(&u.recipe)) {
+            return Err(RulesError::BadRecipe(unit.name.clone()));
+        }
+        if let Some(b) = self.buildings.iter().find(|b| bad_recipe(&b.recipe)) {
+            return Err(RulesError::BadRecipe(b.name.clone()));
         }
         let side = 1..=Self::MAX_FOOTPRINT;
         if let Some(b) = self
@@ -184,6 +215,40 @@ impl Rules {
         position(self.buildings.iter().map(|b| b.name.as_str()), name).map(BuildingKind)
     }
 
+    /// How `item` is produced, if it exists and can be.
+    #[must_use]
+    pub fn recipe(&self, item: Item) -> Option<Recipe> {
+        match item {
+            Item::Unit(kind) => self.unit(kind)?.recipe,
+            Item::Building(kind) => self.building(kind)?.recipe,
+        }
+    }
+
+    /// Everything a `producer` building makes: unit types first, then building types, each
+    /// in table order.
+    #[must_use]
+    pub fn made_at(&self, producer: BuildingKind) -> Vec<Item> {
+        let at = |recipe: &Option<Recipe>| recipe.is_some_and(|r| r.made_at == producer);
+        let units = (0..self.units.len())
+            .filter(|&i| at(&self.units[i].recipe))
+            .filter_map(|i| u16::try_from(i).ok().map(|i| Item::Unit(UnitKind(i))));
+        let buildings = (0..self.buildings.len())
+            .filter(|&i| at(&self.buildings[i].recipe))
+            .filter_map(|i| {
+                u16::try_from(i)
+                    .ok()
+                    .map(|i| Item::Building(BuildingKind(i)))
+            });
+        units.chain(buildings).collect()
+    }
+
+    /// Whether `kind` makes anything.
+    #[must_use]
+    pub fn is_producer(&self, kind: BuildingKind) -> bool {
+        let at = |recipe: &Option<Recipe>| recipe.is_some_and(|r| r.made_at == kind);
+        self.units.iter().any(|u| at(&u.recipe)) || self.buildings.iter().any(|b| at(&b.recipe))
+    }
+
     /// Every building kind, in table order.
     pub fn building_kinds(&self) -> impl ExactSizeIterator<Item = BuildingKind> + use<> {
         let n = u16::try_from(self.buildings.len()).unwrap_or(u16::MAX);
@@ -193,9 +258,10 @@ impl Rules {
     /// A 64-bit FNV-1a hash of every value in the tables, the same on every platform. Feeds,
     /// as little-endian bytes: the unit count (`u64`), then per unit its name (length as
     /// `u64`, then UTF-8 bytes), speed (raw `i32`) and harvester stats (`u8` `0` for none, or
-    /// `1` followed by capacity, gather and unload rate as `u32`); the building count (`u64`),
-    /// then per building its name, footprint width and height (`i32`) and refinery flag
-    /// (`u8`); then `build_distance` (`i32`).
+    /// `1` followed by capacity, gather and unload rate as `u32`) and recipe; the building
+    /// count (`u64`), then per building its name, footprint width and height (`i32`),
+    /// refinery flag (`u8`) and recipe; then `build_distance` (`i32`). A recipe is `u8` `0`
+    /// for none, or `1` followed by `made_at` (`u16`), cost and ticks (`u32`).
     #[must_use]
     pub fn hash(&self) -> u64 {
         let mut hash = crate::world::Fnv1a::new();
@@ -212,6 +278,7 @@ impl Rules {
                     hash.u32(h.unload_rate);
                 }
             }
+            hash_recipe(&mut hash, unit.recipe);
         }
         hash.u64(self.buildings.len() as u64);
         for building in &self.buildings {
@@ -219,9 +286,22 @@ impl Rules {
             hash.i32(building.width);
             hash.i32(building.height);
             hash.u8(u8::from(building.refinery));
+            hash_recipe(&mut hash, building.recipe);
         }
         hash.i32(self.build_distance);
         hash.finish()
+    }
+}
+
+fn hash_recipe(hash: &mut crate::world::Fnv1a, recipe: Option<Recipe>) {
+    match recipe {
+        None => hash.u8(0),
+        Some(r) => {
+            hash.u8(1);
+            hash.u16(r.made_at.0);
+            hash.u32(r.cost);
+            hash.u32(r.ticks);
+        }
     }
 }
 
@@ -252,15 +332,25 @@ pub(crate) mod tests {
     use alloc::vec;
 
     /// Rules for unit tests: a unit type at a quarter tile per tick, a harvester as fast
-    /// (carries 100 ore, gathers 40/s, unloads 100/s), and three building types (3×3, 2×2
-    /// refinery, 1×1) that may stand at most 2 tiles from their owner's base.
+    /// (carries 100 ore, gathers 40/s, unloads 100/s), and three building types (3×3 yard,
+    /// 2×2 refinery, 1×1) that may stand at most 2 tiles from their owner's base. The yard
+    /// makes everything else: the unit (100 credits, 4 ticks), the harvester (200, 6), the
+    /// refinery (300, 5) and the 1×1 (50, 2).
     pub(crate) fn rules() -> Rules {
+        let at_yard = |cost, ticks| {
+            Some(Recipe {
+                made_at: BuildingKind(0),
+                cost,
+                ticks,
+            })
+        };
         Rules {
             units: vec![
                 UnitType {
                     name: "unit".to_string(),
                     speed: Fx::from_ratio(1, 4),
                     harvester: None,
+                    recipe: at_yard(100, 4),
                 },
                 UnitType {
                     name: "harvester".to_string(),
@@ -270,6 +360,7 @@ pub(crate) mod tests {
                         gather_rate: 40,
                         unload_rate: 100,
                     }),
+                    recipe: at_yard(200, 6),
                 },
             ],
             buildings: vec![
@@ -278,18 +369,21 @@ pub(crate) mod tests {
                     width: 3,
                     height: 3,
                     refinery: false,
+                    recipe: None,
                 },
                 BuildingType {
                     name: "plant".to_string(),
                     width: 2,
                     height: 2,
                     refinery: true,
+                    recipe: at_yard(300, 5),
                 },
                 BuildingType {
                     name: "post".to_string(),
                     width: 1,
                     height: 1,
                     refinery: false,
+                    recipe: at_yard(50, 2),
                 },
             ],
             build_distance: 2,
@@ -306,6 +400,21 @@ pub(crate) mod tests {
         assert_eq!(rules.building(BuildingKind(1)).unwrap().width, 2);
         assert!(rules.unit(UnitKind(2)).is_none());
         assert_eq!(rules.building_kinds().count(), 3);
+        let yard = BuildingKind(0);
+        assert_eq!(
+            rules.made_at(yard),
+            [
+                Item::Unit(UnitKind(0)),
+                Item::Unit(UnitKind(1)),
+                Item::Building(BuildingKind(1)),
+                Item::Building(BuildingKind(2)),
+            ]
+        );
+        assert!(rules.is_producer(yard) && !rules.is_producer(BuildingKind(1)));
+        assert!(rules.made_at(BuildingKind(2)).is_empty());
+        assert_eq!(rules.recipe(Item::Building(yard)), None);
+        assert_eq!(rules.recipe(Item::Unit(UnitKind(1))).unwrap().cost, 200);
+        assert_eq!(rules.recipe(Item::Unit(UnitKind(7))), None);
         assert!(Rules::default().validate().is_ok());
     }
 
@@ -330,6 +439,12 @@ pub(crate) mod tests {
             Err(RulesError::BadHarvester("harvester".into()))
         );
         let mut r = rules();
+        r.units[0].recipe.as_mut().unwrap().ticks = 0;
+        assert_eq!(r.validate(), Err(RulesError::BadRecipe("unit".into())));
+        let mut r = rules();
+        r.buildings[2].recipe.as_mut().unwrap().made_at = BuildingKind(3);
+        assert_eq!(r.validate(), Err(RulesError::BadRecipe("post".into())));
+        let mut r = rules();
         r.units[0].name.clear();
         assert_eq!(r.validate(), Err(RulesError::EmptyName));
     }
@@ -338,7 +453,12 @@ pub(crate) mod tests {
     fn every_value_changes_the_hash() {
         let base = rules().hash();
         assert_eq!(base, rules().hash());
-        let changes: [fn(&mut Rules); 11] = [
+        let changes: [fn(&mut Rules); 16] = [
+            |r| r.units[0].recipe = None,
+            |r| r.units[0].recipe.as_mut().unwrap().cost += 1,
+            |r| r.units[0].recipe.as_mut().unwrap().ticks += 1,
+            |r| r.units[0].recipe.as_mut().unwrap().made_at = BuildingKind(1),
+            |r| r.buildings[0].recipe = r.buildings[1].recipe,
             |r| r.units[0].speed += Fx::EPSILON,
             |r| r.units[1].harvester = None,
             |r| r.units[1].harvester.as_mut().unwrap().capacity += 1,
