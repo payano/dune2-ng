@@ -75,8 +75,9 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
 `sim_sync`, `selection`, `hud`, `effects`, `audio`, `debug`.
 
 ## Client modules today (`crates/game-client/src`)
-- `main.rs`: parses arguments before Bevy starts, builds the app, maps `AppExit` to the process exit code.
-- `args.rs`: CLI (`--windowed`, `--screenshot <path> [--frames <n>] [--pick <x,y>] [--select <x0,y0,x1,y1>]`, `--zoom <distance>`,
+- `main.rs`: parses arguments and loads the data files (`game_data::load_shipped_rules`, exit 65 if they fail)
+  before Bevy starts, builds the app, maps `AppExit` to the process exit code.
+- `args.rs`: CLI (`--windowed`, `--screenshot <path> [--frames <n>] [--pick <x,y>] [--select <x0,y0,x1,y1>] [--ghost <name,x,y>]`, `--zoom <distance>`,
   `--center <x,y>`, `--yaw <deg>`, `--bench`, `--terrain-lod <n>`, `--help`); exit 64 on bad usage. `--zoom`/`--center`/`--yaw` set the camera's starting distance
   (tiles), focus tile and heading.
 - `app.rs`: builds the Bevy app per mode (play: winit window; screenshot: no window, `WinitPlugin` disabled,
@@ -87,11 +88,11 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   `PendingCommands`, and the `FixedUpdate` system that calls `step` at 20 Hz of virtual time. `ground_steps` asks
   the sim for the ground height under a float point; `to_fx_vec`/`to_vec2` convert map points (input-side float →
   fixed, fixed → float for rendering).
-- `scenario.rs`: the starting setup until missions exist: map and simulation from one seed, two groups of six
-  units (tanks, harvesters) in two placeholder team colours on the flat walkable area nearest the map centre
-  (`World::spawn_unit` before the first step). The `Roster` resource records each unit's model and colour
-  client-side, since the sim has no owners or unit types yet. R (`new_map_on_key`) replaces the world with the
-  next seed of a fixed SplitMix64 sequence.
+- `scenario.rs`: the starting setup until missions exist: map and simulation from one seed; two players, each
+  with a construction yard on the rock site nearest a point west or east of the map centre and six units
+  (tanks, harvesters) on the open tiles around it (`World::spawn_building`, `World::spawn_unit` before the first
+  step). `LOCAL_PLAYER` is player 0. The `Roster` resource maps unit kinds to models (by name) and players to team
+  colours. R (`new_map_on_key`) replaces the world with the next seed of a fixed SplitMix64 sequence.
 - `units.rs`: `UnitsPlugin` (M1-12): one model per sim unit (`UnitView { id, yaw }` on the model root), spawned,
   placed and despawned by unit id each frame. Drawn at `lerp(prev_pos, pos, Time<Fixed>::overstep_fraction)`, so
   motion is linear in time at any refresh rate (one tick behind the sim); height from the sim's ground, tilted with
@@ -103,6 +104,12 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   the target with rows across the direction of travel, blocked slots moved to the nearest open grid points).
   Rings on the ground under selected units (separate entities, so they do not count toward picking bounds) and a
   UI drag rectangle. `ScreenSelect` (`--select`, screenshot mode) applies a fixed box. Pure logic tested.
+- `buildings.rs`: `BuildingsPlugin` (M2-05): one model per sim building (`BuildingView { id }`), standing on the
+  ground at the footprint's centre in its owner's colour; spawned and despawned by building id.
+- `placement.rs`: `PlacementPlugin` (M2-05), a debug build mode until the build panel (M2-09): B cycles building
+  types, a ghost box over the footprint under the cursor is green or red by `World::can_place`, left click
+  issues `Command::PlaceBuilding` (Shift keeps placing), right click or Esc cancels. Runs in `PlacementInput`
+  before selection and Esc-quits and consumes the buttons it uses. `ScreenGhost` (`--ghost`) for screenshots.
 - `speed.rs`: `SpeedPlugin` (M1-14): P pauses, −/+ (and keypad) step through 0.5×–8× by scaling Bevy's virtual
   time, which feeds the fixed-timestep accumulator: more or fewer ticks per real second, same tick contents. The
   camera and the frame-time overlay use real time, so they keep working while paused.
@@ -114,7 +121,7 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   `spawn`, `control` (input → target) and `apply` (ease, sample terrain via `sim::ground_steps`, write `Transform`).
 - `models/`: `ModelsPlugin`, low-poly models made in code. `kit.rs` builds meshes from primitives (flat or soft
   normals, linear vertex colours, a faction-colour slot as a separate mesh); `designs.rs` holds a `Blueprint` (named
-  parts with mounts and meshes) per `ModelKind`; `mod.rs` turns blueprints into a `ModelLibrary` of shared meshes and
+  parts with mounts and meshes) per `ModelKind`; `structures.rs` the placeholder building models (`spawn_building`); `mod.rs` turns blueprints into a `ModelLibrary` of shared meshes and
   per-faction materials, `spawn_model` builds the entity hierarchy, `aim_turrets` applies `TurretYaw`. A glTF loader
   can later fill the same blueprints.
 - `picking/`: `PickingPlugin`. `ray.rs` is pure maths (glam only, tested): `Eye` (screen point ↔ ray), `Ground` (ray
@@ -237,6 +244,9 @@ Today (`game-core`):
   node pops, pausing and resuming a search across ticks. A paused search is a pure function of map, start,
   goal and pops so far, which the checksum hashes. Units wait in place for their path; most paths finish in the
   tick they are ordered. A unit whose leg gets blocked (pushed off its line) requests a new path.
+- Buildings (`building.rs`) block their footprint tiles on the map. Placing one calls `Pathfinder::refresh`
+  (weights and regions recomputed, the search in progress restarted); units whose path now crosses it are
+  blocked at its edge and re-path, and a target on a footprint counts as unreachable.
 - `crowd.rs`: separation (units are discs 0.7 tiles wide, pushed apart along the line between them, capped
   per tick, never into impassable tiles or out of sight of their next waypoint), keep-right side steps for
   oncoming units, waypoint skipping when the one after is in sight, and arrival rules for groups (stop on
@@ -246,8 +256,7 @@ Today (`game-core`):
 
 Later:
 - Group moves: formation offsets; **flow fields** or one shared search when many units share a destination.
-- Hierarchical A* over map chunks if maps grow large; buildings as obstacles (rebuild the `Pathfinder` when
-  passability changes).
+- Hierarchical A* over map chunks if maps grow large.
 
 ## Terrain height (core)
 - `Map` carries an integer height per tile corner (`u8` steps; one plateau level = `Map::STEPS_PER_LEVEL` = 4

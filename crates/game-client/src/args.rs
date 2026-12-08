@@ -596,7 +596,7 @@ mod tests {
             run(&["--zoom", "12.5", "--center", "40,-3"]),
             Mode::Play {
                 fullscreen: true,
-                view
+                view: view.clone()
             }
         );
         assert_eq!(
@@ -739,7 +739,14 @@ mod tests {
             panic!("screenshot mode");
         };
         assert_eq!(view.ghost, Some(("refinery".into(), (40, -2))));
-        for bad in ["refinery", "refinery,1", ",1,2", "a,1,2,3", "a,b,c", "a,1.5,2"] {
+        for bad in [
+            "refinery",
+            "refinery,1",
+            ",1,2",
+            "a,1,2,3",
+            "a,b,c",
+            "a,1.5,2",
+        ] {
             assert_eq!(
                 parse_strs(&["--screenshot", "a.png", "--ghost", bad]),
                 Err(ArgError::InvalidGhost(bad.into())),

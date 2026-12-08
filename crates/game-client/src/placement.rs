@@ -151,8 +151,7 @@ fn place(
         placement.0 = None;
         return;
     };
-    if keys.clear_just_pressed(KeyCode::Escape) || buttons.clear_just_pressed(MouseButton::Right)
-    {
+    if keys.clear_just_pressed(KeyCode::Escape) || buttons.clear_just_pressed(MouseButton::Right) {
         placement.0 = None;
         preview.set_if_neq(Preview(None));
         info!("placement cancelled");
@@ -180,6 +179,7 @@ fn place(
             });
             if !keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {
                 placement.0 = None;
+                preview.set_if_neq(Preview(None));
             }
         }
         Err(error) => info!("cannot build at {:?}: {error}", ghost.origin),
@@ -365,15 +365,17 @@ mod tests {
         });
     }
 
+    /// Presses `key` for one frame. There is no `InputPlugin` here, so the frame-end clear of
+    /// `just_pressed` is done by hand.
     fn press_key(app: &mut App, key: KeyCode) {
         let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
         keys.release_all();
         keys.clear();
         keys.press(key);
         app.update();
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .release(key);
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.release(key);
+        keys.clear();
     }
 
     fn click(app: &mut App, button: MouseButton) {
@@ -431,7 +433,10 @@ mod tests {
         app.update();
         assert_eq!(app.world().resource::<Placement>().0, None);
         let keys = app.world().resource::<ButtonInput<KeyCode>>();
-        assert!(!keys.just_pressed(KeyCode::Escape), "consumed: Esc does not quit");
+        assert!(
+            !keys.just_pressed(KeyCode::Escape),
+            "consumed: Esc does not quit"
+        );
 
         press_key(&mut app, PLACE_KEY);
         let mut buttons = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
@@ -439,7 +444,10 @@ mod tests {
         app.update();
         assert_eq!(app.world().resource::<Placement>().0, None);
         let buttons = app.world().resource::<ButtonInput<MouseButton>>();
-        assert!(!buttons.just_pressed(MouseButton::Right), "consumed: no move order");
+        assert!(
+            !buttons.just_pressed(MouseButton::Right),
+            "consumed: no move order"
+        );
 
         // Not placing: Esc is left alone.
         let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();

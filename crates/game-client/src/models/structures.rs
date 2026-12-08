@@ -134,7 +134,15 @@ fn refinery(m: &mut MeshBuilder, w: f32, d: f32) {
         let x = -w / 2.0 + (i as f32 + 0.5) * w / silos as f32;
         let z = -d / 2.0 + INSET + r;
         m.cylinder(at(x, SLAB, z), 14, r, 0.85, WALL);
-        m.prism(at(x, SLAB + 0.85, z), 14, r, r * 0.3, 0.18, Paint::TEAM, Shading::Soft);
+        m.prism(
+            at(x, SLAB + 0.85, z),
+            14,
+            r,
+            r * 0.3,
+            0.18,
+            Paint::TEAM,
+            Shading::Soft,
+        );
         m.cylinder(at(x, SLAB + 0.5, z), 14, r + 0.01, 0.05, DARK);
     }
 }
@@ -208,8 +216,14 @@ mod tests {
             #[expect(clippy::cast_precision_loss, reason = "small")]
             let half = Vec2::new(w as f32, h as f32) / 2.0;
             // The crane's counterweight may overhang a little; nothing else does.
-            assert!(lo.x >= -half.x - 0.05 && hi.x <= half.x + 0.05, "{name} {lo} {hi}");
-            assert!(lo.z >= -half.y - 0.05 && hi.z <= half.y + 0.05, "{name} {lo} {hi}");
+            assert!(
+                lo.x >= -half.x - 0.05 && hi.x <= half.x + 0.05,
+                "{name} {lo} {hi}"
+            );
+            assert!(
+                lo.z >= -half.y - 0.05 && hi.z <= half.y + 0.05,
+                "{name} {lo} {hi}"
+            );
             assert!(lo.y >= -1e-4 && hi.y > 0.4, "{name} {lo} {hi}");
         }
     }

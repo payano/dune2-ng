@@ -70,11 +70,14 @@ pub enum DataError {
     /// No data directory was found (see [`find_data_dir`]).
     NoDataDir,
     /// A file could not be read.
-    Io { path: PathBuf, error: std::io::Error },
+    Io {
+        path: PathBuf,
+        error: std::io::Error,
+    },
     /// A file is not valid RON for its type.
     Parse {
         file: String,
-        error: ron::error::SpannedError,
+        error: Box<ron::error::SpannedError>,
     },
     /// A value cannot be converted (out of range).
     Value { file: String, message: String },
@@ -107,7 +110,7 @@ impl std::error::Error for DataError {}
 pub fn parse_units(text: &str) -> Result<UnitsFile, DataError> {
     ron::from_str(text).map_err(|error| DataError::Parse {
         file: UNITS_FILE.into(),
-        error,
+        error: Box::new(error),
     })
 }
 
@@ -118,7 +121,7 @@ pub fn parse_units(text: &str) -> Result<UnitsFile, DataError> {
 pub fn parse_buildings(text: &str) -> Result<BuildingsFile, DataError> {
     ron::from_str(text).map_err(|error| DataError::Parse {
         file: BUILDINGS_FILE.into(),
-        error,
+        error: Box::new(error),
     })
 }
 
@@ -196,7 +199,11 @@ pub fn find_data_dir() -> Option<PathBuf> {
     {
         candidates.push(dir.join(&relative));
     }
-    candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(&relative));
+    candidates.push(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(&relative),
+    );
     candidates
         .into_iter()
         .find(|dir| dir.join(UNITS_FILE).is_file())
@@ -232,7 +239,10 @@ mod tests {
         for name in ["tank", "harvester"] {
             assert!(rules.unit_kind(name).is_some(), "{name}");
         }
-        assert_eq!(rules.building_kind("construction_yard"), Some(BuildingKind(0)));
+        assert_eq!(
+            rules.building_kind("construction_yard"),
+            Some(BuildingKind(0))
+        );
     }
 
     #[test]
@@ -245,7 +255,10 @@ mod tests {
             assert_eq!(Some(ty.speed), def.speed.to_fx_per(20));
         }
         for (def, ty) in buildings.buildings.iter().zip(&rules.buildings) {
-            assert_eq!((def.name.as_str(), def.size), (ty.name.as_str(), (ty.width, ty.height)));
+            assert_eq!(
+                (def.name.as_str(), def.size),
+                (ty.name.as_str(), (ty.width, ty.height))
+            );
         }
         assert_eq!(rules.build_distance, buildings.build_distance);
         // The values shipped today, to the raw unit: 2.5 tiles/s is exactly 1/8 tile per

@@ -9,7 +9,7 @@
 
 use bevy::prelude::*;
 use game_core::mapgen::{self, MapGenParams};
-use game_core::{BuildingKind, FxVec, Map, PlayerId, Rules, UnitKind, World};
+use game_core::{BuildingKind, FxVec, PlayerId, Rules, UnitKind, World};
 
 use crate::models::{ModelKind, TeamColor};
 use crate::sim::{PendingCommands, Sim};
@@ -27,14 +27,7 @@ pub const PLAYERS: u8 = 2;
 pub const START_BUILDING: &str = "construction_yard";
 
 /// One player's starting units, by unit type name in `units.ron`.
-pub const GROUP: [&str; 6] = [
-    "harvester",
-    "harvester",
-    "tank",
-    "tank",
-    "tank",
-    "tank",
-];
+pub const GROUP: [&str; 6] = ["harvester", "harvester", "tank", "tank", "tank", "tank"];
 
 /// How far west (player 0) and east (player 1) of the map centre the bases are sought, in
 /// tiles.
@@ -111,8 +104,10 @@ fn set_up_players(world: &mut World) {
         let side = if player % 2 == 0 { -1 } else { 1 };
         let home = (centre.0 + side * BASE_OFFSET, centre.1);
         let base = yard.and_then(|kind| place_yard(world, owner, kind, home));
-        if yard.is_some() && base.is_none() {
-            warn!("no site for player {player}'s {START_BUILDING}");
+        match base {
+            Some(at) => info!("player {player}'s {START_BUILDING} centred on tile {at:?}"),
+            None if yard.is_some() => warn!("no site for player {player}'s {START_BUILDING}"),
+            None => {}
         }
         // Units gather around the yard's centre, or the side point without one.
         let gather = base.unwrap_or(home);
@@ -147,7 +142,8 @@ fn place_yard(
 fn spawn_group(world: &mut World, owner: PlayerId, gather: (i32, i32)) {
     let map = world.map();
     let open = |x: i32, y: i32| {
-        map.is_passable(x, y) && (-1..=1).all(|dy| (-1..=1).all(|dx| !map.is_blocked(x + dx, y + dy)))
+        map.is_passable(x, y)
+            && (-1..=1).all(|dy| (-1..=1).all(|dx| !map.is_blocked(x + dx, y + dy)))
     };
     let mut tiles: Vec<(i32, i32)> = (0..map.height())
         .flat_map(|y| (0..map.width()).map(move |x| (x, y)))
@@ -209,7 +205,7 @@ pub fn new_map_on_key(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use game_core::Terrain;
+    use game_core::{Map, Terrain};
 
     pub(crate) fn rules() -> Rules {
         game_data::load_shipped_rules().expect("shipped data loads")

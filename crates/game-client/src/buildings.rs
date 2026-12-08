@@ -102,13 +102,11 @@ mod tests {
     fn shown(app: &mut App) -> Vec<(BuildingView, BuildingModel, Vec3)> {
         let mut out = app
             .world_mut()
-            .run_system_once(
-                |q: Query<(&BuildingView, &BuildingModel, &Transform)>| {
-                    q.iter()
-                        .map(|(v, m, t)| (*v, *m, t.translation))
-                        .collect::<Vec<_>>()
-                },
-            )
+            .run_system_once(|q: Query<(&BuildingView, &BuildingModel, &Transform)>| {
+                q.iter()
+                    .map(|(v, m, t)| (*v, *m, t.translation))
+                    .collect::<Vec<_>>()
+            })
             .expect("query");
         out.sort_by_key(|(v, _, _)| v.0);
         out
@@ -152,7 +150,9 @@ mod tests {
         app.update();
         app.update();
         assert_eq!(shown(&mut app).len(), 3);
-        app.world_mut().resource_mut::<Sim>().replace(rock_world(), 1);
+        app.world_mut()
+            .resource_mut::<Sim>()
+            .replace(rock_world(), 1);
         app.update();
         app.update();
         assert_eq!(shown(&mut app).len(), 2);

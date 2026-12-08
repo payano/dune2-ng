@@ -142,8 +142,10 @@ mod tests {
     fn a_tick_consumes_the_pending_commands() {
         use bevy::ecs::system::RunSystemOnce;
         let mut app = App::new();
-        app.add_plugins(SimPlugin)
-            .insert_resource(Sim::new(World::new(game_core::Rules::default(), Map::new(4, 4), 1), 1));
+        app.add_plugins(SimPlugin).insert_resource(Sim::new(
+            World::new(game_core::Rules::default(), Map::new(4, 4), 1),
+            1,
+        ));
         app.world_mut()
             .resource_mut::<PendingCommands>()
             .0

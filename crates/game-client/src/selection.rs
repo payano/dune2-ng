@@ -649,7 +649,11 @@ mod tests {
         assert!(!selectable(&world, UnitId(99)));
         let selection = ids(&[0, 2, 3, 4, 5, 99]);
         let orders = move_orders(&world, &selection, Vec2::new(8.5, 8.5));
-        assert_eq!(orders.len(), 4, "unknown ids and other players' units get no order");
+        assert_eq!(
+            orders.len(),
+            4,
+            "unknown ids and other players' units get no order"
+        );
         let mut seen = Vec::new();
         for order in &orders {
             let Command::Move {
