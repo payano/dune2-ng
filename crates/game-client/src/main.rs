@@ -28,6 +28,7 @@ mod sim;
 mod speed;
 mod terrain;
 mod units;
+mod wrecks;
 
 use std::process::ExitCode;
 

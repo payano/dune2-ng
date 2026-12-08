@@ -149,7 +149,7 @@ mod tests {
 
     use super::*;
     use crate::models::{BuildingModel, ModelsPlugin, PartName, TeamColor};
-    use crate::sim::{PendingCommands, step_world};
+    use crate::sim::{PendingCommands, SimEvents, step_world};
 
     #[test]
     fn construction_runs_over_its_ticks() {
@@ -227,6 +227,7 @@ mod tests {
             .init_asset::<StandardMaterial>()
             .insert_resource(Sim::new(rock_world(), 0))
             .init_resource::<PendingCommands>()
+            .init_resource::<SimEvents>()
             .add_plugins((ModelsPlugin, BuildingsPlugin));
         app.update();
         app.update();

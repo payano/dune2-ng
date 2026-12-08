@@ -10,7 +10,7 @@
 //!   back and a fill (green, amber below half, red below a quarter), lying along the
 //!   screen's horizontal so they read from any view angle. Drawn as gizmos over everything.
 //!
-//! Wrecks, explosions on destruction and sounds come with events (M3-03).
+//! Explosions on destruction and wrecks are in `wrecks.rs` (M3-03); sounds come later.
 
 use std::collections::BTreeMap;
 

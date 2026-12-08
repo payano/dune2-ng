@@ -131,6 +131,10 @@ pub struct Model {
     pub team: TeamColor,
 }
 
+/// The root of a wreck or ruin ([`spawn_wreck`], [`spawn_ruin`]).
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Wreckage;
+
 /// The root of a spawned building model.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BuildingModel {
@@ -153,6 +157,8 @@ pub struct ModelLibrary {
     fixed_material: Handle<StandardMaterial>,
     /// Indexed like [`TeamColor::ALL`].
     team_materials: Vec<Handle<StandardMaterial>>,
+    /// Burnt black-brown, for every part of a wreck or ruin.
+    charred_material: Handle<StandardMaterial>,
 }
 
 struct PartAsset {
@@ -163,6 +169,20 @@ struct PartAsset {
 }
 
 impl ModelLibrary {
+    /// The materials for fixed and team-coloured meshes: `team`'s, or charred for `None`.
+    fn paint(&self, team: Option<TeamColor>) -> Paint<'_> {
+        match team {
+            Some(team) => Paint {
+                fixed: &self.fixed_material,
+                team: &self.team_materials[team.index()],
+            },
+            None => Paint {
+                fixed: &self.charred_material,
+                team: &self.charred_material,
+            },
+        }
+    }
+
     fn parts(&self, kind: ModelKind) -> &[PartAsset] {
         let index = ModelKind::ALL
             .iter()
@@ -221,11 +241,18 @@ fn build_library(
             })
         })
         .collect();
+    // Multiplies the vertex colours, so the fixed colours stay faintly visible in the soot.
+    let charred_material = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.1, 0.09, 0.08),
+        perceptual_roughness: 0.95,
+        ..default()
+    });
     commands.insert_resource(ModelLibrary {
         models,
         buildings,
         fixed_material,
         team_materials,
+        charred_material,
     });
 }
 
@@ -247,8 +274,75 @@ pub fn spawn_model(
             Visibility::default(),
         ))
         .id();
-    spawn_parts(commands, library, library.parts(kind), team, root, None);
+    spawn_parts(
+        commands,
+        library.paint(Some(team)),
+        library.parts(kind),
+        root,
+        None,
+    );
     root
+}
+
+/// Spawns the burnt-out wreck of a `kind` unit at `placement`, its turret turned `turret`
+/// radians from the front. Returns the root entity, which carries [`Wreckage`] (not
+/// [`Model`], so picking ignores it).
+pub fn spawn_wreck(
+    commands: &mut Commands,
+    library: &ModelLibrary,
+    kind: ModelKind,
+    placement: Transform,
+    turret: f32,
+) -> Entity {
+    let root = commands
+        .spawn((
+            Name::new("wreck"),
+            Wreckage,
+            TurretYaw(turret),
+            placement,
+            Visibility::default(),
+        ))
+        .id();
+    spawn_parts(
+        commands,
+        library.paint(None),
+        library.parts(kind),
+        root,
+        None,
+    );
+    root
+}
+
+/// How high a ruin's body still stands, as a share of the building's.
+pub const RUIN_HEIGHT: f32 = 0.3;
+
+/// Spawns the burnt ruin of a `kind` building at `placement`: the slab and the stump of its
+/// body, [`RUIN_HEIGHT`] of the full height. Returns the root entity (with [`Wreckage`]), or
+/// `None` if the library has no model for `kind`.
+pub fn spawn_ruin(
+    commands: &mut Commands,
+    library: &ModelLibrary,
+    kind: BuildingKind,
+    placement: Transform,
+) -> Option<Entity> {
+    let parts = library.buildings.get(usize::from(kind.0))?;
+    let root = commands
+        .spawn((
+            Name::new("ruin"),
+            Wreckage,
+            placement,
+            Visibility::default(),
+        ))
+        .id();
+    for part in parts.iter().filter(|p| p.name != PartName::Scaffold) {
+        let squash = match part.name {
+            PartName::Body | PartName::Turret => RUIN_HEIGHT,
+            PartName::Foundation | PartName::Scaffold => 1.0,
+        };
+        let mount = part.mount * Transform::from_scale(Vec3::new(1.0, squash, 1.0));
+        spawn_part(commands, library.paint(None), part, mount, root);
+    }
+    Some(root)
 }
 
 /// Spawns the model of a `kind` building in `team` colour at `placement` (the ground point
@@ -275,7 +369,13 @@ pub fn spawn_building(
     let parts = parts
         .iter()
         .filter(|p| construction.is_some() || p.name != PartName::Scaffold);
-    spawn_parts(commands, library, parts, team, root, construction);
+    spawn_parts(
+        commands,
+        library.paint(Some(team)),
+        parts,
+        root,
+        construction,
+    );
     Some(root)
 }
 
@@ -323,13 +423,19 @@ pub fn set_construction(
     }
 }
 
-/// Spawns `parts` under `root`, each with its fixed and team meshes, posed for
+/// The materials a model's meshes are drawn with.
+#[derive(Clone, Copy)]
+struct Paint<'a> {
+    fixed: &'a Handle<StandardMaterial>,
+    team: &'a Handle<StandardMaterial>,
+}
+
+/// Spawns `parts` under `root`, each with its fixed and team meshes in `paint`, posed for
 /// `construction` if given.
 fn spawn_parts<'a>(
     commands: &mut Commands,
-    library: &ModelLibrary,
+    paint: Paint<'_>,
     parts: impl IntoIterator<Item = &'a PartAsset>,
-    team: TeamColor,
     root: Entity,
     construction: Option<f32>,
 ) {
@@ -338,21 +444,28 @@ fn spawn_parts<'a>(
             Some(p) => part.mount * construction_pose(part.name, p),
             None => part.mount,
         };
-        let entity = commands
-            .spawn((part.name, mount, Visibility::default(), ChildOf(root)))
-            .id();
-        let slots = [
-            (&part.fixed, &library.fixed_material),
-            (&part.team, &library.team_materials[team.index()]),
-        ];
-        for (mesh, material) in slots {
-            if let Some(mesh) = mesh {
-                commands.spawn((
-                    Mesh3d(mesh.clone()),
-                    MeshMaterial3d(material.clone()),
-                    ChildOf(entity),
-                ));
-            }
+        spawn_part(commands, paint, part, mount, root);
+    }
+}
+
+/// Spawns `part` under `root` at `mount`, with its meshes in `paint`.
+fn spawn_part(
+    commands: &mut Commands,
+    paint: Paint<'_>,
+    part: &PartAsset,
+    mount: Transform,
+    root: Entity,
+) {
+    let entity = commands
+        .spawn((part.name, mount, Visibility::default(), ChildOf(root)))
+        .id();
+    for (mesh, material) in [(&part.fixed, paint.fixed), (&part.team, paint.team)] {
+        if let Some(mesh) = mesh {
+            commands.spawn((
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(material.clone()),
+                ChildOf(entity),
+            ));
         }
     }
 }

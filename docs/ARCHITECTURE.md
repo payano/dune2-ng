@@ -53,8 +53,8 @@ enum Command { Order { order: Order::{Move, Harvest, Unload, Attack, AttackMove,
 // advance
 world.step(&commands_for_this_tick);
 // output
-world.units(), world.buildings(), world.projectiles(), world.map(), world.players()  // read-only views
-world.drain_events()   // "unit fired", "building finished", "mission won" → sounds, effects, UI
+world.units(), world.buildings(), world.projectiles(), world.wrecks(), world.map(), world.players()  // read-only views
+world.events()         // what the last step did ("unit destroyed", later "building finished", "mission won") → sounds, effects, UI
 world.checksum()       // u64 over all state, for desync detection and tests
 ```
 - The client turns mouse and keyboard input into `Command`s and never touches the world directly.
@@ -115,6 +115,13 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   Waypoint markers (`route`: unit, current order's point, queued orders' points) drawn with an `OrderGizmos` gizmo
   group over everything, for selected units with a queue or all selected while Shift is held; a fading marker on
   each click in the order's colour. `ScreenOrders` (`--order`) right-clicks tiles in screenshot mode.
+- `wrecks.rs`: `WrecksPlugin` (M3-03): explosions from the sim's destruction events (`SimEvents`, filled
+  after each tick in `FixedUpdate`, emptied in `First`): fireballs, rising smoke and a short point light,
+  a chain of them over a building's footprint; every look is a function of game-time age. One charred model
+  per sim wreck (`models::spawn_wreck` keeps the unit's last heading and turret angle, taken from its
+  `UnitView` when the event arrives; `models::spawn_ruin` is a building's slab and stump), smouldering for
+  its first seconds and sinking into the ground in its last. `StartEvents` carries the events of
+  `--ticks` into screenshot mode.
 - `combat_view.rs`: `CombatViewPlugin` (M3-01): a glowing ball with a streak per sim projectile (interpolated
   like units, at muzzle height), a fading fire puff where each vanished projectile was heading, and health
   bars (gizmos over everything, along the screen's horizontal) over damaged units and buildings and selected
@@ -324,9 +331,16 @@ Today (`game-core`):
   the nearest enemy in range, without changing course), then fire when it is in range and `cooldown` is 0,
   launching a guided `Projectile` (sorted by id, in the checksum). After movement, projectiles fly toward
   their target's current point and hit it on arrival (`damage_to` its armour); then units and buildings at 0
-  health are removed (a building's tiles are unblocked, the pathfinder refreshed). An `Attack` ends when
+  health are removed (`destruction.rs`). An `Attack` ends when
   its target is gone, an `AttackMove` when the unit stops with no aim, a `Guard` when an order is queued
   after it. Only armed units take these orders; harvesters are never armed.
+- `destruction.rs` (M3-03): at the end of each step, wrecks whose time is up are cleared, then units and then
+  buildings at 0 health are removed in id order (a building's tiles are unblocked, the pathfinder refreshed).
+  Each leaves a `Wreck` (sorted by id, in the checksum: what it was, owner, position, expiry tick) lasting the
+  rules' `wreck_ticks` (units) or `ruin_ticks` (buildings) from `weapons.ron`; wrecks are scenery and block
+  nothing. Each removal records an `Event` (`UnitDestroyed`, `BuildingDestroyed`, with the wreck's id) in
+  `World::events`, which every step empties first: the step's output for the client, not state, so not in the
+  checksum.
 - `crowd.rs`: separation (units are discs 0.7 tiles wide, pushed apart along the line between them, capped
   per tick, never into impassable tiles or out of sight of their next waypoint), keep-right side steps for
   oncoming units, waypoint skipping when the one after is in sight, and arrival rules for groups (stop on

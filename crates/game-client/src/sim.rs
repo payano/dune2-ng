@@ -5,7 +5,7 @@
 //! changes it is [`World::step`], fed from [`PendingCommands`].
 
 use bevy::prelude::*;
-use game_core::{Command, Fx, FxVec, TICKS_PER_SECOND, World};
+use game_core::{Command, Event, Fx, FxVec, TICKS_PER_SECOND, World};
 
 /// The simulation. Read it freely; never mutate it outside [`step_world`]. The only other
 /// change is [`Sim::replace`]: starting over with a fresh world (a new map).
@@ -49,6 +49,11 @@ impl Sim {
     }
 }
 
+/// The sim's events from the ticks run this frame (none, one or several), in order. Emptied
+/// in `First`, filled in `FixedUpdate`, read by effects in `Update`.
+#[derive(Resource, Default)]
+pub struct SimEvents(pub Vec<Event>);
+
 /// Commands issued since the last tick; the next tick executes and clears them.
 #[derive(Resource, Default)]
 pub struct PendingCommands(pub Vec<Command>);
@@ -65,13 +70,20 @@ impl Plugin for SimPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(Time::<Fixed>::from_hz(f64::from(TICKS_PER_SECOND)))
             .init_resource::<PendingCommands>()
+            .init_resource::<SimEvents>()
+            .add_systems(First, |mut events: ResMut<SimEvents>| events.0.clear())
             .add_systems(FixedUpdate, step_world);
     }
 }
 
-pub(crate) fn step_world(mut sim: ResMut<Sim>, mut pending: ResMut<PendingCommands>) {
+pub(crate) fn step_world(
+    mut sim: ResMut<Sim>,
+    mut pending: ResMut<PendingCommands>,
+    mut events: ResMut<SimEvents>,
+) {
     let commands = std::mem::take(&mut pending.0);
     sim.world.step(&commands);
+    events.0.extend_from_slice(sim.world.events());
 }
 
 /// The ground height in steps under the map point `(x, y)` in tile units, as the simulation

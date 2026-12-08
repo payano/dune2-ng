@@ -14,9 +14,9 @@
 use std::collections::BTreeMap;
 
 use game_core::{
-    ArmourKind, BuildingId, BuildingKind, BuildingType, Command, Fx, FxVec, HarvesterStats, Item,
-    Job, Map, MapGenParams, Order, PlayerId, Recipe, Rng, Rules, Target, Unit, UnitId, UnitKind,
-    UnitType, WeaponKind, WeaponType, World, mapgen,
+    ArmourKind, BuildingId, BuildingKind, BuildingType, Command, Event, Fx, FxVec, HarvesterStats,
+    Item, Job, Map, MapGenParams, Order, PlayerId, Recipe, Rng, Rules, Target, Unit, UnitId,
+    UnitKind, UnitType, WeaponKind, WeaponType, World, WreckId, mapgen,
 };
 
 /// More ticks than the 1000 the backlog asks for: 100 s of game time.
@@ -38,6 +38,7 @@ const FACTORY: BuildingKind = BuildingKind(3);
 /// every player starts short (production at 60%) until they place a 2×2, which supplies 40.
 /// Combat: light, heavy and structure armour; a quick light `gun` and a slow, long `cannon`;
 /// the fast unit type and the harvester are unarmed. Units chase 3 tiles beyond range.
+/// Wrecks last 15 s and ruins 25 s, well within the run, so some are cleared.
 fn rules() -> Rules {
     let made = |made_at, cost, ticks| {
         Some(Recipe {
@@ -123,6 +124,8 @@ fn rules() -> Rules {
             },
         ],
         chase_range: Fx::from_int(3),
+        wreck_ticks: 300,
+        ruin_ticks: 500,
     }
 }
 
@@ -479,6 +482,7 @@ fn the_script_exercises_the_rules() {
     let (mut queued, mut queue_started, mut harvest_orders, mut unload_orders) = (0, 0, 0, 0);
     let (mut produced, mut shots, mut hits, mut units_lost, mut buildings_lost) = (0, 0, 0, 0, 0);
     let (mut attacks, mut attack_moves, mut guards, mut chasing) = (0, 0, 0, 0);
+    let (mut wrecks_cleared, mut wrecks_left) = (0, 0);
     for player in 0..PLAYERS {
         assert!(world.power(PlayerId(player)).is_short(), "starts short");
     }
@@ -497,6 +501,7 @@ fn the_script_exercises_the_rules() {
         let buildings_before: Vec<(BuildingId, u32)> =
             world.buildings().iter().map(|b| (b.id, b.health)).collect();
         let projectiles_before: Vec<u32> = world.projectiles().iter().map(|p| p.id.0).collect();
+        let wrecks_before: Vec<WreckId> = world.wrecks().iter().map(|w| w.id).collect();
         let tried = commands
             .iter()
             .filter(|c| matches!(c, Command::PlaceBuilding { .. }))
@@ -547,7 +552,45 @@ fn the_script_exercises_the_rules() {
                 }
             }
         }
-        units_lost += before.iter().filter(|u| world.unit(u.id).is_none()).count();
+        let lost: Vec<UnitId> = before
+            .iter()
+            .filter(|u| world.unit(u.id).is_none())
+            .map(|u| u.id)
+            .collect();
+        units_lost += lost.len();
+        // Every loss and nothing else has an event, in id order, units before buildings,
+        // and leaves a wreck.
+        let lost_buildings: Vec<BuildingId> = buildings_before
+            .iter()
+            .filter(|(id, _)| world.building(*id).is_none())
+            .map(|&(id, _)| id)
+            .collect();
+        let (mut unit_events, mut building_events, mut new_wrecks) = (vec![], vec![], vec![]);
+        for event in world.events() {
+            match *event {
+                Event::UnitDestroyed { unit, wreck, .. } => {
+                    assert!(building_events.is_empty(), "units first");
+                    unit_events.push(unit);
+                    new_wrecks.push(wreck.expect("units leave wrecks"));
+                }
+                Event::BuildingDestroyed {
+                    building, wreck, ..
+                } => {
+                    building_events.push(building);
+                    new_wrecks.push(wreck.expect("buildings leave ruins"));
+                }
+            }
+        }
+        assert_eq!(unit_events, lost);
+        assert_eq!(building_events, lost_buildings);
+        wrecks_left += new_wrecks.len();
+        wrecks_cleared += wrecks_before
+            .iter()
+            .filter(|id| world.wrecks().binary_search_by_key(id, |w| &w.id).is_err())
+            .count();
+        let ids: Vec<WreckId> = world.wrecks().iter().map(|w| w.id).collect();
+        assert!(ids.is_sorted(), "wrecks sorted by id");
+        assert!(new_wrecks.iter().all(|id| ids.contains(id)));
         for &(id, health) in &buildings_before {
             match world.building(id) {
                 None => buildings_lost += 1,
@@ -693,6 +736,13 @@ fn the_script_exercises_the_rules() {
     assert!(hits > shots / 2, "{hits} hits");
     assert!(units_lost > 20, "{units_lost} units destroyed");
     assert!(buildings_lost > 0, "no building destroyed");
+    assert_eq!(wrecks_left, units_lost + buildings_lost);
+    assert!(wrecks_cleared > 10, "{wrecks_cleared} wrecks cleared");
+    assert!(
+        world.wrecks().len() < wrecks_left,
+        "{} wrecks remain",
+        world.wrecks().len()
+    );
     assert!(attacks > 10, "{attacks} attack orders started");
     assert!(attack_moves > 5, "{attack_moves} attack-moves started");
     assert!(guards > 10, "{guards} guards started");
@@ -776,8 +826,8 @@ fn checksum_trace_matches_frozen_value() {
     assert_eq!(trace.len(), TICKS);
     assert_eq!(
         trace.last().copied(),
-        Some(0x7eb2_eca4_4b3f_a708),
+        Some(0xd648_fa14_abd8_b71f),
         "final checksum"
     );
-    assert_eq!(fold(&trace), 0xd275_5c05_1605_8aff, "trace");
+    assert_eq!(fold(&trace), 0x7aea_7a18_c784_f3c1, "trace");
 }

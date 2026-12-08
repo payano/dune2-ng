@@ -1,10 +1,12 @@
-// Armour and weapon types. Loaded by the `game-data` crate together with units.ron and
-// buildings.ron, which name them; the order is the kind id.
+// Armour and weapon types, and how long wrecks last. Loaded by the `game-data` crate together
+// with units.ron and buildings.ron, which name the types; the order is the kind id.
 //
 // Fractional numbers are decimal strings ("2.5"), never bare RON floats (see units.ron).
 //
 //   chase_range: how far beyond its weapon's range a unit on an attack-move or guard order goes
 //                after an enemy, in tiles.
+//   wreck_time:  seconds the wreck of a destroyed unit stays on the map ("0" for none).
+//   ruin_time:   seconds the ruin of a destroyed building stays on the map ("0" for none).
 //   armours:     armour type names. Units and buildings name one in `armour`.
 //   weapons:
 //     name:             identifier units name in `weapon`.
@@ -16,6 +18,8 @@
 //     versus:           percent of `damage` dealt to each armour type; types left out take 100.
 (
     chase_range: "4",
+    wreck_time: "60",
+    ruin_time: "120",
     armours: ["light", "heavy", "structure"],
     weapons: [
         (

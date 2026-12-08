@@ -5,7 +5,7 @@
 //! Every unit and building has hit points ([`Unit::health`], [`Building::health`]), starting
 //! at its type's, and an armour type. A hit takes the weapon's damage times its percentage
 //! against that armour ([`WeaponType::damage_to`]); at zero the unit or building is
-//! destroyed: removed at the end of the tick, and a building's tiles become passable again.
+//! destroyed at the end of the tick (see [`destruction`](crate::destruction)).
 //!
 //! # Weapons
 //! An armed unit ([`UnitType::weapon`](crate::UnitType::weapon)) fires at its *aim*
@@ -342,23 +342,6 @@ impl World {
         };
         if let Some((health, armour)) = health {
             *health = health.saturating_sub(weapon.damage_to(armour));
-        }
-    }
-
-    /// Removes the units and buildings with no health left, unblocking the buildings' tiles
-    /// and refreshing the pathfinder if any went (its search in progress restarts).
-    pub(crate) fn remove_dead(&mut self) {
-        self.units.retain(|u| u.health > 0);
-        let mut gone = false;
-        for b in self.buildings.iter().filter(|b| b.health == 0) {
-            for (x, y) in Footprint::new(b.origin, b.size).tiles() {
-                self.map.set_blocked(x, y, false);
-            }
-            gone = true;
-        }
-        if gone {
-            self.buildings.retain(|b| b.health > 0);
-            self.pathfinder.refresh(&self.map);
         }
     }
 }

@@ -155,6 +155,11 @@ pub struct Rules {
     /// How far beyond its weapon's range a unit on an attack-move or guard order goes after
     /// an enemy, in tiles (see [`combat`](crate::combat)). `0..=`[`Rules::MAX_RANGE`].
     pub chase_range: Fx,
+    /// Ticks the wreck of a destroyed unit stays on the map; `0` leaves none (see
+    /// [`destruction`](crate::destruction)).
+    pub wreck_ticks: u32,
+    /// Ticks the ruin of a destroyed building stays on the map; `0` leaves none.
+    pub ruin_ticks: u32,
 }
 
 /// Why a [`Rules`] table is unusable.
@@ -449,7 +454,7 @@ impl Rules {
     /// (`u16`); then `build_distance` (`i32`) and `low_power_min_speed` (`u32`); the armour
     /// count (`u64`) and each name; the weapon count (`u64`), then per weapon its name, damage
     /// (`u32`), range, reload (`u32`), projectile speed, the versus count (`u64`) and each
-    /// percentage (`u32`); then `chase_range`. A recipe is `u8` `0`
+    /// percentage (`u32`); then `chase_range`, `wreck_ticks` and `ruin_ticks` (`u32`). A recipe is `u8` `0`
     /// for none, or `1` followed by `made_at` (`u16`), cost and ticks (`u32`).
     #[must_use]
     pub fn hash(&self) -> u64 {
@@ -508,6 +513,8 @@ impl Rules {
             }
         }
         hash.fx(self.chase_range);
+        hash.u32(self.wreck_ticks);
+        hash.u32(self.ruin_ticks);
         hash.finish()
     }
 }
@@ -637,6 +644,8 @@ pub(crate) mod tests {
                 versus: vec![100, 50],
             }],
             chase_range: Fx::from_int(2),
+            wreck_ticks: 100,
+            ruin_ticks: 200,
         }
     }
 
@@ -768,7 +777,7 @@ pub(crate) mod tests {
     fn every_value_changes_the_hash() {
         let base = rules().hash();
         assert_eq!(base, rules().hash());
-        let changes: [fn(&mut Rules); 32] = [
+        let changes: [fn(&mut Rules); 34] = [
             |r| r.units[0].health += 1,
             |r| r.units[0].armour = ArmourKind(1),
             |r| r.units[0].weapon = None,
@@ -802,6 +811,8 @@ pub(crate) mod tests {
                 r.buildings.pop();
             },
             |r| r.chase_range += Fx::EPSILON,
+            |r| r.wreck_ticks += 1,
+            |r| r.ruin_ticks += 1,
             |r| r.weapons.clear(),
         ];
         for change in changes {

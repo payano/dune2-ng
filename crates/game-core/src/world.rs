@@ -8,6 +8,7 @@ use crate::building::{self, Building, BuildingId, PlaceError};
 use crate::combat::{self, Projectile, Target};
 use crate::command::{Command, Order};
 use crate::crowd::{self, Grid};
+use crate::destruction::{Event, Wreck, Wrecked};
 use crate::economy::{self, Harvest, Job};
 use crate::fx::{Fx, FxVec};
 use crate::map::Map;
@@ -118,6 +119,11 @@ pub struct World {
     /// Shots in flight, sorted by id; ids increase monotonically.
     pub(crate) projectiles: Vec<Projectile>,
     pub(crate) next_projectile_id: u32,
+    /// Remains of destroyed units and buildings, sorted by id; ids increase monotonically.
+    pub(crate) wrecks: Vec<Wreck>,
+    pub(crate) next_wreck_id: u32,
+    /// What happened during the last step (see [`destruction`](crate::destruction)); output, not state.
+    pub(crate) events: Vec<Event>,
 }
 
 impl World {
@@ -148,6 +154,9 @@ impl World {
             grid: Grid::default(),
             projectiles: Vec::new(),
             next_projectile_id: 0,
+            wrecks: Vec::new(),
+            next_wreck_id: 0,
+            events: Vec::new(),
         }
     }
 
@@ -479,6 +488,7 @@ impl World {
     /// diagonal step is impassable, so units never clip a mountain's corner or squeeze
     /// between diagonally touching mountains.
     pub fn step(&mut self, commands: &[Command]) {
+        self.events.clear();
         for unit in &mut self.units {
             unit.prev_pos = unit.pos;
         }
@@ -553,6 +563,12 @@ impl World {
     /// 8. The next projectile id (`u32`), the projectile count (`u64`), then every projectile
     ///    in id order: id (`u32`), owner (`u8`), weapon (`u16`), `pos` and `prev_pos`, target
     ///    and aim point.
+    /// 9. The next wreck id (`u32`), the wreck count (`u64`), then every wreck in id order:
+    ///    id (`u32`), owner (`u8`), what it was (`u8` `0` and the unit kind (`u16`), or `1`,
+    ///    the building kind (`u16`), origin x and y and width and height (`i32`)), `pos`
+    ///    (x then y) and the tick it expires (`u64`).
+    ///
+    /// The last step's [`World::events`] are output, not state, and are not included.
     ///
     /// New state must be added here, which intentionally changes every checksum.
     #[must_use]
@@ -602,6 +618,11 @@ impl World {
         hash.u64(self.projectiles.len() as u64);
         for projectile in &self.projectiles {
             hash_projectile(&mut hash, projectile);
+        }
+        hash.u32(self.next_wreck_id);
+        hash.u64(self.wrecks.len() as u64);
+        for wreck in &self.wrecks {
+            hash_wreck(&mut hash, wreck);
         }
         hash.finish()
     }
@@ -1448,6 +1469,27 @@ fn hash_target(hash: &mut Fnv1a, target: Target) {
 }
 
 /// Feeds `projectile` into `hash` (see [`World::checksum`]).
+fn hash_wreck(hash: &mut Fnv1a, w: &Wreck) {
+    hash.u32(w.id.0);
+    hash.u8(w.owner.0);
+    match w.of {
+        Wrecked::Unit(kind) => {
+            hash.u8(0);
+            hash.u16(kind.0);
+        }
+        Wrecked::Building { kind, origin, size } => {
+            hash.u8(1);
+            hash.u16(kind.0);
+            hash.i32(origin.0);
+            hash.i32(origin.1);
+            hash.i32(size.0);
+            hash.i32(size.1);
+        }
+    }
+    hash.fx_vec(w.pos);
+    hash.u64(w.expires);
+}
+
 fn hash_projectile(hash: &mut Fnv1a, p: &Projectile) {
     hash.u32(p.id.0);
     hash.u8(p.owner.0);
@@ -2313,6 +2355,15 @@ mod tests {
             .expect("rock");
         world.step(&[move_to(&[mover], centre(0, 1))]);
         world.step(&[]);
+        // A wreck, as if a unit had been destroyed (none is in two steps of this setup).
+        world.wrecks.push(Wreck {
+            id: crate::destruction::WreckId(0),
+            owner: PlayerId(1),
+            of: Wrecked::Unit(UnitKind(1)),
+            pos: centre(1, 1),
+            expires: 90,
+        });
+        world.next_wreck_id = 1;
         world
     }
 
@@ -2382,7 +2433,17 @@ mod tests {
             }
         );
         assert_eq!(world.buildings()[0].health, 500);
-        assert_eq!(world.checksum(), 0x4a07_f901_f24c_f21a);
+        assert_eq!(
+            world.wrecks(),
+            [Wreck {
+                id: crate::destruction::WreckId(0),
+                owner: PlayerId(1),
+                of: Wrecked::Unit(UnitKind(1)),
+                pos: raw_vec(TILE + half, TILE + half),
+                expires: 90,
+            }]
+        );
+        assert_eq!(world.checksum(), 0xee1b_ca0d_cc45_9863);
     }
 
     /// Half a tile in raw units.
@@ -2399,7 +2460,7 @@ mod tests {
     fn checksum_changes_when_any_piece_of_state_changes() {
         type Mutation = (&'static str, fn(&mut World));
         let base = small_scenario();
-        let mutations: [Mutation; 85] = [
+        let mutations: [Mutation; 93] = [
             ("health", |w| w.units[0].health -= 1),
             ("cooldown", |w| w.units[0].cooldown += 1),
             ("aim cleared", |w| w.units[0].aim = None),
@@ -2422,6 +2483,26 @@ mod tests {
                 w.units[0].order = Some(Order::Guard(raw_vec(half(), TILE + half())));
             }),
             ("building health", |w| w.buildings[0].health -= 1),
+            ("next wreck id", |w| w.next_wreck_id += 1),
+            ("wreck count", |w| {
+                w.wrecks.clear();
+            }),
+            ("wreck id", |w| {
+                w.wrecks[0].id = crate::destruction::WreckId(1)
+            }),
+            ("wreck owner", |w| w.wrecks[0].owner = PlayerId(0)),
+            ("wreck kind", |w| {
+                w.wrecks[0].of = Wrecked::Unit(UnitKind(0))
+            }),
+            ("wreck of building", |w| {
+                w.wrecks[0].of = Wrecked::Building {
+                    kind: BuildingKind(1),
+                    origin: (0, 0),
+                    size: (1, 1),
+                };
+            }),
+            ("wreck pos", |w| w.wrecks[0].pos.y += Fx::EPSILON),
+            ("wreck expires", |w| w.wrecks[0].expires += 1),
             ("next projectile id", |w| w.next_projectile_id += 1),
             ("projectile count", |w| {
                 w.projectiles.pop();

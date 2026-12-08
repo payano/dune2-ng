@@ -177,8 +177,11 @@ pub fn build(mode: Mode, rules: game_core::Rules) -> Result<App, String> {
             rally: Some(game_core::FxVec::tile_center(x, y)),
         }]);
     }
+    let mut start_events = Vec::new();
     for _ in 0..view.ticks.unwrap_or(0) {
         world.step(&[]);
+        let tick = world.tick() - 1;
+        start_events.extend(world.events().iter().map(|e| (tick, e.clone())));
     }
     app.add_plugins((SimPlugin, SpeedPlugin, UnitsPlugin, SelectionPlugin))
         .add_plugins((
@@ -189,7 +192,9 @@ pub fn build(mode: Mode, rules: game_core::Rules) -> Result<App, String> {
             OrdersPlugin,
             GroupsPlugin,
             crate::combat_view::CombatViewPlugin,
+            crate::wrecks::WrecksPlugin,
         ))
+        .insert_resource(crate::wrecks::StartEvents(start_events))
         .insert_resource(Sim::new(world, START_SEED))
         .insert_resource(roster)
         .insert_resource(StartView(view))

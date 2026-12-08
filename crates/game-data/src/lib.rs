@@ -136,6 +136,11 @@ pub struct WeaponsFile {
     /// How far beyond its weapon's range a unit on an attack-move or guard order chases an
     /// enemy, in tiles.
     pub chase_range: Decimal,
+    /// Seconds the wreck of a destroyed unit stays, at 1× game speed; rounded down to whole
+    /// ticks, `"0"` for none.
+    pub wreck_time: Decimal,
+    /// Seconds the ruin of a destroyed building stays, like `wreck_time`.
+    pub ruin_time: Decimal,
     /// Armour type names.
     pub armours: Vec<String>,
     pub weapons: Vec<WeaponDef>,
@@ -254,12 +259,22 @@ pub fn parse_buildings(text: &str) -> Result<BuildingsFile, DataError> {
     })
 }
 
+/// Seconds at 1× game speed as whole ticks, rounded down, zero allowed; `None` if negative
+/// or out of range.
+fn lifetime_ticks(seconds: Decimal) -> Option<u32> {
+    let (units, scale) = seconds.parts();
+    units
+        .checked_mul(i64::from(TICKS_PER_SECOND))
+        .map(|t| t / 10i64.pow(scale))
+        .and_then(|t| u32::try_from(t).ok())
+}
+
 /// Converts parsed files into the simulation's rule tables and validates them.
 ///
 /// Speeds (of units and projectiles) go from tiles per second to tiles per tick
 /// (÷ [`TICKS_PER_SECOND`]), rounded toward zero to a raw fixed-point unit
-/// ([`Decimal::to_fx_per`]). Production and reload times go from seconds to ticks, rounded
-/// down; `at`, `armour` and `weapon` names, and the armour names in `versus`, are looked up
+/// ([`Decimal::to_fx_per`]). Production, reload, wreck and ruin times go from seconds to
+/// ticks, rounded down; `at`, `armour` and `weapon` names, and the armour names in `versus`, are looked up
 /// in their tables.
 ///
 /// # Errors
@@ -400,11 +415,21 @@ pub fn to_rules(
                 file: WEAPONS_FILE.into(),
                 message: format!("chase_range {} out of range", weapons.chase_range),
             })?,
+        wreck_ticks: lifetime(WEAPONS_FILE, "wreck_time", weapons.wreck_time)?,
+        ruin_ticks: lifetime(WEAPONS_FILE, "ruin_time", weapons.ruin_time)?,
     };
     rules
         .validate()
         .map_err(|error| DataError::Rules { error })?;
     Ok(rules)
+}
+
+/// `seconds` as ticks ([`lifetime_ticks`]), or an error naming `field` of `file`.
+fn lifetime(file: &str, field: &str, seconds: Decimal) -> Result<u32, DataError> {
+    lifetime_ticks(seconds).ok_or_else(|| DataError::Value {
+        file: file.into(),
+        message: format!("{field} {seconds} out of range"),
+    })
 }
 
 /// Parses the three files' text and converts them ([`to_rules`]).
@@ -471,7 +496,7 @@ mod tests {
     use game_core::{ArmourKind, BuildingKind, Fx, UnitKind, WeaponKind};
 
     /// A minimal `weapons.ron` for the inline examples: armour `a`, weapon `w`.
-    const WEAPONS: &str = r#"(chase_range: "2", armours: ["a"], weapons: [(name: "w",
+    const WEAPONS: &str = r#"(chase_range: "2", wreck_time: "1.5", ruin_time: "0", armours: ["a"], weapons: [(name: "w",
         damage: 5, range: "3", reload: "1", projectile_speed: "10")])"#;
 
     fn shipped_dir() -> PathBuf {
@@ -724,6 +749,10 @@ mod tests {
         assert_eq!((gun.projectile_speed, gun.reload), (Fx::HALF, 20));
         assert_eq!(gun.versus, [100], "left out: full damage");
         assert_eq!(rules.chase_range, Fx::from_int(2));
+        assert_eq!((rules.wreck_ticks, rules.ruin_ticks), (30, 0));
+        let negative = WEAPONS.replace(r#"ruin_time: "0""#, r#"ruin_time: "-1""#);
+        let error = rules_from_str(&ok, buildings, &negative).unwrap_err();
+        assert!(error.to_string().contains("ruin_time"), "{error}");
         // Unknown names.
         let error = rules_from_str(&unit(r#"armour: "z""#), buildings, WEAPONS).unwrap_err();
         assert!(error.to_string().contains("unknown armour `z`"), "{error}");
