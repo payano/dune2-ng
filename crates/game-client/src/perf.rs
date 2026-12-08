@@ -95,7 +95,7 @@ fn spawn(mut commands: Commands) {
         BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.55)),
         Node {
             position_type: PositionType::Absolute,
-            top: px(8.0),
+            top: px(crate::hud::style::TOP_BAR_HEIGHT + 8.0),
             left: px(10.0),
             padding: UiRect::axes(px(8.0), px(4.0)),
             ..default()

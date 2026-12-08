@@ -1,10 +1,9 @@
 //! Production panel (M2-07): the local player's queues, until the heads-up interface (M2-09)
 //! replaces it.
 //!
-//! A column in the bottom-right corner: the credits and power, then one section per producer
-//! building of the local player (construction yard, factory), each with a button per item it
-//! makes. The power line shows supplied / used, in a warning colour with the production speed
-//! when the player is short (M2-08). A button shows the item's name, cost and state: how many
+//! The heads-up interface's bottom-right panel (`hud/`; credits and power are in its top bar):
+//! one section per producer building of the local player (construction yard, factory), each
+//! with a button per item it makes. A button shows the item's name, cost and state: how many
 //! are queued, the progress of the one in production (also as a bar), *waiting for money*,
 //! *low power*, or *ready* for a building that waits to be placed; an idle building's button
 //! shows the power it supplies or uses.
@@ -16,14 +15,15 @@
 //!   producer's rally point ([`Command::SetRally`]); right click (or Esc) while choosing
 //!   cancels, right click on the button clears the point. Rally points show as flags.
 //!
-//! Clicks on the panel never reach the map: the panel's input runs before placement and
-//! selection and consumes the mouse buttons while the cursor is over it.
+//! Clicks on the panel never reach the map: it is a [`HudBlock`], and its input runs in
+//! [`HudPanels`], before the interface consumes the clicks.
 
 use bevy::light::NotShadowCaster;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use game_core::{BuildingId, Command, Item, PlayerId, Power, Production, Rules, World};
+use game_core::{BuildingId, Command, Item, PlayerId, Production, Rules, World};
 
+use crate::hud::{HudBlock, HudInput, HudPanels};
 use crate::picking::{PickingSet, Pointer};
 use crate::placement::{Placement, PlacementInput};
 use crate::scenario::LOCAL_PLAYER;
@@ -38,7 +38,6 @@ const BUTTON_ACTIVE: Color = Color::srgba(0.45, 0.38, 0.12, 0.95);
 const BAR: Color = Color::srgb(0.4, 0.85, 1.0);
 const TEXT: Color = Color::srgb(0.92, 0.92, 0.9);
 const DIM: Color = Color::srgb(0.65, 0.65, 0.62);
-const WARN: Color = Color::srgb(1.0, 0.62, 0.2);
 const FLAG: Color = Color::srgb(0.95, 0.85, 0.2);
 const BUTTON_WIDTH: f32 = 132.0;
 /// Item buttons per row.
@@ -57,10 +56,10 @@ impl Plugin for BuildPanelPlugin {
                 (
                     (sync_sections, panel_input)
                         .chain()
-                        .after(PickingSet)
-                        .before(PlacementInput),
+                        .in_set(HudInput)
+                        .in_set(HudPanels),
                     rally_input.in_set(PlacementInput).after(PickingSet),
-                    (refresh_header, refresh_buttons, draw_flags).after(PlacementInput),
+                    (refresh_buttons, draw_flags).after(PlacementInput),
                 ),
             );
     }
@@ -78,14 +77,6 @@ pub fn is_choosing_rally(mode: Option<Res<RallyMode>>) -> bool {
 /// The panel's root node.
 #[derive(Component)]
 struct PanelRoot;
-
-/// The credits line.
-#[derive(Component)]
-struct CreditsText;
-
-/// The power line.
-#[derive(Component)]
-struct PowerText;
 
 /// Holds the producer sections; rebuilt when the producers or what they make change.
 #[derive(Component)]
@@ -139,20 +130,6 @@ pub fn item_name(rules: &Rules, item: Item) -> String {
         Item::Building(kind) => rules.building(kind).map(|t| t.name.as_str()),
     };
     display_name(name.unwrap_or("?"))
-}
-
-/// The power line for `power`, and whether it is a warning: production speed (in percent,
-/// rounded down) is shown while short, with `min_speed` the rules' floor.
-pub fn power_line(power: Power, min_speed: u32) -> (String, bool) {
-    let base = format!("Power {} / {}", power.supplied, power.used);
-    if !power.is_short() {
-        return (base, false);
-    }
-    let (num, den) = power.speed(min_speed);
-    (
-        format!("{base}  LOW: production {}%", num * 100 / den),
-        true,
-    )
 }
 
 /// What an idle building's button says about its power: `+100 power`, `-30 power`, or nothing.
@@ -297,7 +274,7 @@ fn spawn_panel(mut commands: Commands) {
     commands.spawn((
         Name::new("production panel"),
         PanelRoot,
-        Hovered::default(),
+        HudBlock,
         Node {
             position_type: PositionType::Absolute,
             right: px(10.0),
@@ -308,34 +285,14 @@ fn spawn_panel(mut commands: Commands) {
             ..default()
         },
         BackgroundColor(PANEL_BG),
-        children![
-            (
-                CreditsText,
-                Text::new("Credits"),
-                TextFont {
-                    font_size: FontSize::Px(17.0),
-                    ..default()
-                },
-                TextColor(TEXT),
-            ),
-            (
-                PowerText,
-                Text::new("Power"),
-                TextFont {
-                    font_size: FontSize::Px(14.0),
-                    ..default()
-                },
-                TextColor(TEXT),
-            ),
-            (
-                Sections,
-                Node {
-                    flex_direction: FlexDirection::Column,
-                    row_gap: px(8.0),
-                    ..default()
-                },
-            ),
-        ],
+        children![(
+            Sections,
+            Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: px(8.0),
+                ..default()
+            },
+        ),],
     ));
 }
 
@@ -601,26 +558,6 @@ fn rally_input(
     }
 }
 
-/// The credits and power lines, from the world each frame.
-fn refresh_header(
-    sim: Res<Sim>,
-    mut credits: Single<&mut Text, (With<CreditsText>, Without<PowerText>)>,
-    mut power_text: Single<(&mut Text, &mut TextColor), With<PowerText>>,
-) {
-    let world = sim.world();
-    let line = format!("Credits {}", world.credits(LOCAL_PLAYER));
-    if credits.0 != line {
-        credits.0 = line;
-    }
-    let power = world.power(LOCAL_PLAYER);
-    let (line, warn) = power_line(power, world.rules().low_power_min_speed);
-    let (text, colour) = &mut *power_text;
-    if text.0 != line {
-        text.0 = line;
-    }
-    colour.set_if_neq(TextColor(if warn { WARN } else { TEXT }));
-}
-
 /// Texts, bars and colours of the buttons, from the world each frame.
 fn refresh_buttons(
     sim: Res<Sim>,
@@ -768,7 +705,7 @@ fn draw_flags(
 
 #[cfg(test)]
 mod tests {
-    use game_core::{BuildingKind, Map, Terrain, UnitKind};
+    use game_core::{BuildingKind, Map, Power, Terrain, UnitKind};
 
     use super::*;
 
@@ -869,26 +806,19 @@ mod tests {
     }
 
     #[test]
-    fn the_power_line_warns_when_short() {
-        let power = |supplied, used| Power { supplied, used };
-        assert_eq!(
-            power_line(power(20, 20), 25),
-            ("Power 20 / 20".into(), false)
-        );
-        assert_eq!(
-            power_line(power(20, 50), 25),
-            ("Power 20 / 50  LOW: production 40%".into(), true)
-        );
-        assert_eq!(
-            power_line(power(0, 50), 25),
-            ("Power 0 / 50  LOW: production 25%".into(), true)
-        );
+    fn idle_buildings_show_their_power() {
         let world = world();
         let rules = world.rules();
         let kind = |name| Item::Building(rules.building_kind(name).unwrap());
         assert_eq!(power_note(rules, kind("power_plant")), "+100 power");
         assert_eq!(power_note(rules, kind("factory")), "-30 power");
         assert_eq!(power_note(rules, Item::Unit(UnitKind(0))), "");
-        assert_eq!(world.power(LOCAL_PLAYER), power(20, 0));
+        assert_eq!(
+            world.power(LOCAL_PLAYER),
+            Power {
+                supplied: 20,
+                used: 0
+            }
+        );
     }
 }

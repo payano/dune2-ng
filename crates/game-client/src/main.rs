@@ -12,6 +12,7 @@ mod buildings;
 mod camera;
 mod diag;
 mod display;
+mod hud;
 mod models;
 mod noise;
 mod perf;
@@ -38,7 +39,7 @@ const EXIT_DATA: u8 = 65;
 /// plugins and window it gets, and what the world is made of.
 fn main() -> ExitCode {
     let mode = match args::parse(std::env::args_os().skip(1)) {
-        Ok(args::Command::Run(mode)) => mode,
+        Ok(args::Command::Run(mode)) => *mode,
         Ok(args::Command::Help) => {
             print!("{}", args::usage());
             return ExitCode::SUCCESS;

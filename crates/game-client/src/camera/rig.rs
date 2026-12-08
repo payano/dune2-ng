@@ -190,10 +190,6 @@ impl Rig {
     }
 
     /// Jumps straight to the target (a cut).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "for cutscene scripts, which come later")
-    )]
     pub fn snap(&mut self) {
         self.current = self.target;
     }

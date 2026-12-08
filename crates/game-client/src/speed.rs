@@ -65,10 +65,11 @@ impl GameSpeed {
         }
     }
 
-    /// For the overlay: `1×`, `0.75×`, `8× paused`.
+    /// For the overlay and the top bar: `1x`, `0.75x`, `8x paused` (a plain x: the default
+    /// font has no ×).
     pub fn label(self) -> String {
         let paused = if self.paused { " paused" } else { "" };
-        format!("{}×{paused}", self.factor())
+        format!("{}x{paused}", self.factor())
     }
 }
 
@@ -165,13 +166,13 @@ mod tests {
     #[test]
     fn labels() {
         let speed = GameSpeed::default();
-        assert_eq!(speed.label(), "1×");
-        assert_eq!(speed.slower().label(), "0.75×");
+        assert_eq!(speed.label(), "1x");
+        assert_eq!(speed.slower().label(), "0.75x");
         let fast = GameSpeed {
             paused: true,
             ..speed.faster().faster()
         };
-        assert_eq!(fast.label(), "2× paused");
+        assert_eq!(fast.label(), "2x paused");
     }
 
     /// Ticks run after `frames` frames of 10 ms real time at `speed`.

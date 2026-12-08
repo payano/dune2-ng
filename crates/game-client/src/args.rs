@@ -18,7 +18,8 @@ pub const DEFAULT_SCREENSHOT_FRAMES: u32 = 10;
 /// What the command line asks for.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
-    Run(Mode),
+    /// Boxed: a [`View`] is much larger than nothing at all.
+    Run(Box<Mode>),
     Help,
 }
 
@@ -66,6 +67,8 @@ pub struct View {
     pub produce: Option<Vec<String>>,
     /// Screenshot mode only: the rally point (a tile) of player 0's first producer.
     pub rally: Option<(i32, i32)>,
+    /// Screenshot mode only: a ping (one that does not fade) on this tile.
+    pub ping: Option<(i32, i32)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,6 +95,8 @@ pub enum ArgError {
     ProduceWithoutScreenshot,
     InvalidRally(String),
     RallyWithoutScreenshot,
+    InvalidPing(String),
+    PingWithoutScreenshot,
 }
 
 impl fmt::Display for ArgError {
@@ -162,6 +167,10 @@ impl fmt::Display for ArgError {
                 write!(f, "--rally must be two integers like 40,12, got '{value}'")
             }
             Self::RallyWithoutScreenshot => write!(f, "--rally only applies to --screenshot"),
+            Self::InvalidPing(value) => {
+                write!(f, "--ping must be two integers like 40,12, got '{value}'")
+            }
+            Self::PingWithoutScreenshot => write!(f, "--ping only applies to --screenshot"),
         }
     }
 }
@@ -203,12 +212,19 @@ Options:
                         the start, before --ticks run
   --rally <X,Y>         With --screenshot: set the rally point of player 0's first producer
                         to tile X,Y at the start
+  --ping <X,Y>          With --screenshot: show a ping on tile X,Y (it does not fade)
   -h, --help            Show this help
 
 Keys:
   Left click            Select a unit (Shift: add or remove it); on the ground: select none
   Left drag             Select the units in the box (Shift: add them)
   Right click           Move the selected units there, in formation
+  Ctrl+left click, G    Ping the ground there (also Ctrl+click on the minimap)
+  Space                 Move the camera to the latest ping
+  Minimap               Bottom left. Left click or drag: look there. Right click: move the
+                        selected units there
+  Selection panel       Bottom centre, with units selected. Left click on a type: keep only
+                        that type; Shift+click: drop it
   Production panel      Bottom right. Left click: queue one more, or place a READY building
                         (the preview follows the cursor, green: allowed, red: not; left
                         click builds, right click or Esc stops placing). Right click: cancel
@@ -323,6 +339,13 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
                     .map_err(|_| ArgError::InvalidRally(raw.to_string_lossy().into_owned()))?;
                 set_once(&mut view.rally, tile, FLAG)?;
             }
+            Some("--ping") => {
+                const FLAG: &str = "--ping";
+                let raw = value(&mut args, FLAG)?;
+                let tile = parse_center(raw.clone())
+                    .map_err(|_| ArgError::InvalidPing(raw.to_string_lossy().into_owned()))?;
+                set_once(&mut view.ping, tile, FLAG)?;
+            }
             _ => return Err(ArgError::Unknown(arg.to_string_lossy().into_owned())),
         }
     }
@@ -348,6 +371,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
     if view.rally.is_some() && screenshot.is_none() {
         return Err(ArgError::RallyWithoutScreenshot);
     }
+    if view.ping.is_some() && screenshot.is_none() {
+        return Err(ArgError::PingWithoutScreenshot);
+    }
     let mode = match (screenshot, frames) {
         (None, None) if bench => Mode::Bench {
             fullscreen: !windowed,
@@ -364,7 +390,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
             view,
         },
     };
-    Ok(Command::Run(mode))
+    Ok(Command::Run(Box::new(mode)))
 }
 
 /// Takes the value that follows `flag`. An empty value or another option counts as missing,
@@ -491,7 +517,7 @@ mod tests {
 
     fn run(args: &[&str]) -> Mode {
         match parse_strs(args) {
-            Ok(Command::Run(mode)) => mode,
+            Ok(Command::Run(mode)) => *mode,
             other => panic!("expected Run for {args:?}, got {other:?}"),
         }
     }
@@ -624,11 +650,11 @@ mod tests {
         let args = [OsString::from("--screenshot"), path.clone()];
         assert_eq!(
             parse(args),
-            Ok(Command::Run(Mode::Screenshot {
+            Ok(Command::Run(Box::new(Mode::Screenshot {
                 path: PathBuf::from(path),
                 frames: DEFAULT_SCREENSHOT_FRAMES,
                 view: View::default(),
-            }))
+            })))
         );
     }
 
@@ -664,6 +690,7 @@ mod tests {
             ticks: None,
             produce: None,
             rally: None,
+            ping: None,
         };
         assert_eq!(
             run(&["--zoom", "12.5", "--center", "40,-3"]),
@@ -869,6 +896,22 @@ mod tests {
         assert_eq!(
             parse_strs(&["--rally", "1,2"]),
             Err(ArgError::RallyWithoutScreenshot)
+        );
+    }
+
+    #[test]
+    fn ping_is_a_tile() {
+        let Mode::Screenshot { view, .. } = run(&["--screenshot", "a.png", "--ping", "7,9"]) else {
+            panic!("screenshot mode");
+        };
+        assert_eq!(view.ping, Some((7, 9)));
+        assert_eq!(
+            parse_strs(&["--screenshot", "a.png", "--ping", "x"]),
+            Err(ArgError::InvalidPing("x".into()))
+        );
+        assert_eq!(
+            parse_strs(&["--ping", "1,2"]),
+            Err(ArgError::PingWithoutScreenshot)
         );
     }
 

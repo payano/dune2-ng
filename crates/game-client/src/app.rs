@@ -15,6 +15,8 @@ use crate::buildings::BuildingsPlugin;
 use crate::camera::{self, DEFAULT_DISTANCE, MAX_DISTANCE, MapView};
 use crate::diag::{DiagPlugin, Toggles};
 use crate::display;
+use crate::hud::HudPlugin;
+use crate::hud::pings::ScreenPing;
 use crate::models::ModelsPlugin;
 use crate::perf::PerfOverlayPlugin;
 use crate::picking::{PickingPlugin, ScreenPick};
@@ -94,6 +96,9 @@ pub fn build(mode: Mode, rules: game_core::Rules) -> Result<App, String> {
     if let Some([x0, y0, x1, y1]) = view.select {
         app.insert_resource(ScreenSelect(Rect::new(x0, y0, x1, y1)));
     }
+    if let Some((x, y)) = view.ping {
+        app.insert_resource(ScreenPing(Vec2::new(x as f32 + 0.5, y as f32 + 0.5)));
+    }
     if let Some((name, origin)) = &view.ghost {
         let kind = rules
             .building_kind(name)
@@ -136,7 +141,12 @@ pub fn build(mode: Mode, rules: game_core::Rules) -> Result<App, String> {
         world.step(&[]);
     }
     app.add_plugins((SimPlugin, SpeedPlugin, UnitsPlugin, SelectionPlugin))
-        .add_plugins((BuildingsPlugin, PlacementPlugin, BuildPanelPlugin))
+        .add_plugins((
+            BuildingsPlugin,
+            PlacementPlugin,
+            BuildPanelPlugin,
+            HudPlugin,
+        ))
         .insert_resource(Sim::new(world, START_SEED))
         .insert_resource(roster)
         .insert_resource(StartView(view))

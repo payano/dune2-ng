@@ -65,7 +65,8 @@ impl Plugin for SelectionPlugin {
                 )
                     .chain()
                     .after(UnitsSet)
-                    .after(crate::picking::PickingSet),
+                    .after(crate::picking::PickingSet)
+                    .after(crate::hud::HudInput),
             );
     }
 }

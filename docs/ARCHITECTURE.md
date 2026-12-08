@@ -115,15 +115,24 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   issues `Command::PlaceBuilding`, right click or Esc stops placing (the building stays ready). Runs in
   `PlacementInput` before selection and Esc-quits and consumes the buttons it uses. `ScreenGhost` (`--ghost`) for
   screenshots.
-- `build_panel.rs`: `BuildPanelPlugin` (M2-07), the production panel until the heads-up interface (M2-09): bottom
-  right, the local player's credits, power (supplied / used; amber with the production speed when short, M2-08)
-  and one section per producer (rebuilt when the producers change) with a button per item: name, cost, queued
-  count, progress (text and bar), "no credits", "low power", READY; an idle building shows its power. Left click queues
-  (`Command::Queue`) or, on a ready building, starts placing; right click cancels (`Command::Cancel`); Rally,
-  then a ground click, sets the rally point (`Command::SetRally`, right click on Rally clears it); flags mark
-  rally points. Hover comes from Bevy's UI picking (`Hovered`); its input runs before `PlacementInput` and
-  consumes the mouse buttons while the cursor is over the panel. `--produce` and `--rally` set up production
-  for screenshots (`scenario::produce_orders`).
+- `hud/`: `HudPlugin` (M2-09), the heads-up interface. `top_bar.rs`: credits, a power meter (use against
+  supply: green, amber past 80%, red and "LOW POWER: production N%" when short), game speed and game time.
+  `minimap.rs`: bottom left, drawn on the CPU into an image (terrain shaded by height, rebuilt with the ore
+  every second; buildings, units in team colours, selected units white, pings and the camera's ground
+  footprint at 15 Hz); left click/drag moves the camera (snaps), right click orders the selection there,
+  Ctrl+click pings. `selection_panel.rs`: bottom centre, one unit's details (harvester load bar and job) or
+  per-type buttons (click keeps that type, Shift+click drops it). `pings.rs`: Ctrl+click on the ground or G
+  pings, Space jumps the camera to the latest; a pool of fading ground rings; `--ping` pins one for
+  screenshots. Every panel is a `HudBlock`; `HudHover` says the cursor is over one. Panel input runs in
+  `HudInput`/`HudPanels` (after picking, before placement and selection); then `consume_clicks` clears the
+  mouse presses while over the interface, and the camera ignores the wheel there. Shared colours in `style.rs`.
+- `build_panel.rs`: `BuildPanelPlugin` (M2-07), the HUD's build and production panel, bottom right: one
+  section per producer (rebuilt when the producers change) with a button per item: name, cost, queued
+  count, progress (text and bar), "no credits", "low power", READY; an idle building shows its power. Left
+  click queues (`Command::Queue`) or, on a ready building, starts placing; right click cancels
+  (`Command::Cancel`); Rally, then a ground click, sets the rally point (`Command::SetRally`, right click on
+  Rally clears it); flags mark rally points. Hover comes from Bevy's UI picking (`Hovered`). `--produce`
+  and `--rally` set up production for screenshots (`scenario::produce_orders`).
 - `speed.rs`: `SpeedPlugin` (M1-14): P pauses, −/+ (and keypad) step through 0.5×–8× by scaling Bevy's virtual
   time, which feeds the fixed-timestep accumulator: more or fewer ticks per real second, same tick contents. The
   camera and the frame-time overlay use real time, so they keep working while paused.

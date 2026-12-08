@@ -102,6 +102,7 @@ pub fn control(
     sim: Res<Sim>,
     time: Res<Time<Real>>,
     window: Option<Single<&Window, With<PrimaryWindow>>>,
+    hud: Option<Res<crate::hud::HudHover>>,
     mut drag: Local<Drag>,
     mut camera: Single<(&mut MapView, &Projection)>,
 ) {
@@ -182,7 +183,9 @@ pub fn control(
         MouseScrollUnit::Line => scroll.delta.y,
         MouseScrollUnit::Pixel => scroll.delta.y / PIXELS_PER_NOTCH,
     };
-    if notches != 0.0 {
+    // The wheel over the interface is not for the map.
+    let over_hud = hud.is_some_and(|h| h.0);
+    if notches != 0.0 && !over_hud {
         let anchor = cursor.map(|c| {
             let ndc = to_ndc(c, size);
             ZoomAnchor {

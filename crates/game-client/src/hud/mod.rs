@@ -1,0 +1,128 @@
+//! Heads-up interface (M2-09): everything drawn over the map.
+//!
+//! - Top bar ([`top_bar`]): credits, power (a meter and the numbers), game speed and game time.
+//! - Bottom left, the minimap ([`minimap`]): terrain, ore, buildings and units in their
+//!   owners' colours, the camera's view and pings. Left click or drag moves the camera, right
+//!   click orders the selected units there, Ctrl+click pings.
+//! - Bottom centre, the selection panel ([`selection_panel`]): what is selected.
+//! - Bottom right, the build and production panel (`build_panel.rs`).
+//! - Pings ([`pings`]): a marker on the map and the minimap for a few seconds. Ctrl+click on
+//!   the ground or the minimap, or G with the cursor on the ground; Space jumps the camera to
+//!   the latest.
+//!
+//! # The map does not see clicks on the interface
+//! Every interface panel carries [`HudBlock`]. While the cursor is over one ([`HudHover`]), the
+//! panels' own input runs (in [`HudInput`]) and then [`consume_clicks`] clears the mouse
+//! buttons' presses, so placement and selection, which run after, never see them; the wheel
+//! does not zoom the camera either.
+
+pub mod minimap;
+pub mod pings;
+pub mod selection_panel;
+pub mod style;
+pub mod top_bar;
+
+use bevy::picking::hover::Hovered;
+use bevy::prelude::*;
+
+use crate::picking::PickingSet;
+use crate::placement::PlacementInput;
+
+pub struct HudPlugin;
+
+impl Plugin for HudPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<HudHover>()
+            .configure_sets(Update, HudInput.after(PickingSet).before(PlacementInput))
+            .add_systems(
+                Update,
+                (
+                    track_hover.before(HudInput).before(crate::camera::control),
+                    consume_clicks.in_set(HudInput).after(HudPanels),
+                ),
+            )
+            .add_plugins((
+                top_bar::TopBarPlugin,
+                minimap::MinimapPlugin,
+                selection_panel::SelectionPanelPlugin,
+                pings::PingsPlugin,
+            ));
+    }
+}
+
+/// The interface's input systems: after picking, before placement and selection.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct HudInput;
+
+/// The panels' own input, inside [`HudInput`], before the clicks are consumed.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct HudPanels;
+
+/// Marks an interface panel: the map ignores the mouse while the cursor is over it. Needs
+/// [`Hovered`] (added with it).
+#[derive(Component, Default)]
+#[require(Hovered)]
+pub struct HudBlock;
+
+/// Whether the cursor is over an interface panel.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HudHover(pub bool);
+
+fn track_hover(panels: Query<(&Hovered, &Node), With<HudBlock>>, mut hover: ResMut<HudHover>) {
+    let over = panels
+        .iter()
+        .any(|(hovered, node)| hovered.0 && node.display != Display::None);
+    hover.set_if_neq(HudHover(over));
+}
+
+/// Clears the mouse buttons' presses while the cursor is over the interface, so the map's
+/// input (placement, selection, orders) does not see them.
+pub fn consume_clicks(hover: Res<HudHover>, mut buttons: ResMut<ButtonInput<MouseButton>>) {
+    if hover.0 {
+        for button in [MouseButton::Left, MouseButton::Right, MouseButton::Middle] {
+            buttons.clear_just_pressed(button);
+        }
+    }
+}
+
+/// `count` of a type: `Tank`, `Tank x3`.
+pub fn counted(name: &str, count: usize) -> String {
+    if count > 1 {
+        format!("{name} x{count}")
+    } else {
+        name.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_show_only_past_one() {
+        assert_eq!(counted("Tank", 1), "Tank");
+        assert_eq!(counted("Tank", 3), "Tank x3");
+    }
+
+    #[test]
+    fn clicks_over_the_hud_are_consumed() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = App::new();
+        app.insert_resource(HudHover(true));
+        let mut buttons = ButtonInput::<MouseButton>::default();
+        buttons.press(MouseButton::Left);
+        app.insert_resource(buttons);
+        app.world_mut().run_system_once(consume_clicks).unwrap();
+        let buttons = app.world().resource::<ButtonInput<MouseButton>>();
+        assert!(!buttons.just_pressed(MouseButton::Left));
+        assert!(buttons.pressed(MouseButton::Left), "still held");
+
+        let mut buttons = ButtonInput::<MouseButton>::default();
+        buttons.press(MouseButton::Right);
+        app.insert_resource(buttons)
+            .insert_resource(HudHover(false));
+        app.world_mut().run_system_once(consume_clicks).unwrap();
+        let buttons = app.world().resource::<ButtonInput<MouseButton>>();
+        assert!(buttons.just_pressed(MouseButton::Right));
+    }
+}
