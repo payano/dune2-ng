@@ -83,6 +83,8 @@ pub struct View {
     pub orders: Vec<(i32, i32)>,
     /// Start with the fog of war off (F2 switches it).
     pub no_fog: bool,
+    /// Play mode only: no computer opponent (player 1 stays idle).
+    pub no_ai: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -242,6 +244,7 @@ Options:
   --terrain-lod <N>     Draw all terrain at detail level N, 0 (finest) to {max_level}, instead
                         of choosing by distance
   --no-fog              Start with the fog of war off: the whole map shows (F2 switches it)
+  --no-ai               No computer opponent: the other player's base stands idle
   --pick <X,Y>          With --screenshot: pick at pixel X,Y as if the cursor were there,
                         mark the terrain point (yellow) or unit (magenta) hit and log it
   --select <X0,Y0,X1,Y1>
@@ -333,6 +336,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
             Some("--windowed") => windowed = true,
             Some("--bench") => bench = true,
             Some("--no-fog") => view.no_fog = true,
+            Some("--no-ai") => view.no_ai = true,
             Some("--screenshot") => {
                 const FLAG: &str = "--screenshot";
                 let path = PathBuf::from(value(&mut args, FLAG)?);
@@ -792,6 +796,7 @@ mod tests {
             "--yaw",
             "--pick",
             "--no-fog",
+            "--no-ai",
             "--help",
         ] {
             assert!(text.contains(option), "usage is missing {option}");
@@ -809,6 +814,18 @@ mod tests {
             panic!("play mode");
         };
         assert!(!view.no_fog);
+    }
+
+    #[test]
+    fn no_ai_leaves_out_the_opponent() {
+        let Mode::Play { view, .. } = run(&["--no-ai"]) else {
+            panic!("play mode");
+        };
+        assert!(view.no_ai);
+        let Mode::Play { view, .. } = run(&[]) else {
+            panic!("play mode");
+        };
+        assert!(!view.no_ai);
     }
 
     #[test]
@@ -830,6 +847,7 @@ mod tests {
             construct: None,
             orders: Vec::new(),
             no_fog: false,
+            no_ai: false,
         };
         assert_eq!(
             run(&["--zoom", "12.5", "--center", "40,-3"]),

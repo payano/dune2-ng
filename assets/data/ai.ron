@@ -1,0 +1,25 @@
+// How computer players play. Loaded by the `game-data` crate together with the other data
+// files (building names are looked up in buildings.ron). See game-core's `ai` module for
+// what the AI does with these.
+//
+//   think_interval:  seconds between decisions at 1x game speed (at least one tick).
+//   build_order:     buildings to have, in the order they are built, by name; a name listed
+//                    twice is built twice. Lost buildings are rebuilt. A power plant comes
+//                    first whenever the next building would leave the player short of power.
+//   harvesters_per_refinery: harvesters it keeps per refinery.
+//   first_wave:      armed units gathered at home before the first attack.
+//   wave_growth:     how many more units each later attack waits for.
+//   max_wave:        the most units an attack waits for.
+//   defence_radius:  enemies this close to one of its buildings (tiles) are attacked by the
+//                    units at home.
+//   rally_distance:  how far from its base toward the map centre its units gather (tiles).
+(
+    think_interval: "0.5",
+    build_order: ["power_plant", "factory", "refinery", "refinery", "power_plant"],
+    harvesters_per_refinery: 2,
+    first_wave: 6,
+    wave_growth: 2,
+    max_wave: 14,
+    defence_radius: 12,
+    rally_distance: 6,
+)

@@ -14,6 +14,8 @@
 //!   how each is produced) and the build distance.
 //! - `weapons.ron` ([`WeaponsFile`]): armour types, weapon types (damage, range, reload,
 //!   projectile speed, damage against each armour type) and how far units chase.
+//! - `ai.ron` ([`AiFile`]): how computer players play ([`AiConfig`]); names building types,
+//!   so it is converted against the rules ([`to_ai`]).
 //!
 //! Units and buildings name their armour type and units their weapon, so all three files
 //! are loaded together.
@@ -27,7 +29,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use game_core::{
-    ArmourKind, BuildingKind, BuildingType, HarvesterStats, Recipe, Rules, RulesError,
+    AiConfig, ArmourKind, BuildingKind, BuildingType, HarvesterStats, Recipe, Rules, RulesError,
     TICKS_PER_SECOND, UnitType, WeaponKind, WeaponType,
 };
 use serde::{Deserialize, Serialize};
@@ -40,6 +42,26 @@ pub const UNITS_FILE: &str = "units.ron";
 pub const BUILDINGS_FILE: &str = "buildings.ron";
 /// File name of the armour and weapon types in the data directory.
 pub const WEAPONS_FILE: &str = "weapons.ron";
+/// File name of the computer players' settings in the data directory.
+pub const AI_FILE: &str = "ai.ron";
+
+/// `ai.ron` (see [`AiConfig`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AiFile {
+    /// Seconds between decisions at 1× game speed; rounded down to whole ticks, at least one.
+    pub think_interval: Decimal,
+    /// Building type names, in the order they are built.
+    pub build_order: Vec<String>,
+    pub harvesters_per_refinery: u32,
+    pub first_wave: u32,
+    pub wave_growth: u32,
+    pub max_wave: u32,
+    /// Tiles.
+    pub defence_radius: i32,
+    /// Tiles.
+    pub rally_distance: i32,
+}
 
 /// `units.ron`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -450,6 +472,81 @@ pub fn rules_from_str(units: &str, buildings: &str, weapons: &str) -> Result<Rul
     )
 }
 
+/// Parses `ai.ron` text.
+///
+/// # Errors
+/// The RON error with its position.
+pub fn parse_ai(text: &str) -> Result<AiFile, DataError> {
+    ron::from_str(text).map_err(|error| DataError::Parse {
+        file: AI_FILE.into(),
+        error: Box::new(error),
+    })
+}
+
+/// Converts `ai.ron` into an [`AiConfig`] for `rules`: the think interval from seconds to
+/// ticks (rounded down), building names to kinds.
+///
+/// # Errors
+/// An interval under one tick, a negative distance, or an unknown or unproducible building
+/// name.
+pub fn to_ai(file: &AiFile, rules: &Rules) -> Result<AiConfig, DataError> {
+    let value = |message: String| DataError::Value {
+        file: AI_FILE.into(),
+        message,
+    };
+    let think_interval = seconds_to_ticks(file.think_interval).ok_or_else(|| {
+        value(format!(
+            "think_interval {} is under one tick",
+            file.think_interval
+        ))
+    })?;
+    let build_order = file
+        .build_order
+        .iter()
+        .map(|name| {
+            rules
+                .building_kind(name)
+                .filter(|&k| rules.building(k).is_some_and(|t| t.recipe.is_some()))
+                .ok_or_else(|| {
+                    value(format!(
+                        "build_order: '{name}' is no building type with a recipe"
+                    ))
+                })
+        })
+        .collect::<Result<_, _>>()?;
+    if file.defence_radius < 0 || file.rally_distance < 0 {
+        return Err(value("distances must not be negative".into()));
+    }
+    Ok(AiConfig {
+        think_interval,
+        build_order,
+        harvesters_per_refinery: file.harvesters_per_refinery,
+        first_wave: file.first_wave,
+        wave_growth: file.wave_growth,
+        max_wave: file.max_wave,
+        defence_radius: file.defence_radius,
+        rally_distance: file.rally_distance,
+    })
+}
+
+/// Loads `ai.ron` from `dir` for `rules`.
+///
+/// # Errors
+/// A file that cannot be read, parsed or converted ([`to_ai`]).
+pub fn load_ai(dir: &Path, rules: &Rules) -> Result<AiConfig, DataError> {
+    let path = dir.join(AI_FILE);
+    let text = std::fs::read_to_string(&path).map_err(|error| DataError::Io { path, error })?;
+    to_ai(&parse_ai(&text)?, rules)
+}
+
+/// Loads the shipped `ai.ron` ([`find_data_dir`], [`load_ai`]).
+///
+/// # Errors
+/// No data directory, or see [`load_ai`].
+pub fn load_shipped_ai(rules: &Rules) -> Result<AiConfig, DataError> {
+    load_ai(&find_data_dir().ok_or(DataError::NoDataDir)?, rules)
+}
+
 /// Loads the rules from the files in `dir`.
 ///
 /// # Errors
@@ -511,6 +608,25 @@ mod tests {
 
     fn read(name: &str) -> String {
         std::fs::read_to_string(shipped_dir().join(name)).expect("readable")
+    }
+
+    #[test]
+    fn the_shipped_ai_loads() {
+        let rules = load_shipped_rules().unwrap_or_else(|e| panic!("{e}"));
+        let ai = load_shipped_ai(&rules).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(ai.think_interval, 10);
+        assert!(!ai.build_order.is_empty());
+    }
+
+    #[test]
+    fn ai_names_must_be_buildable() {
+        let rules = load_shipped_rules().expect("shipped");
+        let mut file = parse_ai(&read(AI_FILE)).expect("parses");
+        file.build_order.push("construction_yard".into());
+        assert!(matches!(to_ai(&file, &rules), Err(DataError::Value { .. })));
+        file.build_order.pop();
+        file.think_interval = "0.01".parse().expect("decimal");
+        assert!(matches!(to_ai(&file, &rules), Err(DataError::Value { .. })));
     }
 
     #[test]

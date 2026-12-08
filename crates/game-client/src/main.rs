@@ -4,6 +4,7 @@
 // lifetimes everywhere in Bevy code; spelling out `'_` on each would only add noise.
 #![allow(elided_lifetimes_in_paths)]
 
+mod ai;
 mod app;
 mod args;
 mod bench;
@@ -88,7 +89,14 @@ fn main() -> ExitCode {
             }
         }
     }
-    let mut app = match app::build(mode, rules) {
+    let ai = match game_data::load_shipped_ai(&rules) {
+        Ok(ai) => ai,
+        Err(err) => {
+            eprintln!("error: cannot load the game data: {err}");
+            return ExitCode::from(EXIT_DATA);
+        }
+    };
+    let mut app = match app::build(mode, rules, &ai) {
         Ok(app) => app,
         Err(err) => {
             eprintln!("error: {err}");

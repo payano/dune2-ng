@@ -77,7 +77,7 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
 ## Client modules today (`crates/game-client/src`)
 - `main.rs`: parses arguments and loads the data files (`game_data::load_shipped_rules`, exit 65 if they fail)
   before Bevy starts, builds the app, maps `AppExit` to the process exit code.
-- `args.rs`: CLI (`--windowed`, `--screenshot <path> [--frames <n>] [--pick <x,y>] [--select <x0,y0,x1,y1>] [--ghost <name,x,y>] [--produce <name,...>] [--rally <x,y>] [--ticks <n>] [--place <name,x,y>]... [--spawn <name,player,x,y>]... [--construct <pct>] [--order <x,y>]...`, `--no-fog`, `--zoom <distance>`,
+- `args.rs`: CLI (`--windowed`, `--screenshot <path> [--frames <n>] [--pick <x,y>] [--select <x0,y0,x1,y1>] [--ghost <name,x,y>] [--produce <name,...>] [--rally <x,y>] [--ticks <n>] [--place <name,x,y>]... [--spawn <name,player,x,y>]... [--construct <pct>] [--order <x,y>]...`, `--no-fog`, `--no-ai`, `--zoom <distance>`,
   `--center <x,y>`, `--yaw <deg>`, `--bench`, `--terrain-lod <n>`, `--help`); exit 64 on bad usage. `--zoom`/`--center`/`--yaw` set the camera's starting distance
   (tiles), focus tile and heading.
 - `app.rs`: builds the Bevy app per mode (play: winit window; screenshot: no window, `WinitPlugin` disabled,
@@ -122,6 +122,9 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   `UnitView` when the event arrives; `models::spawn_ruin` is a building's slab and stump), smouldering for
   its first seconds and sinking into the ground in its last. `StartEvents` carries the events of
   `--ticks` into screenshot mode.
+- `ai.rs`: `AiPlugin` (M3-05): `AiPlayers` (one `game_core::Ai` per player but the local one, from `ai.ron`; play
+  mode only, not with `--no-ai`) think in `FixedUpdate` before `step_world` and append to `PendingCommands`;
+  R gives fresh AIs. Tests play whole games headless: the AI destroys a passive player's base on several seeds.
 - `fog/`: `FogPlugin` (M3-04): the local player's fog of war. A two-channel texture (`FOG_TEXTURE`, one texel
   per tile: visible, explored), eased toward the sim's `Vision` each frame and uploaded when it changes; the
   terrain shader and `FoggedMaterial` (`StandardMaterial` extended with the same fog code, `fogged.wesl`; used by
@@ -359,6 +362,17 @@ Today (`game-core`):
   explored tiles and remembered buildings are in the checksum; visibility follows from the hashed state.
   Armed units only pick targets their owner sees (`World::sees`); an `Attack` order needs a visible target
   when given.
+- `ai.rs` (M3-05): computer players. An `Ai` (plain data: its player, an `AiConfig` from `assets/data/ai.ron`,
+  the current attack wave's unit ids and goal) reads `&World` and returns `Command`s; it never changes the
+  world, and it knows only what its player sees (`World::sees`, `Vision::remembered`) plus the terrain. Call
+  `Ai::think` before every step, for each AI in player order, and append its commands to the tick's: every
+  peer then issues the same ones. It decides every `think_interval` ticks, offset by player id: places ready
+  buildings (`Ai::find_site`: nearest site that keeps a lane and cuts no ground near the base off from the
+  map, by a flood fill over a square around the base), queues the next missing building of the build order
+  (a power plant first when it would be short), keeps harvesters at a share per refinery and otherwise makes
+  armed units, sets each factory's rally point to its doorstep on ground that reaches the far side, sends
+  units at home against enemies near its buildings, and launches growing attack waves at the nearest
+  remembered enemy building (else a visible enemy unit, else unexplored ground from the far side inward).
 - `crowd.rs`: separation (units are discs 0.7 tiles wide, pushed apart along the line between them, capped
   per tick, never into impassable tiles or out of sight of their next waypoint), keep-right side steps for
   oncoming units, waypoint skipping when the one after is in sight, and arrival rules for groups (stop on

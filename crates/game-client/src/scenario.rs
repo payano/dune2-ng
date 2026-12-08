@@ -449,12 +449,13 @@ pub fn next_seed(seed: u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// R: a fresh world on a new random map with the same rules and the starting setup. Orders
-/// not yet executed belong to the old world and are dropped.
+/// R: a fresh world on a new random map with the same rules and the starting setup, and
+/// fresh computer players. Orders not yet executed belong to the old world and are dropped.
 pub fn new_map_on_key(
     keys: Res<ButtonInput<KeyCode>>,
     mut sim: ResMut<Sim>,
     mut pending: ResMut<PendingCommands>,
+    ais: Option<ResMut<crate::ai::AiPlayers>>,
 ) {
     if !keys.just_pressed(NEW_MAP_KEY) {
         return;
@@ -464,6 +465,9 @@ pub fn new_map_on_key(
     info!("new map from seed {seed:#018x}");
     sim.replace(world, seed);
     pending.0.clear();
+    if let Some(mut ais) = ais {
+        ais.restart();
+    }
 }
 
 #[cfg(test)]

@@ -23,6 +23,7 @@
 
 extern crate alloc;
 
+pub mod ai;
 pub mod building;
 pub mod combat;
 pub mod command;
@@ -40,6 +41,7 @@ pub mod rules;
 pub mod vision;
 pub mod world;
 
+pub use ai::{Ai, AiConfig};
 pub use building::{Building, BuildingId, PlaceError};
 pub use combat::{Projectile, ProjectileId, Target};
 pub use command::{Command, Order};

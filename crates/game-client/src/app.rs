@@ -8,6 +8,7 @@ use bevy::prelude::*;
 use bevy::window::PresentMode;
 use bevy::winit::WinitPlugin;
 
+use crate::ai::{AiPlayers, AiPlugin};
 use crate::args::{Mode, View};
 use crate::bench::BenchPlugin;
 use crate::build_panel::BuildPanelPlugin;
@@ -37,14 +38,15 @@ const START_SEED: u64 = 0;
 /// Sky colour behind the map until M1-23 brings a real sky.
 const SKY: Color = Color::srgb(0.72, 0.62, 0.50);
 
-/// The app for `mode`, with a world made from `rules` (the loaded data files).
+/// The app for `mode`, with a world made from `rules` (the loaded data files) and, in play
+/// mode, computer opponents playing by `ai` (unless `--no-ai`).
 ///
 /// # Errors
 /// `--produce` names something the local player cannot produce at the start.
 ///
 /// # Panics
 /// If `--ghost` names a building type `rules` lack (`main` checks that first).
-pub fn build(mode: Mode, rules: game_core::Rules) -> Result<App, String> {
+pub fn build(mode: Mode, rules: game_core::Rules, ai: &game_core::AiConfig) -> Result<App, String> {
     let mut app = App::new();
     let view = match mode {
         Mode::Play { fullscreen, view } => {
@@ -60,6 +62,9 @@ pub fn build(mode: Mode, rules: game_core::Rules) -> Result<App, String> {
                 )
                 .add_systems(Update, camera::control.before(camera::apply))
                 .add_plugins((PerfOverlayPlugin, DiagPlugin));
+            if !view.no_ai {
+                app.insert_resource(AiPlayers::for_opponents(ai));
+            }
             view
         }
         Mode::Bench { fullscreen, view } => {
@@ -186,35 +191,41 @@ pub fn build(mode: Mode, rules: game_core::Rules) -> Result<App, String> {
         let tick = world.tick() - 1;
         start_events.extend(world.events().iter().map(|e| (tick, e.clone())));
     }
-    app.add_plugins((SimPlugin, SpeedPlugin, UnitsPlugin, SelectionPlugin))
-        .add_plugins((
-            BuildingsPlugin,
-            PlacementPlugin,
-            BuildPanelPlugin,
-            HudPlugin,
-            OrdersPlugin,
-            GroupsPlugin,
-            crate::combat_view::CombatViewPlugin,
-            crate::wrecks::WrecksPlugin,
-        ))
-        .insert_resource(crate::wrecks::StartEvents(start_events))
-        .insert_resource(Sim::new(world, START_SEED))
-        .insert_resource(roster)
-        .insert_resource(StartView(view))
-        .insert_resource(ClearColor(SKY))
-        .insert_resource(GlobalAmbientLight {
-            color: Color::srgb(0.85, 0.9, 1.0),
-            brightness: 380.0,
-            ..default()
-        })
-        .add_plugins((
-            terrain::TerrainPlugin,
-            ModelsPlugin,
-            PickingPlugin,
-            crate::fog::FogPlugin,
-        ))
-        .add_systems(Startup, (spawn_camera, spawn_sun))
-        .add_systems(Update, (camera::apply, fit_sun_cascades).chain());
+    app.add_plugins((
+        SimPlugin,
+        AiPlugin,
+        SpeedPlugin,
+        UnitsPlugin,
+        SelectionPlugin,
+    ))
+    .add_plugins((
+        BuildingsPlugin,
+        PlacementPlugin,
+        BuildPanelPlugin,
+        HudPlugin,
+        OrdersPlugin,
+        GroupsPlugin,
+        crate::combat_view::CombatViewPlugin,
+        crate::wrecks::WrecksPlugin,
+    ))
+    .insert_resource(crate::wrecks::StartEvents(start_events))
+    .insert_resource(Sim::new(world, START_SEED))
+    .insert_resource(roster)
+    .insert_resource(StartView(view))
+    .insert_resource(ClearColor(SKY))
+    .insert_resource(GlobalAmbientLight {
+        color: Color::srgb(0.85, 0.9, 1.0),
+        brightness: 380.0,
+        ..default()
+    })
+    .add_plugins((
+        terrain::TerrainPlugin,
+        ModelsPlugin,
+        PickingPlugin,
+        crate::fog::FogPlugin,
+    ))
+    .add_systems(Startup, (spawn_camera, spawn_sun))
+    .add_systems(Update, (camera::apply, fit_sun_cascades).chain());
     Ok(app)
 }
 
