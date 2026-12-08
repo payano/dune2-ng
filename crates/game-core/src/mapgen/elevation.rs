@@ -31,6 +31,14 @@
 //! no site is left. Afterwards every walkable region but the largest is reported as closed:
 //! regions no site fits, such as tiny plateaus or ground walled in by mountains and the map
 //! edge.
+//!
+//! # Sunken plateaus
+//! A plateau whose edges hold no site (they run diagonally, or the ground below is uneven) stays
+//! closed. If it has room for a base (a 3×3 square of buildable tiles), it is sunk instead: its
+//! tiles and its cliff ring go down to level 0, so it becomes low rock that meets the ground
+//! around it on the level, and the ramps are placed again from scratch. Placing them again can
+//! leave another plateau without a ramp, so this repeats until nothing more sinks; it ends,
+//! because every round only lowers tiles.
 
 use alloc::collections::BinaryHeap;
 use alloc::vec;
@@ -78,14 +86,78 @@ const DIRECTIONS: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
 /// `highland` marks the rock and mountain tiles, row-major. `seed` orders the ramp sites.
 pub(super) fn elevate(map: &mut Map, grid: Grid, highland: &[bool], seed: u64) -> ElevationReport {
     let raised = grid.open(highland);
-    let levels: Vec<u8> = map
+    let mut levels: Vec<u8> = map
         .terrain_layer()
         .iter()
         .zip(&raised)
         .map(|(&terrain, &raised)| u8::from(raised) + u8::from(terrain == Terrain::Mountain))
         .collect();
-    write_corners(map, &levels);
-    place_ramps(map, seed)
+    loop {
+        write_corners(map, &levels);
+        let report = place_ramps(map, seed);
+        // Sinking only lowers tiles, so this ends; placing the ramps again can leave another
+        // plateau without one, so it repeats until none is left.
+        let sunk = sunken_plateaus(map, &levels);
+        if sunk.is_empty() {
+            return report;
+        }
+        for i in sunk {
+            levels[i] = 0;
+        }
+    }
+}
+
+/// The tiles to bring down to level 0 so that no closed region keeps room for a base: every
+/// closed walkable region holding a 3×3 square of buildable tiles, with the cliff tiles around
+/// it (impassable raised tiles other than mountains, reached from the region through each
+/// other). Such a plateau has no ramp because none fits its edges; sunk, it is low rock that
+/// meets the ground around it on the level. Row-major indices; empty if there is none.
+fn sunken_plateaus(map: &Map, levels: &[u8]) -> Vec<usize> {
+    let regions = Regions::of(map);
+    let main = regions.largest();
+    let width = map.width();
+    let buildable = |x: i32, y: i32| map.is_buildable(x, y) && map.is_passable(x, y);
+    let mut sink = vec![false; levels.len()];
+    let mut stack = Vec::new();
+    for (x, y) in (0..map.height()).flat_map(|y| (0..width).map(move |x| (x, y))) {
+        let Some(region) = regions.at(width, x, y) else {
+            continue;
+        };
+        let square = (0..3).all(|dy| {
+            (0..3).all(|dx| {
+                buildable(x + dx, y + dy) && regions.at(width, x + dx, y + dy) == Some(region)
+            })
+        });
+        if Some(region) == main || !square || levels[tile_index(width, x, y)] == 0 {
+            continue;
+        }
+        let start = tile_index(width, x, y);
+        if sink[start] {
+            continue;
+        }
+        sink[start] = true;
+        stack.push((x, y));
+        while let Some((x, y)) = stack.pop() {
+            for (dx, dy) in DIRECTIONS {
+                let (nx, ny) = (x + dx, y + dy);
+                let Some(tile) = map.get(nx, ny) else {
+                    continue;
+                };
+                let n = tile_index(width, nx, ny);
+                let joins = if map.is_passable(nx, ny) {
+                    regions.at(width, nx, ny) == Some(region)
+                } else {
+                    // A cliff tile of this plateau: raised, but not a mountain.
+                    levels[n] > 0 && tile.terrain != Terrain::Mountain
+                };
+                if joins && !sink[n] {
+                    sink[n] = true;
+                    stack.push((nx, ny));
+                }
+            }
+        }
+    }
+    (0..levels.len()).filter(|&i| sink[i]).collect()
 }
 
 /// Sets every corner to the lowest level of the tiles touching it (see the module docs).
@@ -448,4 +520,56 @@ fn site_at(map: &Map, regions: &Regions, top: (i32, i32), down: (i32, i32)) -> O
 )]
 fn tile_index(width: i32, x: i32, y: i32) -> usize {
     (y * width + x) as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A sand map `side` tiles square with a raised rock block of `block` tiles at (2, 2).
+    fn plateau(side: i32, block: i32) -> (Map, Vec<u8>) {
+        let mut map = Map::new(side, side);
+        let mut levels = vec![0; map.terrain_layer().len()];
+        for y in 2..2 + block {
+            for x in 2..2 + block {
+                map.set_terrain(x, y, Terrain::Rock);
+                levels[tile_index(side, x, y)] = 1;
+            }
+        }
+        write_corners(&mut map, &levels);
+        (map, levels)
+    }
+
+    #[test]
+    fn a_plateau_without_a_ramp_sinks_with_its_cliffs() {
+        // A 5×5 block: a 3×3 top, closed for want of a ramp, inside a ring of cliff tiles.
+        let (mut map, mut levels) = plateau(12, 5);
+        assert!(!map.is_passable(2, 2) && map.is_buildable(4, 4) && map.is_passable(4, 4));
+        let sunk = sunken_plateaus(&map, &levels);
+        assert_eq!(sunk.len(), 25);
+        for i in sunk {
+            levels[i] = 0;
+        }
+        write_corners(&mut map, &levels);
+        assert_eq!(Regions::of(&map).count(), 1);
+        assert!(map.is_buildable(2, 2) && map.is_passable(2, 2));
+    }
+
+    #[test]
+    fn plateaus_too_small_for_a_base_stay_up() {
+        // A 4×4 block has only a 2×2 top.
+        let (map, levels) = plateau(12, 4);
+        assert_eq!(Regions::of(&map).count(), 2);
+        assert!(sunken_plateaus(&map, &levels).is_empty());
+    }
+
+    #[test]
+    fn plateaus_with_a_ramp_stay_up() {
+        // Wide enough for a ramp site on every side: it gets joined, so nothing sinks.
+        let (mut map, levels) = plateau(24, 9);
+        let report = place_ramps(&mut map, 1);
+        assert_eq!(report.ramps.len(), 1);
+        assert!(report.closed.is_empty());
+        assert!(sunken_plateaus(&map, &levels).is_empty());
+    }
 }

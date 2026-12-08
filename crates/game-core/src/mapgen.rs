@@ -13,12 +13,17 @@
 //!    the lowland outrank all others, so mountains keep a rock rim wherever the plateaus have
 //!    room. Among equally deep tiles, a *ridge* field that peaks along winding lines, plus
 //!    elevation, decides, so mountains form ridges through the plateaus rather than filling them.
+//!    Where ridges close a ring around room for a base, a pass is kept open through them (see
+//!    [`passes`](self::passes)).
 //! 3. **Dunes** are the lowland tiles highest on a *dune* field whose lattice is stretched along
 //!    a map diagonal, which draws elongated belts.
-//! 4. **Ore** lies on the lowland (sand and dune) tiles highest on a finer *ore* field, which
-//!    makes compact fields. Tiles deep inside a field carry more ore than its rim.
-//! 5. **Heights**: solid highland becomes plateaus with cliff edges, mountains rise above them,
-//!    and ramps join the walkable regions (see [`elevation`](self::elevation) for the rules).
+//! 4. **Heights**: solid highland becomes plateaus with cliff edges, mountains rise above them,
+//!    and ramps join the walkable regions. A plateau no ramp fits that has room for a base is
+//!    sunk to the ground around it (see [`elevation`](self::elevation) for the rules).
+//! 5. **Ore** lies on the lowland (sand and dune) tiles highest on a finer *ore* field, which
+//!    makes compact fields. Tiles deep inside a field carry more ore than its rim. Where a base
+//!    area would be more than a short drive from ore, the field is raised near it (see
+//!    [`ore`]).
 //!
 //! Each field is fractal value noise (fBm): octaves of hashed lattice values, interpolated with
 //! smoothstep weights in 16.16 fixed point, each octave half the period and half the weight of
@@ -35,6 +40,8 @@
 //! index-order patterns appear where a field is flat.
 
 mod elevation;
+pub mod ore;
+mod passes;
 
 use alloc::vec::Vec;
 
@@ -127,6 +134,10 @@ const ORE_RAMP: u32 = 4096;
 /// - Heights: lowland lies at level 0, solid highland at level 1 with a ring of cliff tiles,
 ///   mountains at level 2. Ramps join every walkable region to the largest one, except the
 ///   regions [`generate_with_report`] lists as closed.
+/// - Bases: as far as the terrain mix allows, every base area ([`ore::base_areas`]) is open
+///   (no closed region holds one) and lies within [`ore::MAX_ORE_DRIVE`] of ore. Mountain
+///   passes, sunk plateaus and ore fields placed near bases see to it; tests check it for the
+///   default mix and a range of others. A mix of mostly mountains, or with no ore, can defeat it.
 ///
 /// # Panics
 /// If `!params.is_valid()`.
@@ -167,7 +178,7 @@ pub fn generate_with_report(params: &MapGenParams) -> (Map, ElevationReport) {
         .map(|((rim, &height), ridge)| mountain_score(rim, height, ridge))
         .collect();
     let mountain_count = share(params.mountain_pct, tiles);
-    let mountain = select_top(&mountain_score, |i| highland[i], mountain_count, salt);
+    let mountain = passes::select_mountains(grid, &mountain_score, &highland, mountain_count, salt);
 
     // Rounding can make a lowland share one tile larger than the lowland itself.
     let lowland_count = tiles - highland_count;
@@ -179,10 +190,6 @@ pub fn generate_with_report(params: &MapGenParams) -> (Map, ElevationReport) {
         salt,
     );
 
-    let ore_count = share(params.ore_pct, tiles).min(lowland_count);
-    let ore_field = grid.sample(&fields.ore);
-    let ore_cut = cutoff(&ore_field, |i| !highland[i], ore_count, salt);
-
     let mut map = Map::new(params.width, params.height);
     for (i, (x, y)) in grid.coords().enumerate() {
         let terrain = match (highland[i], mountain[i], dunes[i]) {
@@ -192,14 +199,19 @@ pub fn generate_with_report(params: &MapGenParams) -> (Map, ElevationReport) {
             (false, _, false) => Terrain::Sand,
         };
         map.set_terrain(x, y, terrain);
-        if let Some(cut) = ore_cut
-            && !highland[i]
-            && rank_key(ore_field[i], i, salt) >= cut
-        {
-            map.set_ore(x, y, ore_amount(ore_field[i] - score_of(cut)));
-        }
     }
     let report = elevation::elevate(&mut map, grid, &highland, fields.ramp_seed);
+
+    let ore_count = share(params.ore_pct, tiles).min(lowland_count);
+    let lowland: Vec<bool> = highland.iter().map(|&h| !h).collect();
+    ore::place(
+        &mut map,
+        grid,
+        &grid.sample(&fields.ore),
+        &lowland,
+        ore_count,
+        salt,
+    );
     (map, report)
 }
 
@@ -1316,10 +1328,59 @@ mod tests {
     fn generated_maps_match_frozen_fingerprints() {
         let mixed = with_mix(params(77, 31, 0xdead_beef), (12, 6, 30, 20));
         for (params, expected) in [
-            (MapGenParams::default(), 13_141_730_537_267_684_879),
+            (MapGenParams::default(), 8_808_447_297_200_264_011),
             (mixed, 6_726_694_778_382_111_589),
         ] {
             assert_eq!(fingerprint(&generate(&params)), expected, "{params:?}");
+        }
+    }
+
+    /// Checks that every base area of `map` reaches ore within [`ore::MAX_ORE_DRIVE`] and that
+    /// no region `report` lists as closed holds one.
+    fn check_ore_reach(map: &Map, report: &ElevationReport, params: &MapGenParams) {
+        let to_ore = ore::drive_costs(map, |x, y| map.get(x, y).is_some_and(|t| t.ore > 0));
+        let closed: Vec<(i32, i32)> = walkable_regions(map)
+            .into_iter()
+            .filter(|region| region.iter().any(|tile| report.closed.contains(tile)))
+            .flatten()
+            .collect();
+        for area in ore::base_areas(map) {
+            let at = i32::try_from(area[0]).expect("maps have at most 2^20 tiles");
+            let first = (at % map.width(), at / map.width());
+            let drive = area.iter().map(|&i| to_ore[i]).min().expect("non-empty");
+            assert!(
+                drive <= ore::MAX_ORE_DRIVE * ore::SAND_STEP,
+                "area at {first:?}: {drive} {params:?}"
+            );
+            assert!(
+                !closed.contains(&first),
+                "area at {first:?} closed {params:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_base_area_has_ore_within_a_short_drive() {
+        for seed in 0..32 {
+            let params = params(128, 128, seed);
+            let (map, report) = generate_with_report(&params);
+            check_ore_reach(&map, &report, &params);
+        }
+        // Other sizes, and mixes from sparse ore to rough country.
+        let mixes = [
+            (20, 5, 15, 1),
+            (30, 15, 10, 5),
+            (45, 5, 50, 50),
+            (33, 33, 34, 34),
+        ];
+        for (width, height) in [(128, 128), (96, 48), (256, 256)] {
+            for mix in mixes {
+                for seed in 0..2 {
+                    let params = with_mix(params(width, height, seed), mix);
+                    let (map, report) = generate_with_report(&params);
+                    check_ore_reach(&map, &report, &params);
+                }
+            }
         }
     }
 

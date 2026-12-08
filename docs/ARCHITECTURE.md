@@ -89,11 +89,13 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   the sim for the ground height under a float point; `to_fx_vec`/`to_vec2` convert map points (input-side float →
   fixed, fixed → float for rendering).
 - `scenario.rs`: the starting setup until missions exist: map and simulation from one seed; two players, each
-  with a construction yard near a point west or east of the map centre (of the rock sites within 30 tiles of
-  the nearest one, the one with the shortest path to ore, one sand step of cost per tile moved), a refinery
-  beside it (the allowed site closest to ore by path), 1000 credits (`World::set_credits`) and six units
-  (tanks, harvesters) on the open tiles around the yard (`World::spawn_building`, `World::spawn_unit` before the
-  first step). `LOCAL_PLAYER` is player 0. The `Roster` resource maps unit kinds to models (by name) and players to team
+  with a construction yard on its own half of the map, at least 6 tiles from the centre line (of those rock
+  sites, the one with the shortest drive to ore plus one sand step of cost per tile from the site nearest a
+  point 10 tiles west or east of the centre), a refinery beside it (the allowed site closest to ore by drive),
+  1000 credits (`World::set_credits`) and six units (tanks, harvesters) on the open tiles around the yard that
+  can drive to the refinery (`World::spawn_building`, `World::spawn_unit` before the first step). The best 24
+  yard sites are tried in order on a copy of the world; the first where the refinery fits and every base
+  still touches the walkable region richest in ore is kept, since buildings can wall in a ramp or a neck. `LOCAL_PLAYER` is player 0. The `Roster` resource maps unit kinds to models (by name) and players to team
   colours. R (`new_map_on_key`) replaces the world with the next seed of a fixed SplitMix64 sequence.
 - `units.rs`: `UnitsPlugin` (M1-12): one model per sim unit (`UnitView { id, yaw }` on the model root), spawned,
   placed and despawned by unit id each frame. Drawn at `lerp(prev_pos, pos, Time<Fixed>::overstep_fraction)`, so
@@ -278,6 +280,14 @@ Later:
   wedges 3 lanes wide and 4 tiles long, placed as a spanning tree over the walkable regions. A ramp that
   would cut a region apart is refused by a local check. `generate_with_report` lists the ramps and the
   regions left closed (tiny plateaus, ground walled in by mountains and the map edge).
+- Every *base area* (4-connected buildable tiles holding a 3×3 square, `mapgen::ore::base_areas`) stays open and
+  near ore, as far as the terrain mix allows. `mapgen::passes` keeps a 3-wide pass through any mountain ring
+  around room for a base (mountains are selected again without the pass tiles, so the share holds).
+  `mapgen::elevation` sinks a plateau no ramp fits to level 0, cliffs and all, and places the ramps again.
+  `mapgen::ore` places ore after the heights: where a base area is more than `MAX_ORE_DRIVE` (30 sand steps)
+  from ore, it raises the ore field a short drive away and selects the same number of ore tiles again.
+  `ore::drive_costs` (Dijkstra with the pathfinder's costs from many sources) is also what the client's start
+  setup scores sites with.
 - `Map::height_at(FxVec)` gives the ground height under a point (bilinear over the tile's corners, exact on
   flat ground and ramps).
 - Units move on the 2D grid (`FxVec`); their height comes from the map. Only projectiles and aircraft carry a
