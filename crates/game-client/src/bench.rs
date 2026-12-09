@@ -132,7 +132,7 @@ struct Bench {
     results: Vec<(Step, StepResult)>,
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "a Bevy system's parameters")]
 fn run(
     time: Res<Time<Real>>,
     mut bench: ResMut<Bench>,

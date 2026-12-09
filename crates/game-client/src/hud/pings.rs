@@ -15,8 +15,8 @@ use bevy::prelude::*;
 use super::{HudHover, HudInput, HudPanels};
 use crate::camera::MapView;
 use crate::picking::Pointer;
-use crate::sim::{self, Sim};
-use crate::terrain::STEP_HEIGHT;
+use crate::sim::Sim;
+use crate::terrain::{self};
 
 /// How long a ping lasts, seconds.
 pub const LIFETIME: f32 = 4.0;
@@ -216,7 +216,7 @@ fn draw(
             continue;
         };
         visibility.set_if_neq(Visibility::Inherited);
-        let ground = sim::ground_steps(world, at.x, at.y) * STEP_HEIGHT;
+        let ground = terrain::ground_height(world, at);
         *transform = Transform {
             translation: Vec3::new(at.x, ground + RING_LIFT, at.y),
             rotation: Quat::from_rotation_x(-FRAC_PI_2),

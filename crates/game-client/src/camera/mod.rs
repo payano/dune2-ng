@@ -22,8 +22,8 @@ use bevy::window::PrimaryWindow;
 pub use rig::{DEFAULT_DISTANCE, Lens, MAX_DISTANCE, MIN_DISTANCE, Pose, Rig, ZoomAnchor, to_ndc};
 
 use crate::picking;
-use crate::sim::{self, Sim};
-use crate::terrain::STEP_HEIGHT;
+use crate::sim::Sim;
+use crate::terrain::{self};
 
 /// Vertical field of view.
 const FOV_DEGREES: f32 = 40.0;
@@ -112,16 +112,10 @@ pub fn control(
     let window: Option<&Window> = window.as_deref().copied();
     let size = window.map_or(Vec2::ONE, Window::size);
     let cursor = window.and_then(Window::cursor_position);
-    let lens = match projection {
-        Projection::Perspective(p) => Lens {
-            fov: p.fov,
-            aspect: p.aspect_ratio,
-        },
-        _ => Lens {
-            fov: FOV_DEGREES.to_radians(),
-            aspect: size.x / size.y,
-        },
-    };
+    let lens = Lens::of(projection).unwrap_or(Lens {
+        fov: FOV_DEGREES.to_radians(),
+        aspect: size.x / size.y,
+    });
 
     // Dragging: the middle button grabs the ground; with Alt (or Alt and the left button) it
     // turns the view instead.
@@ -131,7 +125,7 @@ pub fn control(
     match (dragging, cursor, drag.last) {
         (true, Some(now), Some(last)) if now != last => {
             if alt {
-                rig.turn(-(now.x - last.x) / size.x * DRAG_TURN_PER_WIDTH);
+                rig.turn_now(-(now.x - last.x) / size.x * DRAG_TURN_PER_WIDTH);
             } else {
                 rig.drag(lens, to_ndc(last, size), to_ndc(now, size));
             }
@@ -223,6 +217,6 @@ pub fn apply(
 ) {
     let (ref mut view, ref mut transform) = *camera;
     let world = sim.world();
-    let height = |p: Vec2| sim::ground_steps(world, p.x, p.y) * STEP_HEIGHT;
+    let height = |p: Vec2| terrain::ground_height(world, p);
     **transform = view.0.update(time.delta_secs(), height);
 }

@@ -97,7 +97,7 @@ fn forget_missing(
     mut groups: ResMut<ControlGroups>,
     mut generation: Local<Option<u32>>,
 ) {
-    if generation.replace(sim.generation()) != Some(sim.generation()) {
+    if sim.world_replaced(&mut generation) {
         groups.set_if_neq(ControlGroups::default());
     }
     let world = sim.world();

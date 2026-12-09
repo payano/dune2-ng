@@ -40,8 +40,8 @@ use game_client::hud::HudHover;
 use game_client::models::TeamColor;
 use game_client::picking::PickingSet;
 use game_client::scenario;
-use game_client::sim::{self, Sim};
-use game_client::terrain::STEP_HEIGHT;
+use game_client::sim::Sim;
+use game_client::terrain::{self};
 use tools::{Brush, MAX_RADIUS, ORE_RANGE, TOOL_KEYS, TOOLS};
 
 /// Where the editor offers map files and names new ones: `assets/maps`, beside the data files.
@@ -482,7 +482,7 @@ fn draw_starts(editor: Res<Editor>, sim: Res<Sim>, mut gizmos: Gizmos) {
     for (player, &(x, y)) in editor.data().starts.iter().enumerate() {
         let color = TeamColor::ALL[player % TeamColor::ALL.len()].color();
         let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
-        let ground = sim::ground_steps(world, cx, cy) * STEP_HEIGHT;
+        let ground = terrain::ground_height(world, Vec2::new(cx, cy));
         let at = Vec3::new(cx, ground + 0.05, cy);
         let flat = Isometry3d::new(at, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2));
         gizmos.circle(flat, 1.5, color).resolution(32);
@@ -1075,11 +1075,11 @@ pub(crate) mod tests {
             terrain: game_core::Terrain::Dunes,
         });
         sim.show_edit(ed.world());
-        assert_eq!((sim.revision(), sim.pieces()), (1, 0));
+        assert_eq!((sim.revision(), sim.pieces_revision()), (1, 0));
         ed.doc
             .apply(Op::Units(vec![Placed::new(0, "tank", (22, 17))]));
         sim.show_edit(ed.world());
-        assert_eq!((sim.revision(), sim.pieces()), (2, 1));
+        assert_eq!((sim.revision(), sim.pieces_revision()), (2, 1));
         assert_eq!(sim.world().units().len(), 1);
     }
 }

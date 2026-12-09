@@ -21,12 +21,13 @@ use std::collections::BTreeMap;
 use bevy::prelude::*;
 use game_core::{Building, PlayerId, ProjectileId, Target, World};
 
+use crate::buildings::footprint_centre;
 use crate::camera::MapView;
 use crate::fog::{self, Fog};
 use crate::scenario::LOCAL_PLAYER;
 use crate::selection::Selection;
 use crate::sim::{self, Sim};
-use crate::terrain::STEP_HEIGHT;
+use crate::terrain::{self};
 use crate::units::interpolate;
 
 /// How high over the ground shells fly, in world units (about a turret's height).
@@ -144,11 +145,7 @@ struct Flash {
 
 /// A map point at `lift` world units over the sim's ground.
 fn over_ground(world: &World, p: Vec2, lift: f32) -> Vec3 {
-    Vec3::new(
-        p.x,
-        sim::ground_steps(world, p.x, p.y) * STEP_HEIGHT + lift,
-        p.y,
-    )
+    Vec3::new(p.x, terrain::ground_height(world, p) + lift, p.y)
 }
 
 /// The radius and colour of an impact flash `age` seconds old: it swells fast and slows,
@@ -186,8 +183,7 @@ fn sync_shells(
     };
     let world = sim.world();
     let (generation, heading) = &mut *last;
-    let fresh = *generation != Some(sim.generation());
-    *generation = Some(sim.generation());
+    let fresh = sim.world_replaced(generation);
     if fresh {
         heading.clear();
     }
@@ -430,11 +426,7 @@ fn draw_slowed_guns(
     let (right, up) = (camera.right().as_vec3(), camera.up().as_vec3());
     let alpha = bolt_alpha(time.elapsed_secs());
     for building in guns {
-        #[expect(clippy::cast_precision_loss, reason = "map coordinates are small")]
-        let centre = Vec2::new(
-            building.origin.0 as f32 + building.size.0 as f32 / 2.0,
-            building.origin.1 as f32 + building.size.1 as f32 / 2.0,
-        );
+        let centre = footprint_centre(building.origin, building.size);
         let middle = over_ground(world, centre, BOLT.0);
         let points = BOLT_SHAPE.map(|(x, y)| middle + (right * x + up * y) * BOLT.1);
         back.linestrip(points, Color::srgba(0.05, 0.05, 0.05, 0.85 * alpha));

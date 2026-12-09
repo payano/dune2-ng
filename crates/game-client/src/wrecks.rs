@@ -25,7 +25,7 @@ use crate::fog::{self, Fog};
 use crate::models::{ModelLibrary, spawn_ruin, spawn_wreck};
 use crate::scenario::Roster;
 use crate::sim::{self, Sim, SimEvents};
-use crate::terrain::STEP_HEIGHT;
+use crate::terrain::{self};
 use crate::units::{UnitView, UnitsSet, placement};
 
 /// How long a fireball burns, seconds of game time.
@@ -196,11 +196,7 @@ fn ticks_to_seconds(ticks: i64) -> f32 {
 
 /// A map point at `lift` world units over the sim's ground.
 fn over_ground(world: &World, p: Vec2, lift: f32) -> Vec3 {
-    Vec3::new(
-        p.x,
-        sim::ground_steps(world, p.x, p.y) * STEP_HEIGHT + lift,
-        p.y,
-    )
+    Vec3::new(p.x, terrain::ground_height(world, p) + lift, p.y)
 }
 
 fn remember_poses(events: Res<SimEvents>, units: Query<&UnitView>, mut poses: ResMut<WreckPoses>) {
@@ -437,8 +433,7 @@ fn sync_wrecks(
         return;
     };
     let world = sim.world();
-    let fresh = *generation != Some(sim.generation());
-    *generation = Some(sim.generation());
+    let fresh = sim.world_replaced(&mut generation);
     let find = |id: WreckId| {
         let wrecks = world.wrecks();
         wrecks

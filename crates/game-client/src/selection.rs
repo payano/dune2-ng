@@ -250,7 +250,7 @@ pub fn formation_orders(
     let units: Vec<(UnitId, Vec2)> = selection
         .iter()
         .filter_map(|&id| {
-            let unit = world.unit(id).filter(|u| u.owner == LOCAL_PLAYER)?;
+            let unit = world.unit(id).filter(|_| selectable(world, id))?;
             let from = if queue {
                 crate::orders::route_end(world, id)?
             } else {
@@ -279,7 +279,7 @@ fn forget_missing(
     mut selection: ResMut<Selection>,
     mut generation: Local<Option<u32>>,
 ) {
-    if generation.replace(sim.generation()) != Some(sim.generation()) {
+    if sim.world_replaced(&mut generation) {
         selection.set_if_neq(Selection::default());
     }
     let world = sim.world();

@@ -8,7 +8,7 @@
 //! continuous, linear function of time (one tick behind the sim), whatever the frame rate.
 //!
 //! # Height and facing
-//! Height is the sim's ground under the drawn position ([`crate::sim::ground_steps`]); the
+//! Height is the sim's ground under the drawn position ([`crate::terrain::ground_height`]); the
 //! model tilts with the ground's slope (ramps). Units have no heading in the sim, so it is
 //! derived here from the last tick's movement and eased (game time, so turning pauses with
 //! the game).
@@ -25,8 +25,8 @@ use game_core::{UnitId, World};
 
 use crate::models::{ModelLibrary, TurretYaw, spawn_model};
 use crate::scenario::Roster;
-use crate::sim::{self, Sim};
-use crate::terrain::STEP_HEIGHT;
+use crate::sim::{self, PiecesSeen, Sim};
+use crate::terrain::{self};
 
 /// How fast a unit's drawn heading turns toward its movement, in radians per second of game
 /// time.
@@ -94,7 +94,7 @@ pub fn ground_normal(height: impl Fn(Vec2) -> f32, p: Vec2, reach: f32) -> Vec3 
 
 /// A unit's model placement at map point `p` with heading `yaw`, tilted with the ground.
 pub fn placement(world: &World, p: Vec2, yaw: f32) -> Transform {
-    let height = |q: Vec2| sim::ground_steps(world, q.x, q.y) * STEP_HEIGHT;
+    let height = |q: Vec2| terrain::ground_height(world, q);
     let up = ground_normal(height, p, TILT_REACH);
     Transform::from_xyz(p.x, height(p), p.y)
         .with_rotation(Quat::from_rotation_arc(Vec3::Y, up) * Quat::from_rotation_y(yaw))
@@ -114,16 +114,14 @@ fn sync_units(
     fixed: Res<Time<Fixed>>,
     time: Res<Time<Virtual>>,
     mut views: Query<(Entity, &mut UnitView, &mut Transform, &mut TurretYaw)>,
-    mut generation: Local<Option<(u32, u32)>>,
+    mut drawn: Local<PiecesSeen>,
 ) {
     let Some(library) = library else {
         return;
     };
     let world = sim.world();
     // A new world, or units changed in the editor: all drawn again.
-    let key = (sim.generation(), sim.pieces());
-    let fresh = *generation != Some(key);
-    *generation = Some(key);
+    let fresh = sim.pieces_replaced(&mut drawn);
     let alpha = fixed.overstep_fraction();
     let max_turn = TURN_RATE * time.delta_secs();
 

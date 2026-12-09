@@ -231,7 +231,8 @@ fn update_texture(
     let world = sim.world();
     let map = world.map();
     let size = (map.width().unsigned_abs(), map.height().unsigned_abs());
-    let fresh = texture.generation != Some(sim.generation()) || texture.size != size;
+    let replaced = sim.world_replaced(&mut texture.generation);
+    let fresh = replaced || texture.size != size;
     let vision = world.vision(LOCAL_PLAYER);
     let goal = |i: usize| {
         if !fog.enabled {
@@ -241,7 +242,6 @@ fn update_texture(
     };
     let mut changed = fresh;
     if fresh {
-        texture.generation = Some(sim.generation());
         texture.size = size;
         texture.values = (0..(size.0 * size.1) as usize).map(goal).collect();
     } else {

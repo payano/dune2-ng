@@ -33,8 +33,8 @@ use super::{Editor, Status};
 use game_client::hud::HudHover;
 use game_client::picking::Pointer;
 use game_client::scenario::{self, PieceProblem, START_BUILDING};
-use game_client::sim::{self, Sim};
-use game_client::terrain::STEP_HEIGHT;
+use game_client::sim::Sim;
+use game_client::terrain::{self};
 
 /// A tool in the toolbox.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -907,11 +907,7 @@ pub fn draw_edges<G: GizmoConfigGroup>(
 
 /// The point on the ground of `world` at `p` (tile units), lifted a little.
 pub fn on_ground(world: &World, p: Vec2) -> Vec3 {
-    Vec3::new(
-        p.x,
-        sim::ground_steps(world, p.x, p.y) * STEP_HEIGHT + OUTLINE_LIFT,
-        p.y,
-    )
+    Vec3::new(p.x, terrain::ground_height(world, p) + OUTLINE_LIFT, p.y)
 }
 
 /// The tiles of the footprint `(origin, size)` that lie on `world`'s map.

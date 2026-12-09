@@ -29,7 +29,7 @@ use crate::picking::{PickingSet, Pointer};
 use crate::placement::{Placement, PlacementInput};
 use crate::scenario::LOCAL_PLAYER;
 use crate::sim::{self, PendingCommands, Sim};
-use crate::terrain::STEP_HEIGHT;
+use crate::terrain::{self};
 
 const PANEL_BG: Color = Color::srgba(0.05, 0.05, 0.06, 0.78);
 const BUTTON_BG: Color = Color::srgba(0.18, 0.18, 0.2, 0.95);
@@ -674,7 +674,7 @@ fn draw_flags(
         .filter(|b| b.owner == LOCAL_PLAYER)
         .filter_map(|b| {
             let p = sim::to_vec2(b.production.rally?);
-            let y = sim::ground_steps(world, p.x, p.y) * STEP_HEIGHT;
+            let y = terrain::ground_height(world, p);
             Some((b.id, Vec3::new(p.x, y, p.y)))
         })
         .collect();

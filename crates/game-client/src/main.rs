@@ -1,4 +1,4 @@
-//! The game executable: window, input, rendering and audio around the `game-core` simulation.
+//! The game executable: window, input and rendering around the `game-core` simulation.
 
 // Bevy system parameters (`Res<T>`, `Query<..>`, `Commands`) are written without their
 // lifetimes everywhere in Bevy code; spelling out `'_` on each would only add noise.

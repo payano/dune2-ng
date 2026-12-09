@@ -174,7 +174,10 @@ impl Canvas {
     fn index(&self, x: i32, y: i32) -> Option<usize> {
         let w = i32::try_from(self.width).ok()?;
         let h = i32::try_from(self.height).ok()?;
-        ((0..w).contains(&x) && (0..h).contains(&y)).then(|| usize::try_from(y * w + x).ok())?
+        if !(0..w).contains(&x) || !(0..h).contains(&y) {
+            return None;
+        }
+        usize::try_from(y * w + x).ok()
     }
 
     /// Blends `colour` (its alpha as opacity) into the pixel, if on the canvas.
@@ -266,7 +269,8 @@ struct Minimap {
     image: Handle<Image>,
     base: Canvas,
     scale: f32,
-    generation: u32,
+    /// The [`Sim::generation`] drawn; `None` forces the first build.
+    generation: Option<u32>,
     ore_full: u16,
     base_age: f32,
     redraw_age: f32,
@@ -333,8 +337,7 @@ fn spawn(mut commands: Commands, sim: Res<Sim>, images: Option<ResMut<Assets<Ima
             pixels: Vec::new(),
         },
         scale,
-        // Forces the first build.
-        generation: u32::MAX,
+        generation: None,
         ore_full: 1,
         base_age: 0.0,
         redraw_age: f32::INFINITY,
@@ -422,7 +425,7 @@ fn redraw(
     minimap.redraw_age += dt;
     let world = sim.world();
     let map = world.map();
-    let new_world = minimap.generation != sim.generation();
+    let new_world = sim.world_replaced(&mut minimap.generation);
     if new_world {
         let (width, height, scale) = image_size(map.width(), map.height());
         if (width, height) != (minimap.base.width, minimap.base.height) {
@@ -434,7 +437,6 @@ fn redraw(
         minimap.base.width = width;
         minimap.base.height = height;
         minimap.scale = scale;
-        minimap.generation = sim.generation();
         minimap.ore_full = map.ore_layer().iter().copied().max().unwrap_or(1).max(1);
     }
     if new_world || minimap.base_age >= ORE_REFRESH {
@@ -477,12 +479,8 @@ fn redraw(
         }
     }
     if let Some(camera) = camera
-        && let Projection::Perspective(p) = camera.1
+        && let Some(lens) = Lens::of(camera.1)
     {
-        let lens = Lens {
-            fov: p.fov,
-            aspect: p.aspect_ratio,
-        };
         let outline = view_outline(camera.0, lens);
         for (i, &a) in outline.iter().enumerate() {
             let b = outline[(i + 1) % outline.len()];

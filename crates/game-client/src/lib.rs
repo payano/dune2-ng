@@ -1,4 +1,4 @@
-//! The game client: window, input, rendering and audio around the `game-core` simulation.
+//! The game client: window, input and rendering around the `game-core` simulation.
 //!
 //! A library shared by the two programs: the game (`src/main.rs`) and the editor
 //! (`crates/game-editor`: map editor and unit designer).

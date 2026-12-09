@@ -8,7 +8,7 @@
 //!   screenshot mode (`--pick`), where there is no cursor; the pick is logged and marked.
 //!
 //! # What the terrain hit is
-//! Rays meet the *simulation's* ground ([`crate::sim::ground_steps`]: bilinear over each
+//! Rays meet the *simulation's* ground ([`crate::terrain::ground_height`]: bilinear over each
 //! tile's corners), which is what commands act on. The drawn ground matches it exactly on
 //! walkable tiles; on cliff tiles the drawn face is reshaped (`terrain/surface.rs`: rounded
 //! outlines, terraced faces, mountain peaks), so a ray at a drawn cliff face or peak lands on
@@ -34,8 +34,8 @@ pub use ray::{Bounds, Eye, Ground, TerrainHit};
 
 use crate::camera::{self, Lens, MapView};
 use crate::models::Model;
-use crate::sim::{self, Sim};
-use crate::terrain::STEP_HEIGHT;
+use crate::sim::Sim;
+use crate::terrain::{self, STEP_HEIGHT};
 
 /// Toggles the debug marker on the pick.
 const MARKER_KEY: KeyCode = KeyCode::F4;
@@ -75,7 +75,7 @@ pub fn ground(world: &World) -> Ground<impl Fn(Vec2) -> f32 + '_> {
     Ground {
         size: Vec2::new(map.width() as f32, map.height() as f32),
         heights: (step(layer.iter().min()), step(layer.iter().max())),
-        height: move |p: Vec2| sim::ground_steps(world, p.x, p.y) * STEP_HEIGHT,
+        height: move |p: Vec2| terrain::ground_height(world, p),
     }
 }
 
@@ -130,13 +130,7 @@ impl Picker<'_, '_> {
     pub fn eye(&self) -> Option<(Eye, Vec2)> {
         let (camera, transform, projection) = self.camera.single().ok()?;
         let viewport = camera.logical_viewport_size()?;
-        let lens = match projection {
-            Projection::Perspective(p) => Lens {
-                fov: p.fov,
-                aspect: p.aspect_ratio,
-            },
-            _ => return None,
-        };
+        let lens = Lens::of(projection)?;
         Some((
             Eye {
                 transform: *transform,

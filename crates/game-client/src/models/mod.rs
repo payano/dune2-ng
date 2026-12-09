@@ -198,8 +198,7 @@ struct ModelAsset {
 struct PartAsset {
     name: PartName,
     mount: Transform,
-    fixed: Option<Handle<Mesh>>,
-    team: Option<Handle<Mesh>>,
+    meshes: MeshPair,
     /// The extras that go on this part, by name.
     extras: Vec<(String, MeshPair)>,
 }
@@ -273,18 +272,14 @@ fn build_library(
         blueprint
             .parts
             .into_iter()
-            .map(|part| {
-                let meshes = pair(part.meshes);
-                PartAsset {
-                    name: part.name,
-                    mount: part.mount,
-                    fixed: meshes.fixed,
-                    team: meshes.team,
-                    extras: extras
-                        .extract_if(.., |(on, ..)| *on == part.name)
-                        .map(|(_, name, meshes)| (name, meshes))
-                        .collect(),
-                }
+            .map(|part| PartAsset {
+                name: part.name,
+                mount: part.mount,
+                meshes: pair(part.meshes),
+                extras: extras
+                    .extract_if(.., |(on, ..)| *on == part.name)
+                    .map(|(_, name, meshes)| (name, meshes))
+                    .collect(),
             })
             .collect()
     };
@@ -329,12 +324,10 @@ fn build_library(
         perceptual_roughness: 0.95,
         ..default()
     }));
-    let join = pair(structures::wall_join());
     let wall_join = PartAsset {
         name: PartName::Join,
         mount: Transform::IDENTITY,
-        fixed: join.fixed,
-        team: join.team,
+        meshes: pair(structures::wall_join()),
         extras: Vec::new(),
     };
     commands.insert_resource(ModelLibrary {
@@ -598,11 +591,7 @@ fn spawn_part(
     let entity = commands
         .spawn((part.name, mount, Visibility::default(), ChildOf(root)))
         .id();
-    let meshes = MeshPair {
-        fixed: part.fixed.clone(),
-        team: part.team.clone(),
-    };
-    spawn_meshes(commands, paint, &meshes, entity);
+    spawn_meshes(commands, paint, &part.meshes, entity);
     entity
 }
 

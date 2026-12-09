@@ -38,6 +38,13 @@ use material::TerrainMaterialPlugin;
 use mesh::ChunkMesh;
 pub use mesh::LEVELS;
 pub use surface::STEP_HEIGHT;
+
+/// The height above the map's zero of the simulation's ground under map point `p` (tile
+/// units), in world units: [`crate::sim::ground_steps`] times [`STEP_HEIGHT`]. What everything
+/// drawn on the ground stands on.
+pub fn ground_height(world: &game_core::World, p: Vec2) -> f32 {
+    crate::sim::ground_steps(world, p) * STEP_HEIGHT
+}
 use surface::{MARGIN, SUB, Surface};
 
 /// Tiles per chunk side.
@@ -180,17 +187,17 @@ fn bounds_of(levels: &[ChunkMesh]) -> (Vec3, Vec3) {
 
 /// The map layers as last meshed.
 struct Seen {
-    /// The world's tick and the [`Sim::revision`] (map editor edits) meshed.
-    tick: (u64, u32),
+    /// When it was meshed: the world's tick and the [`Sim::revision`] (map editor edits).
+    at: (u64, u32),
     heights: Vec<u8>,
     terrain: Vec<Terrain>,
     ore_levels: Vec<u8>,
 }
 
 impl Seen {
-    fn of(map: &Map, tick: (u64, u32)) -> Seen {
+    fn of(map: &Map, at: (u64, u32)) -> Seen {
         Seen {
-            tick,
+            at,
             heights: map.height_layer().to_vec(),
             terrain: map.terrain_layer().to_vec(),
             ore_levels: map.ore_layer().iter().map(|&o| ore::ore_level(o)).collect(),
@@ -327,13 +334,13 @@ fn sync(
         return;
     };
     let world = sim.world();
-    let tick = (world.tick(), sim.revision());
-    if tick == view.seen.tick {
+    let now = (world.tick(), sim.revision());
+    if now == view.seen.at {
         return;
     }
     let map = world.map();
     let changes = Changes::between(&view.seen, map);
-    view.seen = Seen::of(map, tick);
+    view.seen = Seen::of(map, now);
     let view = view.into_inner();
 
     let mut ore_dirty = changes.ore;

@@ -32,9 +32,9 @@ use crate::build_panel::is_choosing_rally;
 use crate::picking::Pointer;
 use crate::placement::{PlacementInput, is_placing};
 use crate::scenario::LOCAL_PLAYER;
-use crate::selection::{Selection, formation_orders, move_orders};
+use crate::selection::{Selection, formation_orders, move_orders, selectable};
 use crate::sim::{self, PendingCommands, Sim};
-use crate::terrain::STEP_HEIGHT;
+use crate::terrain::{self};
 use crate::units::UnitView;
 
 /// How long a right click's marker shows, in seconds.
@@ -138,7 +138,7 @@ pub fn smart_orders(
     let own: BTreeSet<UnitId> = selection
         .iter()
         .copied()
-        .filter(|&id| world.unit(id).is_some_and(|u| u.owner == LOCAL_PLAYER))
+        .filter(|&id| selectable(world, id))
         .collect();
     let harvesters: Vec<UnitId> = own
         .iter()
@@ -216,7 +216,7 @@ pub fn attack_move_orders(
 ) -> Vec<Command> {
     if !selection
         .iter()
-        .any(|&id| is_armed(world, id) && owned(world, id))
+        .any(|&id| is_armed(world, id) && selectable(world, id))
     {
         return Vec::new();
     }
@@ -235,7 +235,7 @@ pub fn guard_orders(world: &World, selection: &BTreeSet<UnitId>, queue: bool) ->
     selection
         .iter()
         .copied()
-        .filter(|&id| owned(world, id) && is_armed(world, id))
+        .filter(|&id| selectable(world, id) && is_armed(world, id))
         .filter_map(|id| {
             let at = if queue {
                 route_end(world, id)?
@@ -250,10 +250,6 @@ pub fn guard_orders(world: &World, selection: &BTreeSet<UnitId>, queue: bool) ->
             })
         })
         .collect()
-}
-
-fn owned(world: &World, id: UnitId) -> bool {
-    world.unit(id).is_some_and(|u| u.owner == LOCAL_PLAYER)
 }
 
 /// Up to `n` ore tiles nearest `tile` (within [`ORE_REACH`]), nearest first, ties north
@@ -332,7 +328,7 @@ fn attack_move_input(
     let armed = selection
         .0
         .iter()
-        .any(|&id| owned(world, id) && is_armed(world, id));
+        .any(|&id| selectable(world, id) && is_armed(world, id));
     let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
     if keys.just_pressed(KeyCode::KeyF) && !ctrl && armed {
         mode.0 = true;
@@ -474,11 +470,7 @@ fn give_screen_orders(
 
 /// A map point (tile units) as a world position just over the ground.
 fn lifted(world: &World, p: Vec2) -> Vec3 {
-    Vec3::new(
-        p.x,
-        sim::ground_steps(world, p.x, p.y) * STEP_HEIGHT + LIFT,
-        p.y,
-    )
+    Vec3::new(p.x, terrain::ground_height(world, p) + LIFT, p.y)
 }
 
 fn draw_routes(
@@ -499,7 +491,7 @@ fn draw_routes(
             let (a, b) = (lifted(world, pair[0].0), lifted(world, pair[1].0));
             gizmos.line(a, b, pair[1].1.color().with_alpha(0.7));
         }
-        for &(p, intent) in &points[1..] {
+        for &(p, intent) in points.iter().skip(1) {
             marker(&mut gizmos, lifted(world, p), 0.22, intent.color());
         }
     }

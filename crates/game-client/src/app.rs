@@ -28,7 +28,7 @@ use crate::placement::{PlacementInput, PlacementPlugin, ScreenGhost};
 use crate::scenario::{self, Roster};
 use crate::screenshot::{ScreenshotPlugin, ScreenshotTarget};
 use crate::selection::{ScreenSelect, SelectionPlugin};
-use crate::sim::{Sim, SimPlugin};
+use crate::sim::{self, Sim, SimPlugin};
 use crate::speed::SpeedPlugin;
 use crate::terrain;
 use crate::units::UnitsPlugin;
@@ -80,7 +80,7 @@ pub fn build(
         app.insert_resource(ScreenSelect(Rect::new(x0, y0, x1, y1)));
     }
     if let Some((x, y)) = view.ping {
-        app.insert_resource(ScreenPing(Vec2::new(x as f32 + 0.5, y as f32 + 0.5)));
+        app.insert_resource(ScreenPing(sim::tile_centre(x, y)));
     }
     if let Some((name, origin)) = &view.ghost {
         let kind = rules
@@ -104,7 +104,7 @@ pub fn build(
             .expect("main checks --place against the rules");
         let id = world
             .spawn_building(scenario::LOCAL_PLAYER, kind, *origin)
-            .map_err(|error| format!("--place {name} at {origin:?}: {error:?}"))?;
+            .map_err(|error| format!("--place {name} at {origin:?}: {error}"))?;
         placed.push(id);
     }
     for (name, player, (x, y)) in &view.spawn {
@@ -122,10 +122,7 @@ pub fn build(
         );
     }
     if !view.orders.is_empty() {
-        let points = view
-            .orders
-            .iter()
-            .map(|&(x, y)| Vec2::new(x as f32 + 0.5, y as f32 + 0.5));
+        let points = view.orders.iter().map(|&(x, y)| sim::tile_centre(x, y));
         app.insert_resource(ScreenOrders(points.collect()));
     }
     if let Some(percent) = view.construct {
@@ -282,9 +279,10 @@ fn spawn_camera(
 ) {
     let map = sim.world().map();
     let map_size = Vec2::new(map.width() as f32, map.height() as f32);
-    let focus = start.0.center.map_or(map_size / 2.0, |(x, y)| {
-        Vec2::new(x as f32 + 0.5, y as f32 + 0.5)
-    });
+    let focus = start
+        .0
+        .center
+        .map_or(map_size / 2.0, |(x, y)| sim::tile_centre(x, y));
     let distance = start.0.distance.unwrap_or(DEFAULT_DISTANCE);
     let yaw = start.0.yaw.unwrap_or(0.0).to_radians();
     let view = MapView::new(map_size, focus, distance, yaw);

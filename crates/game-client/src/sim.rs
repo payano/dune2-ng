@@ -16,7 +16,7 @@ pub struct Sim {
     seed: u64,
     generation: u32,
     revision: u32,
-    pieces: u32,
+    pieces_revision: u32,
 }
 
 impl Sim {
@@ -27,7 +27,7 @@ impl Sim {
             seed,
             generation: 0,
             revision: 0,
-            pieces: 0,
+            pieces_revision: 0,
         }
     }
 
@@ -43,6 +43,13 @@ impl Sim {
     /// Counts [`Sim::replace`] calls, so views of the world know to start over.
     pub fn generation(&self) -> u32 {
         self.generation
+    }
+
+    /// Whether the world was replaced since `seen`, the [`Sim::generation`] a view last drew
+    /// (`None`: nothing drawn yet). Records the current generation in `seen`, so the next call
+    /// says `false` until the world is replaced again.
+    pub fn world_replaced(&self, seen: &mut Option<u32>) -> bool {
+        seen.replace(self.generation) != Some(self.generation)
     }
 
     /// Starts over with a fresh `world` made from `seed`. Not a change to the running
@@ -65,14 +72,23 @@ impl Sim {
 
     /// Counts [`Sim::show_edit`] calls that changed the buildings or units: their views draw
     /// them all again (an edited world numbers them afresh, so ids do not follow them).
-    pub fn pieces(&self) -> u32 {
-        self.pieces
+    pub fn pieces_revision(&self) -> u32 {
+        self.pieces_revision
+    }
+
+    /// Whether the buildings and units were replaced since `seen` (`None`: nothing drawn yet):
+    /// by a new world, or by an edit that changed them ([`Sim::pieces_revision`]). Their views
+    /// then draw them all again. Records the current state in `seen`, like
+    /// [`Sim::world_replaced`].
+    pub fn pieces_replaced(&self, seen: &mut PiecesSeen) -> bool {
+        let now = (self.generation, self.pieces_revision);
+        seen.replace(now) != Some(now)
     }
 
     /// The map editor only, which never steps the world: shows `world`, a fresh world on the
     /// edited map of the same size. Views keep what they drew and redraw only what differs
     /// (the terrain re-meshes the chunks an edit reaches; buildings and units are drawn again
-    /// if any of them changed: [`Sim::pieces`]), unlike [`Sim::replace`].
+    /// if any of them changed: [`Sim::pieces_revision`]), unlike [`Sim::replace`].
     pub fn show_edit(&mut self, world: World) {
         debug_assert_eq!(
             (world.map().width(), world.map().height()),
@@ -80,12 +96,16 @@ impl Sim {
             "an edit keeps the map's size; a new size is a new world"
         );
         if world.buildings() != self.world.buildings() || world.units() != self.world.units() {
-            self.pieces += 1;
+            self.pieces_revision += 1;
         }
         self.world = world;
         self.revision += 1;
     }
 }
+
+/// The buildings and units a view last drew, for [`Sim::pieces_replaced`]: the
+/// [`Sim::generation`] and [`Sim::pieces_revision`], `None` before the first drawing.
+pub type PiecesSeen = Option<(u32, u32)>;
 
 /// The sim's events from the ticks run this frame (none, one or several), in order. Emptied
 /// in `First`, filled in `FixedUpdate`, read by effects in `Update`.
@@ -124,12 +144,11 @@ pub(crate) fn step_world(
     events.0.extend_from_slice(sim.world.events());
 }
 
-/// The ground height in steps under the map point `(x, y)` in tile units, as the simulation
-/// sees it. Converting a float position into fixed point is the input side of the
-/// float/fixed boundary, so this is allowed in the client.
-pub fn ground_steps(world: &World, x: f32, y: f32) -> f32 {
-    let height = world.map().height_at(FxVec::new(to_fx(x), to_fx(y)));
-    from_fx(height)
+/// The ground height in steps under the map point `p` in tile units, as the simulation sees
+/// it. Converting a float position into fixed point is the input side of the float/fixed
+/// boundary, so this is allowed in the client.
+pub fn ground_steps(world: &World, p: Vec2) -> f32 {
+    from_fx(world.map().height_at(to_fx_vec(p)))
 }
 
 /// A map point in tile units as a fixed-point position: the input side of the float/fixed
@@ -141,6 +160,12 @@ pub fn to_fx_vec(p: Vec2) -> FxVec {
 /// A fixed-point position as a map point in tile units, for rendering.
 pub fn to_vec2(p: FxVec) -> Vec2 {
     Vec2::new(from_fx(p.x), from_fx(p.y))
+}
+
+/// The map point (tile units) at the centre of tile (`x`, `y`), for rendering.
+pub fn tile_centre(x: i32, y: i32) -> Vec2 {
+    #[expect(clippy::cast_precision_loss, reason = "tile coordinates on a map")]
+    Vec2::new(x as f32 + 0.5, y as f32 + 0.5)
 }
 
 /// Rounds to the nearest fixed-point value; saturates far outside any map.
@@ -170,12 +195,12 @@ mod tests {
         let mut map = Map::new(4, 4);
         map.set_corner_height(2, 2, 4);
         let world = World::new(game_core::Rules::default(), map, 1);
-        assert_eq!(ground_steps(&world, 2.0, 2.0), 4.0);
-        assert_eq!(ground_steps(&world, 0.5, 0.5), 0.0);
-        assert_eq!(ground_steps(&world, 1.5, 1.5), 1.0);
-        assert_eq!(ground_steps(&world, 2.5, 2.0), 2.0);
+        assert_eq!(ground_steps(&world, Vec2::new(2.0, 2.0)), 4.0);
+        assert_eq!(ground_steps(&world, Vec2::new(0.5, 0.5)), 0.0);
+        assert_eq!(ground_steps(&world, Vec2::new(1.5, 1.5)), 1.0);
+        assert_eq!(ground_steps(&world, Vec2::new(2.5, 2.0)), 2.0);
         // Off the map: the nearest map point.
-        assert_eq!(ground_steps(&world, -100.0, 1e9), 0.0);
+        assert_eq!(ground_steps(&world, Vec2::new(-100.0, 1e9)), 0.0);
     }
 
     #[test]

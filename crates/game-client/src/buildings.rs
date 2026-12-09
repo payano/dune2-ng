@@ -32,8 +32,8 @@ use crate::models::{
     spawn_wall_join,
 };
 use crate::scenario::Roster;
-use crate::sim::{self, Sim};
-use crate::terrain::STEP_HEIGHT;
+use crate::sim::{self, PiecesSeen, Sim};
+use crate::terrain::{self};
 use crate::units::{facing_yaw, turn_towards};
 
 /// How long the construction animation runs, in sim ticks (2.5 s at 1x).
@@ -102,11 +102,8 @@ pub fn footprint_centre(origin: (i32, i32), size: (i32, i32)) -> Vec2 {
 /// flat (a placement rule), so that is their whole ground.
 pub fn footprint_placement(world: &World, origin: (i32, i32), size: (i32, i32)) -> Transform {
     let c = footprint_centre(origin, size);
-    Transform::from_xyz(c.x, sim::ground_steps(world, c.x, c.y) * STEP_HEIGHT, c.y)
+    Transform::from_xyz(c.x, terrain::ground_height(world, c), c.y)
 }
-
-/// What the drawn buildings were drawn for: the [`Sim::generation`] and [`Sim::pieces`].
-type ViewKey = (u32, u32);
 
 /// Keeps one model per building the local player knows of ([`fog::known_buildings`]: their
 /// own, and enemy buildings as last seen): spawns the new, despawns the forgotten.
@@ -117,7 +114,7 @@ fn sync_buildings(
     screen: Option<Res<ScreenConstruct>>,
     fog: Option<Res<Fog>>,
     views: Query<(Entity, &BuildingView)>,
-    mut last: Local<(Option<ViewKey>, Option<BuildingId>)>,
+    mut last: Local<(PiecesSeen, Option<BuildingId>)>,
 ) {
     let Some(library) = library else {
         return;
@@ -125,8 +122,7 @@ fn sync_buildings(
     let world = sim.world();
     let (generation, newest) = &mut *last;
     // A new world, or buildings changed in the editor: all drawn again.
-    let key = (sim.generation(), sim.pieces());
-    let fresh = generation.replace(key) != Some(key);
+    let fresh = sim.pieces_replaced(generation);
     if fresh {
         *newest = None;
     }
