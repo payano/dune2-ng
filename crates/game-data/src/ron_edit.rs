@@ -77,6 +77,54 @@ where
     Ok(patched)
 }
 
+/// The text with the entry named `from` in the root's list `list` renamed to `to`, changing
+/// only that name. For files whose types cannot be serialised (yet), such as `models.ron`.
+/// `None` if no entry is named `from`, or one is already named `to` (two entries would share a
+/// name).
+///
+/// # Errors
+/// `text` is not RON this module can read.
+pub fn rename_entry(
+    text: &str,
+    list: &str,
+    from: &str,
+    to: &str,
+) -> Result<Option<String>, PatchError> {
+    let doc = parse(text)?;
+    let quote = |s: &str| ron::to_string(s).map_err(|e| PatchError::Serialize(e.to_string()));
+    let (from, to) = (quote(from)?, quote(to)?);
+    let Kind::Group { items, .. } = &doc.root.kind else {
+        return Ok(None);
+    };
+    let Some(Kind::Group { items: entries, .. }) = items
+        .iter()
+        .find(|item| matches!(&item.key, Some(Key::Field(f)) if f == list))
+        .map(|item| &item.value.kind)
+    else {
+        return Ok(None);
+    };
+    let named = |name: &str| {
+        entries
+            .iter()
+            .find(|e| entry_name(text, &e.value).as_deref() == Some(name))
+    };
+    if named(&to).is_some() {
+        return Ok(None);
+    }
+    let Some(Kind::Group { items: fields, .. }) = named(&from).map(|e| &e.value.kind) else {
+        return Ok(None);
+    };
+    let Some(name) = fields
+        .iter()
+        .find(|f| matches!(&f.key, Some(Key::Field(k)) if k == "name"))
+    else {
+        return Ok(None);
+    };
+    let mut out = text.to_owned();
+    out.replace_range(name.value.start..name.value.end, &to);
+    Ok(Some(out))
+}
+
 /// A parsed file: its root value and whether it enables `implicit_some`.
 struct Doc {
     root: Node,
@@ -974,5 +1022,23 @@ mod tests {
             patch("(units: [", &units),
             Err(PatchError::Syntax(..))
         ));
+    }
+
+    #[test]
+    fn an_entry_is_renamed_in_place() {
+        let models = shipped("models.ron");
+        let renamed = rename_entry(&models, "models", "tank", "battle_tank")
+            .expect("readable")
+            .expect("a tank model");
+        let (old, new) = changed_lines(&models, &renamed);
+        assert_eq!(old, ["            name: \"tank\","]);
+        assert_eq!(new, ["            name: \"battle_tank\","]);
+        // Nothing of that name, or the new name taken: unchanged.
+        assert_eq!(rename_entry(&models, "models", "ship", "boat"), Ok(None));
+        assert_eq!(
+            rename_entry(&models, "models", "tank", "harvester"),
+            Ok(None)
+        );
+        assert_eq!(rename_entry(&models, "parts", "tank", "x"), Ok(None));
     }
 }

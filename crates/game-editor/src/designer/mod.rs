@@ -1,7 +1,9 @@
 //! The unit designer (X-17): the game's unit, building and weapon types as lists with a form
 //! per entry, checked live the way the game loads them, and saved into the data files with
 //! their comments kept ([`doc`]). A running game picks saved changes up by itself (hot reload,
-//! M4-02); new, renamed or removed types need a new game.
+//! M4-02); new, renamed or removed types need a new game. A name typed into a form renames
+//! the entry when the field is left (Enter, or a click elsewhere), and with it everything that
+//! names it (X-18).
 //!
 //! It is a view of `game-editor` beside the map editor ([`EditorView`]): its panels cover the
 //! window while it is shown.
@@ -204,7 +206,10 @@ fn panel(mut contexts: EguiContexts, mut designer: ResMut<Designer>) -> Result {
                     .add_enabled(!names.is_empty(), egui::Button::new("Delete"))
                     .clicked()
                 {
-                    doc.remove(*table, selected[*table as usize]);
+                    *status = match doc.remove(*table, selected[*table as usize]) {
+                        Ok(()) => None,
+                        Err(why) => Some((format!("not deleted: {why}"), false)),
+                    };
                     let left = doc.names(*table).len();
                     selected[*table as usize] =
                         selected[*table as usize].min(left.saturating_sub(1));
@@ -216,27 +221,25 @@ fn panel(mut contexts: EguiContexts, mut designer: ResMut<Designer>) -> Result {
         egui::ScrollArea::vertical().show(ui, |ui| {
             let i = selected[*table as usize];
             let lists = Lists::of(doc);
-            match *table {
+            let rename = match *table {
                 Table::Units => {
-                    if let Some(unit) = doc.units.units.get_mut(i) {
-                        unit_form(ui, unit, &lists);
-                    }
+                    (doc.units.units.get_mut(i)).and_then(|unit| unit_form(ui, unit, &lists))
                 }
-                Table::Buildings => {
-                    if let Some(building) = doc.buildings.buildings.get_mut(i) {
-                        building_form(ui, building, &lists);
-                    }
-                }
-                Table::Weapons => {
-                    if let Some(weapon) = doc.weapons.weapons.get_mut(i) {
-                        weapon_form(ui, weapon, &lists);
-                    }
-                }
+                Table::Buildings => (doc.buildings.buildings.get_mut(i))
+                    .and_then(|building| building_form(ui, building, &lists)),
+                Table::Weapons => (doc.weapons.weapons.get_mut(i))
+                    .and_then(|weapon| weapon_form(ui, weapon, &lists)),
                 Table::Armours => {
-                    if let Some(armour) = doc.weapons.armours.get_mut(i) {
-                        armour_form(ui, armour);
-                    }
+                    (doc.weapons.armours.get(i)).and_then(|armour| armour_form(ui, armour, &lists))
                 }
+            };
+            if let Some(Rename { table, from, to }) = rename
+                && let Some(i) = doc.names(table).iter().position(|n| *n == from)
+            {
+                *status = match doc.rename(table, i, &to) {
+                    Ok(()) => None,
+                    Err(why) => Some((format!("not renamed: {why}"), false)),
+                };
             }
             ui.add_space(16.0);
             ui.separator();
@@ -249,8 +252,9 @@ fn panel(mut contexts: EguiContexts, mut designer: ResMut<Designer>) -> Result {
 const GOOD: egui::Color32 = egui::Color32::from_rgb(140, 220, 130);
 const BAD: egui::Color32 = egui::Color32::from_rgb(255, 120, 100);
 
-/// The names forms choose from.
+/// The names forms choose from, and the names taken in each table.
 struct Lists {
+    units: Vec<String>,
     armours: Vec<String>,
     weapons: Vec<String>,
     buildings: Vec<String>,
@@ -259,6 +263,7 @@ struct Lists {
 impl Lists {
     fn of(doc: &DataDoc) -> Lists {
         Lists {
+            units: doc.names(Table::Units),
             armours: doc.names(Table::Armours),
             weapons: doc.names(Table::Weapons),
             buildings: doc.names(Table::Buildings),
@@ -266,16 +271,40 @@ impl Lists {
     }
 }
 
-/// A two-column form: label (with a hover hint), then the field.
-fn form(ui: &mut egui::Ui, id: &str, rows: impl FnOnce(&mut Form<'_>)) {
+/// A rename asked for in a form's name field.
+#[derive(Clone, Debug)]
+struct Rename {
+    table: Table,
+    from: String,
+    to: String,
+}
+
+/// The text in the name field, for the entry named `from` of `table`. One for all forms, so
+/// a name typed and left by picking another entry is still committed.
+#[derive(Clone, Debug)]
+struct NameEdit {
+    table: Table,
+    from: String,
+    text: String,
+}
+
+/// A two-column form: label (with a hover hint), then the field. Returns the rename asked for
+/// in its name field, if any.
+fn form(ui: &mut egui::Ui, id: &str, rows: impl FnOnce(&mut Form<'_>)) -> Option<Rename> {
     egui::Grid::new(id)
         .num_columns(2)
         .spacing([16.0, 6.0])
-        .show(ui, |ui| rows(&mut Form { ui }));
+        .show(ui, |ui| {
+            let mut f = Form { ui, rename: None };
+            rows(&mut f);
+            f.rename
+        })
+        .inner
 }
 
 struct Form<'a> {
     ui: &'a mut egui::Ui,
+    rename: Option<Rename>,
 }
 
 impl Form<'_> {
@@ -283,9 +312,47 @@ impl Form<'_> {
         self.ui.label(label).on_hover_text(hint);
     }
 
-    fn text(&mut self, label: &str, hint: &str, value: &mut String) {
-        self.label(label, hint);
-        self.ui.text_edit_singleline(value);
+    /// The entry's name: typing edits a copy (red while empty or taken), which renames the
+    /// entry when the field is left.
+    fn name(&mut self, table: Table, current: &str, taken: &[String], hint: &str) {
+        self.label("name", hint);
+        let id = egui::Id::new("designer name");
+        let stored: Option<NameEdit> = self.ui.data_mut(|d| d.get_temp(id));
+        let fresh = || NameEdit {
+            table,
+            from: current.to_owned(),
+            text: current.to_owned(),
+        };
+        let mut edit = match stored {
+            Some(edit) if edit.table == table && edit.from == current => edit,
+            Some(left) => {
+                // Typed into while another entry was shown, and left by picking this one.
+                if left.text.trim() != left.from {
+                    self.rename = Some(Rename {
+                        table: left.table,
+                        from: left.from,
+                        to: left.text,
+                    });
+                }
+                fresh()
+            }
+            None => fresh(),
+        };
+        let name = edit.text.trim();
+        let bad = name.is_empty() || (name != current && taken.iter().any(|n| n == name));
+        let response = self
+            .ui
+            .add(egui::TextEdit::singleline(&mut edit.text).text_color_opt(bad.then_some(BAD)));
+        if response.lost_focus() && edit.text.trim() != current {
+            self.rename = Some(Rename {
+                table,
+                from: current.to_owned(),
+                to: edit.text.clone(),
+            });
+            // Shown again from the name the entry has after the rename (or kept, if refused).
+            edit = fresh();
+        }
+        self.ui.data_mut(|d| d.insert_temp(id, edit));
         self.ui.end_row();
     }
 
@@ -371,13 +438,14 @@ fn decimal_field(ui: &mut egui::Ui, salt: &str, value: &mut Decimal) {
     ui.data_mut(|d| d.insert_temp(id, text));
 }
 
-fn unit_form(ui: &mut egui::Ui, unit: &mut UnitDef, lists: &Lists) {
+fn unit_form(ui: &mut egui::Ui, unit: &mut UnitDef, lists: &Lists) -> Option<Rename> {
     ui.heading(format!("Unit: {}", unit.name));
     form(ui, "unit", |f| {
-        f.text(
-            "name",
-            "identifier used by maps, missions and the client",
-            &mut unit.name,
+        f.name(
+            Table::Units,
+            &unit.name,
+            &lists.units,
+            "identifier used by maps, missions and the client; renaming also renames its model",
         );
         f.decimal(
             "speed",
@@ -442,16 +510,18 @@ fn unit_form(ui: &mut egui::Ui, unit: &mut UnitDef, lists: &Lists) {
             );
         }
         build_rows(f, &mut unit.build, false, lists);
-    });
+    })
 }
 
-fn building_form(ui: &mut egui::Ui, building: &mut BuildingDef, lists: &Lists) {
+fn building_form(ui: &mut egui::Ui, building: &mut BuildingDef, lists: &Lists) -> Option<Rename> {
     ui.heading(format!("Building: {}", building.name));
     form(ui, "building", |f| {
-        f.text(
-            "name",
-            "identifier used by maps, missions and the client",
-            &mut building.name,
+        f.name(
+            Table::Buildings,
+            &building.name,
+            &lists.buildings,
+            "identifier used by maps, missions and the client; renaming carries through to \
+             what is made at it and the AI's build order",
         );
         f.number(
             "width",
@@ -502,7 +572,7 @@ fn building_form(ui: &mut egui::Ui, building: &mut BuildingDef, lists: &Lists) {
         );
         let wall = building.wall;
         build_rows(f, &mut building.build, wall, lists);
-    });
+    })
 }
 
 /// The `build` rows: whether it is produced, where, for how much and how long (walls: no
@@ -545,13 +615,14 @@ fn build_rows(f: &mut Form<'_>, build: &mut Option<BuildDef>, wall: bool, lists:
     }
 }
 
-fn weapon_form(ui: &mut egui::Ui, weapon: &mut WeaponDef, lists: &Lists) {
+fn weapon_form(ui: &mut egui::Ui, weapon: &mut WeaponDef, lists: &Lists) -> Option<Rename> {
     ui.heading(format!("Weapon: {}", weapon.name));
     form(ui, "weapon", |f| {
-        f.text(
-            "name",
-            "identifier units and buildings name it by",
-            &mut weapon.name,
+        f.name(
+            Table::Weapons,
+            &weapon.name,
+            &lists.weapons,
+            "identifier units and buildings name it by; renaming carries through to them",
         );
         f.number(
             "damage",
@@ -578,7 +649,7 @@ fn weapon_form(ui: &mut egui::Ui, weapon: &mut WeaponDef, lists: &Lists) {
         for armour in &lists.armours {
             versus_row(f, &mut weapon.versus, armour);
         }
-    });
+    })
 }
 
 /// One armour's percentage; armours not listed take 100.
@@ -594,15 +665,17 @@ fn versus_row(f: &mut Form<'_>, versus: &mut BTreeMap<String, u32>, armour: &str
     f.ui.end_row();
 }
 
-fn armour_form(ui: &mut egui::Ui, armour: &mut String) {
+fn armour_form(ui: &mut egui::Ui, armour: &str, lists: &Lists) -> Option<Rename> {
     ui.heading(format!("Armour: {armour}"));
     form(ui, "armour", |f| {
-        f.text(
-            "name",
-            "units and buildings name it in `armour`, weapons in `versus`",
+        f.name(
+            Table::Armours,
             armour,
+            &lists.armours,
+            "units and buildings name it in `armour`, weapons in `versus`; renaming carries \
+             through to them",
         );
-    });
+    })
 }
 
 /// The values that hold for the whole game.
