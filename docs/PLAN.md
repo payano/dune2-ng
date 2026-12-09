@@ -24,7 +24,7 @@ so the direction changed:
 | Engine | **Bevy** replaces Macroquad in `game-client`. `game-core` is unchanged and stays engine-free |
 | Height in gameplay | **Matters** (level B): high ground gives sight and range, ridges block line of sight, cliffs are crossed only at ramps, slopes slow vehicles, shells fly in arcs and can hit terrain, aircraft fly at altitude |
 | Physics | No physics engine in the sim (it can't stay deterministic). Purely visual effects (debris, wreck tumbling) may use client-side physics |
-| Art | **Stylized low-poly, made in code** for now: flat- or softly-shaded shapes, faction colours, strong lighting. Higher-poly models (glTF) will be loaded later, so model code sits behind one interface that a loaded model can replace |
+| Art | **Stylized low-poly, made in code** for now: flat- or softly-shaded shapes, faction colours, strong lighting. Higher-poly models (glTF) will be loaded later, so model code sits behind one interface that a loaded model can replace: a model contract (named parts, team colour material, mount points for upgrade parts, animation clip names; BACKLOG X-13) that code-made and imported models both meet. Whether the final look stays code-made or moves to imported models is open (X-15) |
 | Camera | Free RTS camera: pan, smooth zoom from overview down to near the ground, free rotation with a key to reset to north |
 | Controls and interface | Modern RTS conventions: control groups, shift-queued orders, rally points, smart right-click, a minimal heads-up interface and a minimap instead of a heavy sidebar |
 
