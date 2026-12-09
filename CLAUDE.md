@@ -18,7 +18,8 @@ Prefer solutions Claude can verify itself (tests, headless runs, screenshots) ov
 crates/game-core/    deterministic simulation (NO engine, NO floats, NO I/O)
 crates/game-data/    data formats + loading (units, maps, missions; serde/RON)
 crates/game-net/     lockstep networking (later)
-crates/game-client/  Bevy 3D frontend: render, input, UI, audio, editor → the executable
+crates/game-client/  Bevy 3D frontend: render, input, UI, audio → library + the game executable
+crates/game-editor/  map editor and unit designer → the editor executable (on game-client's library)
 assets/              models (glTF, later), textures, audio, maps, missions, data files
 docs/
 ```
@@ -27,8 +28,9 @@ docs/
 - Run: `cargo run --release -p game-client` (fullscreen; `-- --windowed` for a window)
 - Maps: `-- --map assets/maps/<file>.ron` plays a map file; `-- --seed <N> --save-map <file>` writes the map a
   seed generates (format: `crates/game-data/src/map_file.rs`)
-- Map editor: `-- --editor [assets/maps/<file>.ron]` (or `--seed <N>` for a generated map); add
-  `--screenshot <path>` for a picture of it
+- Map editor: `cargo run --release -p game-editor -- [assets/maps/<file>.ron]` (or `--seed <N>` for a
+  generated map); add `--screenshot <path>` for a picture of it. Its "Play this map" starts the `game-client`
+  program beside it, so build both (`cargo build --release`)
 - Test: `cargo test --workspace --release` (release, so tests reuse the one Bevy build the game uses; a dev
   build of Bevy would be a second ~10-minute build). The overflow-panic tests in `fx.rs` only exist in debug
   builds: also run `cargo test -p game-core` (dev, no Bevy, quick) when touching `game-core` arithmetic

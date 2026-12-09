@@ -4,40 +4,10 @@
 // lifetimes everywhere in Bevy code; spelling out `'_` on each would only add noise.
 #![allow(elided_lifetimes_in_paths)]
 
-mod ai;
-mod app;
-mod args;
-mod bench;
-mod build_panel;
-mod buildings;
-mod camera;
-mod combat_view;
-mod debug_panel;
-mod diag;
-mod display;
-mod editor;
-mod fog;
-mod groups;
-mod hud;
-mod models;
-mod noise;
-mod orders;
-mod perf;
-mod picking;
-mod placement;
-mod reload;
-mod scenario;
-mod screenshot;
-mod selection;
-mod sim;
-mod speed;
-mod terrain;
-mod units;
-mod wrecks;
-
 use std::process::ExitCode;
 
 use bevy::app::AppExit;
+use game_client::{app, args, models, scenario};
 
 /// Exit code for invalid command-line arguments (BSD `EX_USAGE`).
 const EXIT_USAGE: u8 = 64;
@@ -94,7 +64,8 @@ fn main() -> ExitCode {
         }
     }
     if mode.view().editor {
-        return run_editor(mode, rules);
+        eprintln!("error: the map editor is a program of its own: game-editor");
+        return ExitCode::from(EXIT_USAGE);
     }
     let ai = match game_data::load_shipped_ai(&rules) {
         Ok(ai) => ai,
@@ -133,45 +104,6 @@ fn main() -> ExitCode {
         }
     };
     exit_code(app.run())
-}
-
-/// `--editor`: the map editor on the map file given, or on the map generated from `--seed`.
-fn run_editor(mode: args::Mode, rules: game_core::Rules) -> ExitCode {
-    let view = mode.view();
-    let seed = view.seed.unwrap_or(scenario::START_SEED);
-    let data = match &view.map {
-        Some(path) => match load_map(path) {
-            Ok(data) => data,
-            Err(code) => return code,
-        },
-        None => match scenario::start_map(seed, rules.clone()) {
-            Ok(data) => data,
-            Err(err) => {
-                eprintln!("error: {err}");
-                return ExitCode::from(EXIT_DATA);
-            }
-        },
-    };
-    let recipes = match models::ModelRecipes::load_shipped() {
-        Ok(recipes) => recipes,
-        Err(err) => {
-            eprintln!("error: cannot load the game data: {err}");
-            return ExitCode::from(EXIT_DATA);
-        }
-    };
-    let start = editor::EditorStart {
-        data,
-        path: view.map.clone(),
-        seed,
-        fullscreen: matches!(
-            mode,
-            args::Mode::Play {
-                fullscreen: true,
-                ..
-            }
-        ),
-    };
-    exit_code(app::build_editor(mode, start, rules, recipes).run())
 }
 
 fn exit_code(exit: AppExit) -> ExitCode {

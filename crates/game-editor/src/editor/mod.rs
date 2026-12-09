@@ -1,4 +1,4 @@
-//! The map editor (M4-06 on): `--editor [file]` opens a map with no game running.
+//! The map editor (M4-06 on): `game-editor [file]` opens a map with no game running.
 //!
 //! The map being edited is a [`Doc`] ([`edit`]): a `MapData` changed only by operations, with
 //! undo and redo. The editor shows it through the usual views by putting a world built from
@@ -15,7 +15,8 @@
 //! start and shown on the map. Then the map's file, New (size), Open, the generator ([`generator`]: size, seed and terrain
 //! shares as sliders, the map made again as they move), Save, Undo,
 //! Redo and "Play this map", which saves the map to a scratch file and starts the game on it
-//! in a process of its own, so the editor stays open behind it. Buttons and keys queue an
+//! in a process of its own (the `game-client` program beside this one), so the editor stays open
+//! behind it. Buttons and keys queue an
 //! [`Action`]; [`perform`] carries them out in `Update`.
 
 pub mod checks;
@@ -32,14 +33,14 @@ use game_core::mapgen::MapGenParams;
 use game_core::{Rules, World};
 use game_data::MapData;
 
-use crate::camera::MapView;
-use crate::hud::HudHover;
-use crate::models::TeamColor;
-use crate::picking::PickingSet;
-use crate::scenario;
-use crate::sim::{self, Sim};
-use crate::terrain::STEP_HEIGHT;
 use edit::{Doc, NEW_MAX_SIDE, NEW_MIN_SIDE, Op};
+use game_client::camera::MapView;
+use game_client::hud::HudHover;
+use game_client::models::TeamColor;
+use game_client::picking::PickingSet;
+use game_client::scenario;
+use game_client::sim::{self, Sim};
+use game_client::terrain::STEP_HEIGHT;
 use tools::{Brush, MAX_RADIUS, ORE_RANGE, TOOL_KEYS, TOOLS};
 
 /// Where the editor offers map files and names new ones: `assets/maps`, beside the data files.
@@ -216,7 +217,7 @@ impl Plugin for EditorPlugin {
                 (
                     keys,
                     perform,
-                    show_doc.before(crate::camera::apply),
+                    show_doc.before(game_client::camera::apply),
                     watch_game,
                     draw_starts,
                 )
@@ -383,11 +384,25 @@ fn play(editor: &Editor) -> Result<Child, String> {
         .map_err(|error| format!("cannot play: {error}"))?;
     let path = std::env::temp_dir().join(format!("map-editor-play-{}.ron", std::process::id()));
     game_data::save_map(&path, data).map_err(|error| format!("cannot play: {error}"))?;
-    let exe = std::env::current_exe().map_err(|error| format!("cannot play: {error}"))?;
+    let exe = game_exe().map_err(|error| format!("cannot play: {error}"))?;
     std::process::Command::new(exe)
         .args(play_args(&path, editor.seed, editor.fullscreen))
         .spawn()
         .map_err(|error| format!("cannot start the game: {error}"))
+}
+
+/// The game program: `game-client` beside this one (cargo builds both into one folder).
+fn game_exe() -> Result<PathBuf, String> {
+    let me = std::env::current_exe().map_err(|error| error.to_string())?;
+    let game = me.with_file_name(format!("game-client{}", std::env::consts::EXE_SUFFIX));
+    if game.is_file() {
+        Ok(game)
+    } else {
+        Err(format!(
+            "no game program at {} (build it: cargo build --release -p game-client)",
+            game.display()
+        ))
+    }
 }
 
 /// The arguments that play the map file `path`.
@@ -834,9 +849,9 @@ mod tests {
         let args: Vec<_> = args.iter().map(|a| a.to_str().unwrap()).collect();
         assert_eq!(args, ["--map", "/tmp/m.ron", "--seed", "9", "--windowed"]);
         // And they parse as a game on that map.
-        let parsed = crate::args::parse(args.iter().map(std::ffi::OsString::from));
+        let parsed = game_client::args::parse(args.iter().map(std::ffi::OsString::from));
         match parsed {
-            Ok(crate::args::Command::Run(mode)) => {
+            Ok(game_client::args::Command::Run(mode)) => {
                 let view = mode.view();
                 assert_eq!(view.map.as_deref(), Some(Path::new("/tmp/m.ron")));
                 assert_eq!(view.seed, Some(9));

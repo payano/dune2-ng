@@ -1643,7 +1643,7 @@ mod tests {
 
     /// A new 64×64 editor map: starts (16, 16) and (47, 47) on rock pads of radius 10.
     fn pads() -> MapData {
-        crate::editor::edit::new_map(64, 64)
+        crate::blank::new_map(64, 64)
     }
 
     fn kinds(world: &World, owner: u8) -> (Vec<String>, Vec<String>) {

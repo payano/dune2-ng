@@ -17,7 +17,6 @@ use crate::camera::{self, DEFAULT_DISTANCE, MAX_DISTANCE, MapView};
 use crate::debug_panel::DebugPanelPlugin;
 use crate::diag::{DiagPlugin, Toggles};
 use crate::display;
-use crate::editor::{Editor, EditorPlugin, EditorStart};
 use crate::groups::GroupsPlugin;
 use crate::hud::HudPlugin;
 use crate::hud::pings::ScreenPing;
@@ -197,37 +196,9 @@ pub fn build(
     Ok(app)
 }
 
-/// The map editor's app for `mode` (play: a window; screenshot: offscreen), on `start`.
-pub fn build_editor(
-    mode: Mode,
-    start: EditorStart,
-    rules: game_core::Rules,
-    recipes: ModelRecipes,
-) -> App {
-    let mut app = App::new();
-    let view = base(&mut app, mode);
-    if let Some((x, y)) = view.pick {
-        // Where the brush outline shows in a screenshot.
-        app.insert_resource(ScreenPick(Vec2::new(x, y)));
-    }
-    let roster = Roster::new(&rules, &recipes);
-    let editor = Editor::new(start, rules);
-    let sim = Sim::new(editor.world(), editor.seed());
-    // The start yards and placed buildings and units, drawn as in a game.
-    app.add_plugins((UnitsPlugin, BuildingsPlugin))
-        .insert_resource(recipes)
-        .insert_resource(roster)
-        .insert_resource(editor)
-        // The whole map shows: there is no player to see it.
-        .insert_resource(crate::fog::Fog { enabled: false })
-        .add_plugins(EditorPlugin);
-    scene(&mut app, sim, view);
-    app
-}
-
 /// The window or offscreen target for `mode` and the tools every mode has (debug keys,
 /// overlay, egui); gives the mode's [`View`].
-fn base(app: &mut App, mode: Mode) -> View {
+pub fn base(app: &mut App, mode: Mode) -> View {
     let view = match mode {
         Mode::Play { fullscreen, view } => {
             app.add_plugins(DefaultPlugins.set(display::window_plugin(fullscreen)))
@@ -281,7 +252,7 @@ fn base(app: &mut App, mode: Mode) -> View {
 }
 
 /// What shows the map: the `sim`, terrain, camera, sun and light, picking and the fog.
-fn scene(app: &mut App, sim: Sim, view: View) {
+pub fn scene(app: &mut App, sim: Sim, view: View) {
     app.insert_resource(sim)
         .insert_resource(StartView(view))
         .insert_resource(ClearColor(SKY))

@@ -430,7 +430,7 @@ mod tests {
     fn the_editors_new_maps_pass() {
         let rules = rules();
         for (w, h) in [(48, 48), (64, 64), (128, 96), (48, 160)] {
-            let data = crate::editor::edit::new_map(w, h);
+            let data = crate::blank::new_map(w, h);
             let found = check(&data, 0, &rules);
             assert!(found.clean(), "{w}x{h}: {found:#?}");
         }
@@ -439,7 +439,7 @@ mod tests {
     #[test]
     fn placed_pieces_that_would_be_left_out_are_problems_of_their_start() {
         use game_data::map_file::Placed;
-        let mut data = crate::editor::edit::new_map(64, 64);
+        let mut data = crate::blank::new_map(64, 64);
         data.starts.push((16, 47));
         data.buildings = vec![
             Placed::new(0, "power_plant", (19, 11)),

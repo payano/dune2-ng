@@ -194,11 +194,7 @@ impl Rig {
         self.current = self.target;
     }
 
-    /// Whether the current pose has caught up with the target.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "for cutscene scripts, which come later")
-    )]
+    /// Whether the current pose has caught up with the target (for cutscene scripts, later).
     pub fn is_settled(&self) -> bool {
         self.current == self.target
     }

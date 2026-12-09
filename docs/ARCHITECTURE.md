@@ -43,7 +43,7 @@
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-**Dependency direction:** `game-client → game-net → game-core ← game-data`.
+**Dependency direction:** `game-editor → game-client → game-net → game-core ← game-data`.
 `game-core` depends on nothing project-external except tiny pure crates (if any).
 
 ## The core contract
@@ -75,6 +75,8 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
 `sim_sync`, `selection`, `hud`, `effects`, `audio`, `debug`.
 
 ## Client modules today (`crates/game-client/src`)
+- `lib.rs`: the modules below, public, for the game program and `game-editor`. `blank.rs`: `new_map`, a
+  blank playable map (the editor's New, and tests).
 - `main.rs`: parses arguments and loads the data files (`game_data::load_shipped_rules`, exit 65 if they fail)
   before Bevy starts, builds the app, maps `AppExit` to the process exit code.
 - `args.rs`: CLI (`--windowed`, `--screenshot <path> [--frames <n>] [--pick <x,y>] [--select <x0,y0,x1,y1>] [--ghost <name,x,y>] [--produce <name,...>] [--rally <x,y>] [--ticks <n>] [--place <name,x,y>]... [--spawn <name,player,x,y>]... [--construct <pct>] [--order <x,y>]...`, `--no-fog`, `--no-ai`, `--zoom <distance>`,
@@ -257,15 +259,33 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   (`Ai::set_config`). A small egui notice under the top bar says what was reloaded, or why a file was not
   (parse error, or a change a running game cannot take). `models.ron` is not reloaded. Single-player only for
   now: in multiplayer the AI config would have to reach every peer too.
-- `editor/`: the map editor (M4-06), `--editor [file]` (or the map generated from `--seed`); `app::build_editor`
-  builds it in play or screenshot mode with the shared `base` (window, debug tools, egui) and `scene` (sim,
+- `scenario/check.rs` (M4-10): the map checks, on the start setup's own code: `build_start_bases` (shared with
+  `start_on_map`) builds every start's yard and refinery, then per start `room` against `full_room`, own ore
+  (`field_drives`, `without_own_ore`), and whether it stands on the main ground (the largest `Pathfinder`
+  region; every other region is reported closed). `MapCheck::plays` says whether a game can start on the map.
+- `bench.rs`: `--bench` runs the game in a window with vsync off, steps through the same settings on its own, records frame times and per-pass GPU times (Bevy's `RenderDiagnosticsPlugin`, timestamp
+  queries), prints one table and exits.
+- `noise.rs`: float value noise and fBm (optionally tileable) for client visuals only.
+- `screenshot.rs`: renders into an offscreen 1600×900 image, waits until the render world has no pipelines
+  compiling, then `--frames` more frames, captures with Bevy's `Screenshot`, writes an opaque PNG and exits
+  (code 1 with a message on failure or after a 300 s timeout). Works without a display server.
+
+## Editor program (`crates/game-editor`)
+The game and the editor are two programs (split 2026-12-09). `game-client` is a library (`src/lib.rs`: every
+module above) plus the game program (`src/main.rs`); `game-editor` is a program on top of that library holding
+the map editor and, from X-17, the unit designer, so the game carries no editor code. `game-editor`'s
+arguments are parsed by the client's `args::parse` as `--editor` followed by them (`args::editor_usage` is its
+help); the game refuses `--editor`. `cargo build --release` builds both into `target/release`.
+- `main.rs`: loads the rules, then `run_editor` (map file or generated map, model recipes) and `build_editor`.
+- `editor/`: the map editor (M4-06), `game-editor [file]` (or the map generated from `--seed`); `build_editor`
+  (in `main.rs`) builds it in play or screenshot mode with the shared `base` (window, debug tools, egui) and `scene` (sim,
   terrain, camera, sun, picking, fog) but none of the game's plugins. `edit.rs` (no Bevy, tested): `Doc`, the
   `MapData` being edited, changed only by `Op`s turned into invertible `Change`s (undo/redo, strokes as one step,
-  dirty since save); `new_map`; `check` (would the file load). `mod.rs`: `Editor` resource, egui side panel,
+  dirty since save); `new_map` (from the client's `blank.rs`); `check` (would the file load). `mod.rs`: `Editor` resource, egui side panel,
   keys and buttons queue `Action`s that `perform` runs; `show_doc` puts an unstepped `World` on the edited map
   into the `Sim` (`Sim::show_edit` bumps `Sim::revision`, so the terrain re-meshes only changed chunks; a new
   size goes through `Sim::replace` and gets a new camera); start rings drawn with gizmos. Play this map saves to
-  a scratch file and runs the game as a child process (`--map`), the editor staying open.
+  a scratch file and runs the game program (`game-client` beside `game-editor`) as a child process (`--map`), the editor staying open.
   `tools.rs` (M4-07): the toolbox at the top of the panel (sand, dunes, rock, mountain, ore, clear ore; keys 1 to
   6; brush size `[`/`]`; ore amount). `Brush` gives the round patch a brush covers and `swept` the tiles of a drag
   (a line of patches, so fast drags leave no gaps); `stroke` turns one frame of the left button and the picked
@@ -300,16 +320,6 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   `Sim::pieces` when the buildings or units differ, and those views draw everything again then (an edited world
   numbers them afresh). The checks report each placed piece the game would refuse as a problem of its player's
   start. The side panel scrolls.
-- `scenario/check.rs` (M4-10): the map checks, on the start setup's own code: `build_start_bases` (shared with
-  `start_on_map`) builds every start's yard and refinery, then per start `room` against `full_room`, own ore
-  (`field_drives`, `without_own_ore`), and whether it stands on the main ground (the largest `Pathfinder`
-  region; every other region is reported closed). `MapCheck::plays` says whether a game can start on the map.
-- `bench.rs`: `--bench` runs the game in a window with vsync off, steps through the same settings on its own, records frame times and per-pass GPU times (Bevy's `RenderDiagnosticsPlugin`, timestamp
-  queries), prints one table and exits.
-- `noise.rs`: float value noise and fBm (optionally tileable) for client visuals only.
-- `screenshot.rs`: renders into an offscreen 1600×900 image, waits until the render world has no pipelines
-  compiling, then `--frames` more frames, captures with Bevy's `Screenshot`, writes an opaque PNG and exits
-  (code 1 with a message on failure or after a 300 s timeout). Works without a display server.
 
 ## Game loop (client)
 ```

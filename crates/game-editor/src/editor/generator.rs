@@ -22,7 +22,7 @@ use game_data::MapData;
 
 use super::edit::{NEW_MIN_SIDE, Op};
 use super::{Action, Editor, Status};
-use crate::scenario;
+use game_client::scenario;
 
 /// The largest side the generator makes: the start setup on a 512-tile map takes up to a
 /// minute.

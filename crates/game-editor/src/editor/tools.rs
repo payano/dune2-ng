@@ -30,11 +30,11 @@ use game_data::map_file::{MAX_STARTS, Placed};
 
 use super::edit::Op;
 use super::{Editor, Status};
-use crate::hud::HudHover;
-use crate::picking::Pointer;
-use crate::scenario::{self, PieceProblem, START_BUILDING};
-use crate::sim::{self, Sim};
-use crate::terrain::STEP_HEIGHT;
+use game_client::hud::HudHover;
+use game_client::picking::Pointer;
+use game_client::scenario::{self, PieceProblem, START_BUILDING};
+use game_client::sim::{self, Sim};
+use game_client::terrain::STEP_HEIGHT;
 
 /// A tool in the toolbox.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1472,7 +1472,7 @@ mod tests {
 
     #[test]
     fn the_paint_system_follows_the_button_the_cursor_and_the_panel() {
-        use crate::picking::{Pick, TerrainHit};
+        use game_client::picking::{Pick, TerrainHit};
         let mut app = App::new();
         let mut ed = editor();
         ed.brush = Brush {

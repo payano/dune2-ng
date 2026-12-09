@@ -282,10 +282,9 @@ impl std::error::Error for ArgError {}
 
 /// Help text, printed for `--help` and after argument errors.
 pub fn usage() -> String {
-    let bin = env!("CARGO_BIN_NAME");
     format!(
         "\
-Usage: {bin} [OPTIONS]
+Usage: game-client [OPTIONS]
 
 Options:
   --windowed            Start in a window instead of fullscreen
@@ -309,8 +308,6 @@ Options:
                         overlay shows the current one); decimal or hex like 0x1f
   --save-map <PATH>     Write the map the game would start on (generated from --seed, or
                         --map) to the map file PATH and exit, to keep or edit it
-  --editor [PATH]       Open the map editor on the map file PATH, or on the map generated
-                        from --seed. With --screenshot: a picture of the editor
   --pick <X,Y>          With --screenshot: pick at pixel X,Y as if the cursor were there,
                         mark the terrain point (yellow) or unit (magenta) hit and log it
   --select <X0,Y0,X1,Y1>
@@ -389,17 +386,46 @@ Keys:
   F11, Alt+Enter        Toggle fullscreen
   Esc                   Stop placing a building or choosing a rally point; otherwise quit
 
-Map editor keys (--editor; the camera keys above work too):
-  Left drag             Paint with the tool in hand (one undo step per stroke)
-  1 to 6                Tools: sand, dunes, rock, mountain, ore, clear ore
-  [ / ]                 Smaller / larger brush
-  Ctrl+Z                Undo
-  Ctrl+Y, Ctrl+Shift+Z  Redo
-  Ctrl+S                Save to the file named in the panel
+The map editor and unit designer are a program of their own: game-editor --help.
 ",
         width = crate::screenshot::WIDTH,
         height = crate::screenshot::HEIGHT,
         max_level = LEVELS - 1,
+    )
+}
+
+/// Help text of the editor program (`game-editor`), whose arguments are parsed as `--editor`
+/// followed by them.
+pub fn editor_usage() -> String {
+    format!(
+        "\
+Usage: game-editor [PATH] [OPTIONS]
+
+Opens the map editor on the map file PATH, or on the map generated from --seed.
+
+Options:
+  --seed <N>            Seed of the generated map (default 0); decimal or hex like 0x1f
+  --windowed            Start in a window instead of fullscreen
+  --screenshot <PATH>   Render {width}x{height} offscreen (no window), save a picture of the
+                        editor as PNG to PATH and exit
+  --frames <N>          Frames to render before the screenshot (default {DEFAULT_SCREENSHOT_FRAMES})
+  --zoom <DIST>         Start with the camera DIST tiles from the point it looks at
+  --center <X,Y>        Start looking at tile X,Y (default: the map centre)
+  --pick <X,Y>          With --screenshot: the cursor is at pixel X,Y (shows the brush)
+  -h, --help            Show this help
+
+Keys:
+  Left drag             Paint with the tool in hand (one undo step per stroke)
+  1 to 9, 0             Tools (see the toolbox)
+  [ / ]                 Smaller / larger brush
+  Ctrl+Z                Undo
+  Ctrl+Y, Ctrl+Shift+Z  Redo
+  Ctrl+S                Save to the file named in the panel
+  WASD, arrow keys      Scroll; middle drag: grab the map; wheel: zoom; Q / E: turn
+  F11, Alt+Enter        Toggle fullscreen
+",
+        width = crate::screenshot::WIDTH,
+        height = crate::screenshot::HEIGHT,
     )
 }
 

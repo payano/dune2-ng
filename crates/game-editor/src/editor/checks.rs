@@ -14,10 +14,10 @@ use game_data::MapData;
 
 use super::Editor;
 use super::tools::{self, BrushGizmos};
-use crate::models::TeamColor;
-use crate::scenario::check::{MapCheck, Problem};
-use crate::scenario::{self, PLAYERS};
-use crate::sim::Sim;
+use game_client::models::TeamColor;
+use game_client::scenario::check::{MapCheck, Problem};
+use game_client::scenario::{self, PLAYERS};
+use game_client::sim::Sim;
 
 /// The checks on the edited map: the last ones done, and the ones running.
 pub struct Checks {
