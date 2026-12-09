@@ -18,14 +18,17 @@ All open work is GitHub issues in `payano/dune2-ng`, queued on the project board
 (columns `Backlog` → `Ready` → `In progress` → `Done`; the scripts below use that id). `docs/BACKLOG.md` is
 history only: never add items there. Needs `gh` (logged in) and `jq`.
 
-1. **Pick.** `scripts/next-task.sh` lists work in progress, the next task and what waits on the owner. Resume
-   anything `In progress` first. Otherwise the next task is the first `Ready` issue by the board's `Order` with no
-   open "blocked by" issue and no `decision` label. The owner curates `Ready` (about 10 items); take work from
+1. **Pick.** `scripts/next-task.sh` lists your work in progress, others' work in progress, the next task and
+   what waits on the owner. Resume your own `In progress` work first; never take an issue assigned to someone
+   else. Otherwise the next task is the first `Ready` issue by the board's `Order` with no open "blocked by"
+   issue, no `decision` label and nobody else assigned. The owner curates `Ready` (about 10 items); take work from
    `Backlog` only when the owner asks, and do what the owner asks in the conversation over the queue.
 2. **Read.** `gh issue view <N> --comments`. Older issues carry a backlog ID (`Q-07`), and their history and
    related finished items are in `docs/BACKLOG.md`.
-3. **Start.** `scripts/task-status.sh <N> "In progress"`, which also assigns the issue: work in progress always
-   has an assignee (moving it back to `Ready` or `Backlog` unassigns it). Work on a branch from `main` named
+3. **Start.** `scripts/task-status.sh <N> "In progress"`, which also assigns the issue to whoever runs it:
+   work in progress always has an assignee, and everyone working on the project (the owner, collaborators and
+   their Claude sessions) assigns themselves before starting. Moving an issue back to `Ready` or `Backlog`
+   unassigns it. Work on a branch from `main` named
    `<N>-<short-name>` (one branch may cover a few small related issues).
 4. **Commit.** Messages name the issue: `Fixes #N` in the commit that finishes it, `#N` in the others. GitHub
    closes the issue only when that commit reaches `main`; until the owner merges, the issue stays `In progress`.
