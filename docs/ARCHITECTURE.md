@@ -79,9 +79,15 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   blank playable map (the editor's New, and tests).
 - `main.rs`: parses arguments and loads the data files (`game_data::load_shipped_rules`, exit 65 if they fail)
   before Bevy starts, builds the app, maps `AppExit` to the process exit code.
-- `args.rs`: CLI (`--windowed`, `--screenshot <path> [--frames <n>] [--pick <x,y>] [--select <x0,y0,x1,y1>] [--ghost <name,x,y>] [--produce <name,...>] [--rally <x,y>] [--ticks <n>] [--place <name,x,y>]... [--spawn <name,player,x,y>]... [--construct <pct>] [--order <x,y>]...`, `--no-fog`, `--no-ai`, `--zoom <distance>`,
-  `--center <x,y>`, `--yaw <deg>`, `--bench`, `--terrain-lod <n>`, `--help`); exit 64 on bad usage. `--zoom`/`--center`/`--yaw` set the camera's starting distance
-  (tiles), focus tile and heading.
+- `args.rs`: the game's CLI, parsed into a `Command::Run { mode, game }`. `Mode` (play, `--bench`,
+  `--screenshot <path> [--frames <n>]`) carries a `View` (`--zoom`, `--center`, `--yaw`, `--terrain-lod`,
+  `--debug-panel`), the one part both programs share; `Game` holds the game's own options (`--map`, `--seed`,
+  `--no-fog`, `--no-ai`); `Staging` holds the twelve screenshot-only flags (`--pick`, `--select`, `--ghost`,
+  `--ticks`, `--ai`, `--produce`, `--rally`, `--ping`, `--place`, `--spawn`, `--construct`, `--order`) and only
+  `Mode::Screenshot` has one. Also `--save-map`, `--help`; exit 64 on bad usage. The value parsers are public
+  for the editor's own parser (`game-editor/src/args.rs`).
+- `staging.rs`: applies a screenshot's `Staging` to the starting world and the app (`stage`), checking every
+  name and tile against the rules and the map; errors name the flag.
 - `app.rs`: builds the Bevy app per mode (play: winit window; screenshot: no window, `WinitPlugin` disabled,
   schedule runner); builds the starting world (`scenario::start`), inserts the `Sim`, spawns terrain, camera and
   a basic sun; R (new map) in play mode only.
@@ -276,9 +282,10 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
 The game and the editor are two programs (split 2026-12-09). `game-client` is a library (`src/lib.rs`: every
 module above) plus the game program (`src/main.rs`); `game-editor` is a program on top of that library holding
 the map editor and, from X-17, the unit designer, so the game carries no editor code. `game-editor`'s
-arguments are parsed by the client's `args::parse` as `--editor` followed by them (`args::editor_usage` is its
-help); the game refuses `--editor`. `cargo build --release` builds both into `target/release`.
-- `main.rs`: loads the rules, then `run_editor` (map file or generated map, model recipes) and `build_editor`.
+arguments are its own (`args.rs`: a map file, `--seed`, `--windowed`, `--screenshot`/`--frames`, `--zoom`,
+`--center`, `--pick`, `--designer`, `--fight`), parsed with the client's value parsers into the client's `Mode`
+and `View`. `cargo build --release` builds both into `target/release`.
+- `main.rs`: loads the rules and model recipes, then `run_editor` (map file or generated map) and `build_editor`.
 - `editor/`: the map editor (M4-06), `game-editor [file]` (or the map generated from `--seed`); `build_editor`
   (in `main.rs`) builds it in play or screenshot mode with the shared `base` (window, debug tools, egui) and `scene` (sim,
   terrain, camera, sun, picking, fog) but none of the game's plugins. `edit.rs` (no Bevy, tested): `Doc`, the

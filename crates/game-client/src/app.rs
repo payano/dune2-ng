@@ -9,7 +9,7 @@ use bevy::window::PresentMode;
 use bevy::winit::WinitPlugin;
 
 use crate::ai::{AiPlayers, AiPlugin};
-use crate::args::{Mode, View};
+use crate::args::{Game, Mode, Staging, View};
 use crate::camera::{self, DEFAULT_DISTANCE, MAX_DISTANCE, MapView};
 use crate::debug::bench::BenchPlugin;
 use crate::debug::diag::{DiagPlugin, Toggles};
@@ -17,43 +17,41 @@ use crate::debug::panel::DebugPanelPlugin;
 use crate::debug::perf::PerfOverlayPlugin;
 use crate::display;
 use crate::hud::HudPlugin;
-use crate::hud::pings::ScreenPing;
 use crate::input::CursorInput;
 use crate::input::groups::GroupsPlugin;
-use crate::input::orders::{OrdersPlugin, ScreenOrders};
-use crate::input::placement::{PlacementPlugin, ScreenGhost};
-use crate::input::selection::{ScreenSelect, SelectionPlugin};
+use crate::input::orders::OrdersPlugin;
+use crate::input::placement::PlacementPlugin;
+use crate::input::selection::SelectionPlugin;
 use crate::input::speed::SpeedPlugin;
 use crate::models::{ModelRecipes, ModelsPlugin};
-use crate::picking::{PickingPlugin, ScreenPick};
+use crate::picking::PickingPlugin;
 use crate::scenario::{self, Roster};
 use crate::screenshot::{ScreenshotPlugin, ScreenshotTarget};
 use crate::sim::{self, Sim, SimPlugin};
-use crate::terrain;
-use crate::view::buildings::{BuildingsPlugin, ScreenConstruct};
+use crate::view::buildings::BuildingsPlugin;
 use crate::view::units::UnitsPlugin;
+use crate::{staging, terrain};
 
 /// Sky colour behind the map until M1-23 brings a real sky.
 const SKY: Color = Color::srgb(0.72, 0.62, 0.50);
 
-/// The app for `mode`, starting on `world` (set up by `main`: [`scenario::start`] or
-/// [`scenario::start_on_map`]) whose simulation was seeded with `seed`, and, in play
-/// mode, computer opponents playing by `ai` (unless `--no-ai`).
+/// The app for `mode`, playing `game` from `world` (set up by `main`: [`scenario::start`] or
+/// [`scenario::start_on_map`]) whose simulation was seeded with `seed`. In play mode the
+/// computer opponents play by `ai` (unless `--no-ai`); a screenshot's [`Staging`] is applied
+/// to `world` first ([`staging::stage`]), its `--ai` players also playing by `ai`.
 ///
 /// # Errors
-/// `--produce` names something the local player cannot produce at the start.
-///
-/// # Panics
-/// If `--ghost` names a building type the rules lack (`main` checks that first).
+/// The screenshot's staging cannot be applied: see [`staging::stage`].
 pub fn build(
     mode: Mode,
+    game: &Game,
     world: game_core::World,
     seed: u64,
     ai: &game_core::AiConfig,
     recipes: ModelRecipes,
 ) -> Result<App, String> {
     let mut app = App::new();
-    let rules = world.rules().clone();
+    let staging: Option<Staging> = mode.staging().cloned();
     let playing = matches!(mode, Mode::Play { .. });
     let view = base(&mut app, mode);
     if playing {
@@ -65,110 +63,20 @@ pub fn build(
                 scenario::new_map_on_key,
             ),
         );
-        if !view.no_ai {
+        if !game.no_ai {
             app.insert_resource(AiPlayers::for_opponents(ai));
         }
         app.add_plugins(crate::reload::ReloadPlugin);
     }
     app.insert_resource(crate::fog::Fog {
-        enabled: !view.no_fog,
+        enabled: !game.no_fog,
     });
-    if let Some((x, y)) = view.pick {
-        app.insert_resource(ScreenPick(Vec2::new(x, y)));
-    }
-    if let Some([x0, y0, x1, y1]) = view.select {
-        app.insert_resource(ScreenSelect(Rect::new(x0, y0, x1, y1)));
-    }
-    if let Some((x, y)) = view.ping {
-        app.insert_resource(ScreenPing(sim::tile_centre(x, y)));
-    }
-    if let Some((name, origin)) = &view.ghost {
-        let kind = rules
-            .building_kind(name)
-            .expect("main checks --ghost against the rules");
-        app.insert_resource(ScreenGhost {
-            kind,
-            origin: *origin,
-            to: view.ghost_to,
-        });
-    }
-    let roster = Roster::new(&rules, &recipes);
+    let roster = Roster::new(world.rules(), &recipes);
     // Before the models plugin, which otherwise loads the shipped recipes itself.
     app.insert_resource(recipes);
     let mut world = world;
-    let mut placed = Vec::new();
-    for (name, origin) in &view.place {
-        let kind = world
-            .rules()
-            .building_kind(name)
-            .expect("main checks --place against the rules");
-        let id = world
-            .spawn_building(scenario::LOCAL_PLAYER, kind, *origin)
-            .map_err(|error| format!("--place {name} at {origin:?}: {error}"))?;
-        placed.push(id);
-    }
-    for (name, player, (x, y)) in &view.spawn {
-        let kind = world
-            .rules()
-            .unit_kind(name)
-            .expect("main checks --spawn against the rules");
-        if !world.map().is_passable(*x, *y) {
-            return Err(format!("--spawn {name} at ({x}, {y}): not open ground"));
-        }
-        world.spawn_unit(
-            game_core::PlayerId(*player),
-            kind,
-            game_core::FxVec::tile_center(*x, *y),
-        );
-    }
-    if !view.orders.is_empty() {
-        let points = view.orders.iter().map(|&(x, y)| sim::tile_centre(x, y));
-        app.insert_resource(ScreenOrders(points.collect()));
-    }
-    if let Some(percent) = view.construct {
-        app.insert_resource(ScreenConstruct {
-            buildings: placed,
-            progress: f32::from(percent) / 100.0,
-        });
-    }
-    if let Some(names) = &view.produce {
-        let orders = scenario::produce_orders(&world, scenario::LOCAL_PLAYER, names)
-            .map_err(|error| format!("--produce: {error}"))?;
-        for order in &orders {
-            if let game_core::Command::Queue { producer, item, .. } = order
-                && let Some(b) = world.building(*producer)
-            {
-                info!("--produce: {item:?} at {producer:?}, origin {:?}", b.origin);
-            }
-        }
-        world.step(&orders);
-    }
-    if let Some((x, y)) = view.rally {
-        let player = scenario::LOCAL_PLAYER;
-        let rules = world.rules();
-        let producer = world
-            .buildings()
-            .iter()
-            .find(|b| b.owner == player && rules.is_producer(b.kind))
-            .map(|b| b.id)
-            .ok_or("--rally: player 0 has no producer")?;
-        world.step(&[game_core::Command::SetRally {
-            player,
-            producer,
-            rally: Some(game_core::FxVec::tile_center(x, y)),
-        }]);
-    }
-    let mut start_events = Vec::new();
-    let mut ais: Vec<_> = view
-        .ai
-        .iter()
-        .map(|&p| game_core::Ai::new(game_core::PlayerId(p), ai.clone()))
-        .collect();
-    for _ in 0..view.ticks.unwrap_or(0) {
-        let commands: Vec<_> = ais.iter_mut().flat_map(|a| a.think(&world)).collect();
-        world.step(&commands);
-        let tick = world.tick() - 1;
-        start_events.extend(world.events().iter().map(|e| (tick, e.clone())));
+    if let Some(staging) = &staging {
+        staging::stage(&mut app, staging, &mut world, ai)?;
     }
     app.add_plugins((
         SimPlugin,
@@ -186,7 +94,6 @@ pub fn build(
         crate::view::combat::CombatViewPlugin,
         crate::view::wrecks::WrecksPlugin,
     ))
-    .insert_resource(crate::view::wrecks::StartEvents(start_events))
     .insert_resource(roster);
     scene(&mut app, Sim::new(world, seed), view);
     Ok(app)
@@ -223,7 +130,9 @@ pub fn base(app: &mut App, mode: Mode) -> View {
                 ..view
             }
         }
-        Mode::Screenshot { path, frames, view } => {
+        Mode::Screenshot {
+            path, frames, view, ..
+        } => {
             app.add_plugins((
                 DefaultPlugins
                     .set(display::headless_window_plugin())

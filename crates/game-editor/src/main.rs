@@ -5,16 +5,16 @@
 // Bevy system parameters are written without their lifetimes, as in the client.
 #![allow(elided_lifetimes_in_paths)]
 
+mod args;
 mod designer;
 mod editor;
 
-use std::ffi::OsString;
 use std::process::ExitCode;
 
 use bevy::app::AppExit;
 use bevy::prelude::*;
 use game_client::app::{base, scene};
-use game_client::args::{self, Mode};
+use game_client::args::Mode;
 use game_client::input::selection::Selection;
 use game_client::models::ModelRecipes;
 use game_client::picking::ScreenPick;
@@ -33,63 +33,32 @@ const EXIT_USAGE: u8 = 64;
 /// Exit code for data files that cannot be loaded (BSD `EX_DATAERR`).
 const EXIT_DATA: u8 = 65;
 
-/// The arguments are the game's `--editor` ones: a map file, `--seed`, `--windowed` and the
-/// screenshot options.
+/// The arguments are this program's own ([`args::usage`]): a map file, `--seed`, the window
+/// and screenshot options, and the view to start in.
 fn main() -> ExitCode {
-    // `--designer` and `--fight` are this program's own: start in the unit designer, or in a
-    // test fight.
-    let (mut designer, mut fight) = (false, false);
-    let rest: Vec<OsString> = std::env::args_os()
-        .skip(1)
-        .filter(|a| {
-            let (d, f) = (a == "--designer", a == "--fight");
-            designer |= d;
-            fight |= f;
-            !d && !f
-        })
-        .collect();
-    let given = std::iter::once(OsString::from("--editor")).chain(rest);
-    let mode = match args::parse(given) {
-        Ok(args::Command::Run(mode)) => *mode,
+    let run = match args::parse(std::env::args_os().skip(1)) {
+        Ok(args::Command::Run(run)) => run,
         Ok(args::Command::Help) => {
-            print!("{}", args::editor_usage());
+            print!("{}", args::usage());
             return ExitCode::SUCCESS;
         }
-        Ok(args::Command::SaveMap { .. }) => {
-            eprintln!("error: --save-map is the game's (game-client --save-map)");
-            return ExitCode::from(EXIT_USAGE);
-        }
         Err(err) => {
-            eprint!("error: {err}\n\n{}", args::editor_usage());
+            eprint!("error: {err}\n\n{}", args::usage());
             return ExitCode::from(EXIT_USAGE);
         }
     };
-    let rules = match game_data::load_shipped_rules() {
-        Ok(rules) => rules,
-        Err(err) => {
-            eprintln!("error: cannot load the game data: {err}");
-            return ExitCode::from(EXIT_DATA);
-        }
-    };
-    let view = if designer {
-        EditorView::Designer
-    } else {
-        EditorView::Map
-    };
-    run_editor(mode, rules, view, fight)
+    let loaded = game_data(game_data::load_shipped_rules())
+        .and_then(|rules| Ok((rules, game_data(ModelRecipes::load_shipped())?)));
+    match loaded {
+        Ok((rules, recipes)) => run_editor(run, rules, recipes),
+        Err(code) => code,
+    }
 }
 
 /// The map editor on the map file given, or on the map generated from `--seed`.
-/// `fight`: start with a test fight ([`FightAtStart`]).
-fn run_editor(
-    mode: Mode,
-    rules: game_core::Rules,
-    start_view: EditorView,
-    fight: bool,
-) -> ExitCode {
-    let view = mode.view();
-    let seed = view.seed.unwrap_or(scenario::START_SEED);
-    let data = match &view.map {
+fn run_editor(run: args::Run, rules: game_core::Rules, recipes: ModelRecipes) -> ExitCode {
+    let seed = run.seed.unwrap_or(scenario::START_SEED);
+    let data = match &run.map {
         Some(path) => match load_map(path) {
             Ok(data) => data,
             Err(code) => return code,
@@ -102,31 +71,36 @@ fn run_editor(
             }
         },
     };
-    let recipes = match ModelRecipes::load_shipped() {
-        Ok(recipes) => recipes,
-        Err(err) => {
-            eprintln!("error: cannot load the game data: {err}");
-            return ExitCode::from(EXIT_DATA);
-        }
-    };
     let start = EditorStart {
         data,
-        path: view.map.clone(),
+        path: run.map,
         seed,
         fullscreen: matches!(
-            mode,
+            run.mode,
             Mode::Play {
                 fullscreen: true,
                 ..
             }
         ),
     };
-    let mut app = build_editor(mode, start, rules, recipes);
-    app.insert_resource(start_view);
-    if fight {
+    let mut app = build_editor(run.mode, start, rules, recipes);
+    app.insert_resource(if run.designer {
+        EditorView::Designer
+    } else {
+        EditorView::Map
+    });
+    if run.fight {
         app.insert_resource(FightAtStart);
     }
     exit_code(app.run())
+}
+
+/// A data file's contents, or prints why it cannot be loaded and gives the exit code.
+fn game_data<T, E: std::fmt::Display>(loaded: Result<T, E>) -> Result<T, ExitCode> {
+    loaded.map_err(|err| {
+        eprintln!("error: cannot load the game data: {err}");
+        ExitCode::from(EXIT_DATA)
+    })
 }
 
 fn exit_code(exit: AppExit) -> ExitCode {
@@ -152,11 +126,11 @@ fn build_editor(
     recipes: ModelRecipes,
 ) -> App {
     let mut app = App::new();
-    let view = base(&mut app, mode);
-    if let Some((x, y)) = view.pick {
+    if let Some((x, y)) = mode.staging().and_then(|staging| staging.pick) {
         // Where the brush outline shows in a screenshot.
         app.insert_resource(ScreenPick(Vec2::new(x, y)));
     }
+    let view = base(&mut app, mode);
     let roster = Roster::new(&rules, &recipes);
     let editor = Editor::new(start, rules);
     let sim = Sim::new(editor.world(), editor.seed());

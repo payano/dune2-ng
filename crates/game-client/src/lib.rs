@@ -23,5 +23,6 @@ pub mod reload;
 pub mod scenario;
 pub mod screenshot;
 pub mod sim;
+pub mod staging;
 pub mod terrain;
 pub mod view;

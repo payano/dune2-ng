@@ -17,8 +17,8 @@ const EXIT_DATA: u8 = 65;
 /// Arguments are parsed and the data files loaded before Bevy starts: they decide which
 /// plugins and window it gets, and what the world is made of.
 fn main() -> ExitCode {
-    let mode = match args::parse(std::env::args_os().skip(1)) {
-        Ok(args::Command::Run(mode)) => *mode,
+    let (mode, game) = match args::parse(std::env::args_os().skip(1)) {
+        Ok(args::Command::Run { mode, game }) => (mode, game),
         Ok(args::Command::SaveMap { path, map, seed }) => return save_map(&path, map, seed),
         Ok(args::Command::Help) => {
             print!("{}", args::usage());
@@ -29,61 +29,17 @@ fn main() -> ExitCode {
             return ExitCode::from(EXIT_USAGE);
         }
     };
-    let rules = match game_data::load_shipped_rules() {
-        Ok(rules) => rules,
-        Err(err) => {
-            eprintln!("error: cannot load the game data: {err}");
-            return ExitCode::from(EXIT_DATA);
-        }
+    let loaded = game_data(game_data::load_shipped_rules()).and_then(|rules| {
+        let ai = game_data(game_data::load_shipped_ai(&rules))?;
+        let recipes = game_data(models::ModelRecipes::load_shipped())?;
+        Ok((rules, ai, recipes))
+    });
+    let (rules, ai, recipes) = match loaded {
+        Ok(loaded) => loaded,
+        Err(code) => return code,
     };
-    if let args::Mode::Screenshot { view, .. } = &mode {
-        let named = view
-            .ghost
-            .iter()
-            .map(|(name, _)| ("--ghost", name))
-            .chain(view.place.iter().map(|(name, _)| ("--place", name)));
-        for (flag, name) in named {
-            if rules.building_kind(name).is_none() {
-                let names: Vec<&str> = rules.buildings.iter().map(|b| b.name.as_str()).collect();
-                eprintln!(
-                    "error: {flag}: no building type '{name}' (known: {})",
-                    names.join(", ")
-                );
-                return ExitCode::from(EXIT_USAGE);
-            }
-        }
-        for (name, _, _) in &view.spawn {
-            if rules.unit_kind(name).is_none() {
-                let names: Vec<&str> = rules.units.iter().map(|u| u.name.as_str()).collect();
-                eprintln!(
-                    "error: --spawn: no unit type '{name}' (known: {})",
-                    names.join(", ")
-                );
-                return ExitCode::from(EXIT_USAGE);
-            }
-        }
-    }
-    if mode.view().editor {
-        eprintln!("error: the map editor is a program of its own: game-editor");
-        return ExitCode::from(EXIT_USAGE);
-    }
-    let ai = match game_data::load_shipped_ai(&rules) {
-        Ok(ai) => ai,
-        Err(err) => {
-            eprintln!("error: cannot load the game data: {err}");
-            return ExitCode::from(EXIT_DATA);
-        }
-    };
-    let recipes = match models::ModelRecipes::load_shipped() {
-        Ok(recipes) => recipes,
-        Err(err) => {
-            eprintln!("error: cannot load the game data: {err}");
-            return ExitCode::from(EXIT_DATA);
-        }
-    };
-    let view = mode.view();
-    let seed = view.seed.unwrap_or(scenario::START_SEED);
-    let world = match &view.map {
+    let seed = game.seed.unwrap_or(scenario::START_SEED);
+    let world = match &game.map {
         Some(path) => match load_map(path) {
             Ok(data) => match scenario::start_on_map(&data, seed, rules) {
                 Ok(world) => world,
@@ -96,7 +52,7 @@ fn main() -> ExitCode {
         },
         None => scenario::start(seed, rules),
     };
-    let mut app = match app::build(mode, world, seed, &ai, recipes) {
+    let mut app = match app::build(mode, &game, world, seed, &ai, recipes) {
         Ok(app) => app,
         Err(err) => {
             eprintln!("error: {err}");
@@ -104,6 +60,14 @@ fn main() -> ExitCode {
         }
     };
     exit_code(app.run())
+}
+
+/// A data file's contents, or prints why it cannot be loaded and gives the exit code.
+fn game_data<T, E: std::fmt::Display>(loaded: Result<T, E>) -> Result<T, ExitCode> {
+    loaded.map_err(|err| {
+        eprintln!("error: cannot load the game data: {err}");
+        ExitCode::from(EXIT_DATA)
+    })
 }
 
 fn exit_code(exit: AppExit) -> ExitCode {
@@ -134,12 +98,9 @@ fn save_map(
             Err(code) => return code,
         },
         None => {
-            let rules = match game_data::load_shipped_rules() {
+            let rules = match game_data(game_data::load_shipped_rules()) {
                 Ok(rules) => rules,
-                Err(err) => {
-                    eprintln!("error: cannot load the game data: {err}");
-                    return ExitCode::from(EXIT_DATA);
-                }
+                Err(code) => return code,
             };
             match scenario::start_map(seed.unwrap_or(scenario::START_SEED), rules) {
                 Ok(data) => data,

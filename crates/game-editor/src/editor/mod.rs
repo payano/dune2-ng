@@ -878,11 +878,10 @@ pub(crate) mod tests {
         // And they parse as a game on that map.
         let parsed = game_client::args::parse(args.iter().map(std::ffi::OsString::from));
         match parsed {
-            Ok(game_client::args::Command::Run(mode)) => {
-                let view = mode.view();
-                assert_eq!(view.map.as_deref(), Some(Path::new("/tmp/m.ron")));
-                assert_eq!(view.seed, Some(9));
-                assert!(!view.editor);
+            Ok(game_client::args::Command::Run { mode, game }) => {
+                assert!(matches!(mode, game_client::args::Mode::Play { .. }));
+                assert_eq!(game.map.as_deref(), Some(Path::new("/tmp/m.ron")));
+                assert_eq!(game.seed, Some(9));
             }
             other => panic!("{other:?}"),
         }
