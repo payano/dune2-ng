@@ -12,13 +12,15 @@
 //! levels, a Ramp tool that puts ramps down cliffs, a brush outline (or ramp ghost) under the
 //! cursor, and a Start tool that places, moves and takes away start positions. Below it, the
 //! live checks ([`checks`]): what would keep the map from playing, or play badly, listed per
-//! start and shown on the map. Then the map's file, New (size), Open, Generate (seed), Save, Undo,
+//! start and shown on the map. Then the map's file, New (size), Open, the generator ([`generator`]: size, seed and terrain
+//! shares as sliders, the map made again as they move), Save, Undo,
 //! Redo and "Play this map", which saves the map to a scratch file and starts the game on it
 //! in a process of its own, so the editor stays open behind it. Buttons and keys queue an
 //! [`Action`]; [`perform`] carries them out in `Update`.
 
 pub mod checks;
 pub mod edit;
+pub mod generator;
 pub mod tools;
 
 use std::path::{Path, PathBuf};
@@ -26,6 +28,7 @@ use std::process::Child;
 
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
+use game_core::mapgen::MapGenParams;
 use game_core::{Rules, World};
 use game_data::MapData;
 
@@ -90,6 +93,8 @@ pub struct Editor {
     checks: checks::Checks,
     /// A world on the map, for the Start tool to ask where a yard fits.
     placer: Option<World>,
+    /// The map generator's settings and work.
+    generator: generator::Generator,
 }
 
 /// The last thing worth telling: what an action did, or why it could not.
@@ -147,6 +152,7 @@ impl Editor {
             stroke: None,
             checks,
             placer: None,
+            generator: generator::Generator::new(scenario::default_params(start.seed)),
         }
     }
 
@@ -173,8 +179,11 @@ pub enum Action {
     New(i32, i32),
     /// Open the map file named in the panel.
     Open,
-    /// Generate a map from this seed, as a game would start on it.
-    Generate(u64),
+    /// Generate the map a game would start on with these settings, starts and all (on a
+    /// background task: [`generator`]).
+    Generate(MapGenParams),
+    /// Show the terrain these settings generate, without starts: quick, while a slider moves.
+    Preview(MapGenParams),
     /// Save to the file named in the panel.
     Save,
     Undo,
@@ -211,6 +220,7 @@ impl Plugin for EditorPlugin {
                 (
                     tools::tool_keys,
                     tools::paint,
+                    generator::run_generator,
                     checks::run_checks,
                     tools::draw_brush,
                     checks::draw_checks,
@@ -254,7 +264,9 @@ pub fn perform(
             editor.quit_armed = false;
         }
         // Undo, Open and the like end a stroke: painting on needs a new press.
-        editor.stroke = None;
+        if editor.stroke.take().is_some() {
+            editor.doc.end_stroke();
+        }
         if let Some(code) = run(&mut editor, action) {
             exit.write(code);
         }
@@ -263,6 +275,10 @@ pub fn perform(
 
 /// Carries out one action; `Some` to quit.
 fn run(editor: &mut Editor, action: Action) -> Option<AppExit> {
+    // Anything else gives up the map being generated, so it cannot land over what was done.
+    if !matches!(action, Action::Generate(_) | Action::Preview(_)) {
+        generator::cancel(editor);
+    }
     match action {
         Action::New(w, h) => {
             let (w, h) = (
@@ -286,15 +302,14 @@ fn run(editor: &mut Editor, action: Action) -> Option<AppExit> {
                 Err(error) => editor.status = Status::error(format!("cannot open: {error}")),
             }
         }
-        Action::Generate(seed) => match scenario::start_map(seed, editor.rules.clone()) {
-            Ok(data) => {
-                editor.doc.apply(Op::Replace(Box::new(data)));
-                editor.seed = seed;
-                editor.source = format!("generated from seed {seed}");
-                editor.status = Status::ok(format!("generated the map of seed {seed}"));
-            }
-            Err(error) => editor.status = Status::error(error),
-        },
+        Action::Generate(params) => editor.generator.ask(generator::Job {
+            params,
+            stage: generator::Stage::Full,
+        }),
+        Action::Preview(params) => editor.generator.ask(generator::Job {
+            params,
+            stage: generator::Stage::Terrain,
+        }),
         Action::Save => {
             let path = PathBuf::from(editor.file.trim());
             editor.status = match save(editor.data(), &path) {
@@ -528,13 +543,11 @@ fn panel_contents(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<Acti
             actions.push(Action::New(ed.new_size.0, ed.new_size.1));
         }
     });
-    ui.horizontal(|ui| {
-        ui.label("Seed");
-        ui.add(egui::DragValue::new(&mut ed.seed));
-        if ui.button("Generate").clicked() {
-            actions.push(Action::Generate(ed.seed));
-        }
-    });
+    egui::CollapsingHeader::new("Generator")
+        .default_open(true)
+        .show(ui, |ui| {
+            generator::generator_ui(ui, &mut ed.generator, actions);
+        });
     ui.separator();
 
     checks::checks_ui(ui, ed);
@@ -639,7 +652,7 @@ fn list_maps(dir: &Path) -> Vec<PathBuf> {
 mod tests {
     use super::*;
 
-    fn editor() -> Editor {
+    pub(crate) fn editor() -> Editor {
         let rules = game_data::load_shipped_rules().expect("rules");
         Editor::new(
             EditorStart {

@@ -198,7 +198,16 @@ impl Doc {
         self.undone.clear();
         self.revision += 1;
         match self.done.last_mut() {
-            Some(last) if self.stroke && self.stroke_changed => last.steps.extend(steps),
+            Some(last) if self.stroke && self.stroke_changed => {
+                match (&mut last.steps[..], &steps[..]) {
+                    // Maps replaced again and again (the generator while a slider is dragged):
+                    // one step from the first map to the last, not a copy of every map between.
+                    ([Step::Replace { to, .. }], [Step::Replace { to: newer, .. }]) => {
+                        to.clone_from(newer);
+                    }
+                    _ => last.steps.extend(steps),
+                }
+            }
             _ => {
                 let serial = self.next_serial;
                 self.next_serial += 1;
@@ -593,6 +602,24 @@ mod tests {
         assert_eq!(doc.data(), &before_stroke);
         doc.undo();
         assert_eq!(doc.data(), &start);
+    }
+
+    #[test]
+    fn maps_replaced_in_one_stroke_keep_only_the_first_and_last() {
+        let start = data();
+        let mut doc = Doc::new(start.clone());
+        doc.begin_stroke();
+        for side in [50, 60, 70] {
+            doc.apply(Op::Replace(Box::new(new_map(side, side))));
+        }
+        doc.end_stroke();
+        assert_eq!(doc.undo_count(), 1);
+        assert!(matches!(&doc.done[0].steps[..], [Step::Replace { .. }]));
+        assert_eq!(doc.data().map.width(), 70);
+        doc.undo();
+        assert_eq!(doc.data(), &start);
+        doc.redo();
+        assert_eq!(doc.data().map.width(), 70);
     }
 
     #[test]

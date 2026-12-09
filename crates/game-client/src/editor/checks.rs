@@ -58,7 +58,7 @@ impl Checks {
 }
 
 /// Starts the checks on the edited map when it has changed and no stroke is being painted
-/// (a stroke changes it every frame), and takes their results when they are done.
+/// and nothing generated (both change it every frame), and takes their results when they are done.
 pub fn run_checks(mut editor: ResMut<Editor>) {
     let ed = &mut *editor;
     if let Some((revision, task)) = ed.checks.running.as_mut()
@@ -69,7 +69,11 @@ pub fn run_checks(mut editor: ResMut<Editor>) {
         ed.checks.set(revision, found);
     }
     let revision = ed.doc.revision();
-    if ed.checks.running.is_some() || !ed.checks.stale(revision) || ed.stroke.is_some() {
+    if ed.checks.running.is_some()
+        || !ed.checks.stale(revision)
+        || ed.stroke.is_some()
+        || ed.generator.busy()
+    {
         return;
     }
     let (data, seed, rules) = (ed.data().clone(), ed.seed, ed.rules.clone());

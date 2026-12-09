@@ -276,6 +276,14 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   512-tile map takes ~0.3 s), listed under Checks in the panel per start, and drawn on the map: closed areas
   outlined red, each start's yard and refinery where a game builds them, a ring around a start with a problem
   (red: stops play, orange: a warning).
+  `generator.rs` (M4-03): the Generator section of the panel, sliders for `MapGenParams` (size 48 to 256,
+  rock, mountain, dune and ore shares, seed with Next). Two stages, because the terrain alone takes
+  milliseconds (12 ms at 128 tiles) and the start setup seconds (2 s at 128, 3.5 s at 256; up to a minute at
+  512, hence the cap): while a slider is dragged `Action::Preview` makes the terrain without starts, letting
+  go (or a click, Generate) `Action::Generate` makes the full map (`scenario::start_map_with`). One job at a
+  time on the `AsyncComputeTaskPool`; a newer job replaces a waiting one and a running full setup. Every map
+  of one drag joins one `Doc` stroke, where repeated `Op::Replace`s merge into one step (first map to last).
+  Any other action or a paint stroke cancels the generator; the checks wait while it is busy.
 - `scenario/check.rs` (M4-10): the map checks, on the start setup's own code: `build_start_bases` (shared with
   `start_on_map`) builds every start's yard and refinery, then per start `room` against `full_room`, own ore
   (`field_drives`, `without_own_ore`), and whether it stands on the main ground (the largest `Pathfinder`
@@ -525,7 +533,7 @@ mountain, zero or given twice, and starts that are too few or many, off the map,
 with a `MapError` naming what and where. Writing (`save_map`, `MapData::to_text`) is the exact inverse and always
 writes version 2. Version 1 files (corner heights as base-36 digits) still load: `Relief::recover` gives levels
 (a tile's highest corner ÷ 4) and ramps (the generator's exact wedge), and the file is refused (`NotLevels`) if
-they do not give the stored corners back. `scenario::start_map` (`--save-map`, the editor's Generate) carries the
+they do not give the stored corners back. `scenario::start_map` (`--save-map`; `start_map_with` for the editor's generator) carries the
 generator's own levels and ramps. The client builds the world from a loaded map (`scenario::start_on_map`); map
 contents reach the checksum through the world's map, as before.
 

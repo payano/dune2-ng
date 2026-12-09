@@ -314,6 +314,8 @@ pub fn stroke(editor: &mut Editor, press: Press) {
     }
     let tiles = match &editor.stroke {
         None if press.started => {
+            // A map still being generated would land over the stroke.
+            super::generator::cancel(editor);
             editor.doc.begin_stroke();
             let height = (tool == Tool::Height).then(|| {
                 let level = editor.data().relief.level(tile.0, tile.1).unwrap_or(0);

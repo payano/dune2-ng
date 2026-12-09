@@ -106,10 +106,24 @@ impl Roster {
 /// lacks room for a proper base, rock is grown around it ([`pave_cramped_bases`]) and the
 /// bases are placed again on that map.
 pub fn start(seed: u64, rules: Rules) -> World {
-    let map = mapgen::generate(&MapGenParams {
+    start_with(&default_params(seed), rules)
+}
+
+/// The generator settings a game started from `seed` uses: the default mix and size.
+pub fn default_params(seed: u64) -> MapGenParams {
+    MapGenParams {
         seed,
         ..MapGenParams::default()
-    });
+    }
+}
+
+/// [`start`] on the map `params` generates, the simulation seeded by `params.seed`.
+///
+/// # Panics
+/// If `!params.is_valid()`.
+pub fn start_with(params: &MapGenParams, rules: Rules) -> World {
+    let seed = params.seed;
+    let map = mapgen::generate(params);
     let mut world = World::new(rules.clone(), map, seed);
     set_up_players(&mut world);
     // On a paved map the bases are sought again, and may move to sites still cramped.
@@ -130,7 +144,20 @@ pub fn start(seed: u64, rules: Rules) -> World {
 /// # Errors
 /// A player got no construction yard on this map.
 pub fn start_map(seed: u64, rules: Rules) -> Result<MapData, String> {
-    let world = start(seed, rules);
+    start_map_with(&default_params(seed), rules)
+}
+
+/// [`start_map`] for any generator settings: the map [`start_with`] sets up on, with its
+/// starts. What the editor's generator makes.
+///
+/// # Errors
+/// The settings are not valid, or a player got no construction yard on this map.
+pub fn start_map_with(params: &MapGenParams, rules: Rules) -> Result<MapData, String> {
+    if !params.is_valid() {
+        return Err(format!("invalid generator settings: {params:?}"));
+    }
+    let seed = params.seed;
+    let world = start_with(params, rules);
     let yard = world.rules().building_kind(START_BUILDING);
     let starts = (0..PLAYERS)
         .map(|player| {
@@ -146,10 +173,7 @@ pub fn start_map(seed: u64, rules: Rules) -> Result<MapData, String> {
         .collect::<Result<_, _>>()?;
     // The generator's levels and ramps: paving changes only terrain, so they still write
     // the corners of the map played.
-    let (_, report) = mapgen::generate_with_report(&MapGenParams {
-        seed,
-        ..MapGenParams::default()
-    });
+    let (_, report) = mapgen::generate_with_report(params);
     let map = world_map_bare(&world);
     let relief = report.relief(&map);
     let data = MapData::new(map, relief, starts);
