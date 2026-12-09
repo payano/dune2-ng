@@ -6,8 +6,9 @@
 //   size:           footprint (width, height) in tiles, width along x (east).
 //   refinery:       harvesters of the owner unload ore here (default false).
 //   power:          power supplied (positive) or used (negative) while the building stands
-//                   (default 0). A player who uses more than they supply produces more slowly.
-//   low_power_min_speed: production speed in percent, short of power, never drops below this
+//                   (default 0). A player who uses more than they supply produces, and their
+//                   armed buildings reload, more slowly.
+//   low_power_min_speed: production and reload speed in percent, short of power, never drops below this
 //                   (it is otherwise the supplied share of the use).
 //   health:         hit points.
 //   armour:         armour type, from weapons.ron.

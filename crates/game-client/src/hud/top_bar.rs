@@ -2,13 +2,15 @@
 //!
 //! Power shows as a meter of use against supply: green with room to spare, amber when the
 //! buildings use more than [`TIGHT`] of the supply, red when short, with the production speed
-//! that leaves (M2-08).
+//! that leaves (M2-08), naming the turrets when the player has some (they reload at that
+//! speed too, M3-20).
 
 use bevy::prelude::*;
 use game_core::{Power, TICKS_PER_SECOND};
 
 use super::HudBlock;
 use super::style::{BAD, DIM, GOOD, PANEL_BG, TEXT, TOP_BAR_HEIGHT, TRACK, WARN, set_text, text};
+use crate::combat_view::armed_buildings;
 use crate::scenario::LOCAL_PLAYER;
 use crate::sim::Sim;
 use crate::speed::GameSpeed;
@@ -50,13 +52,19 @@ pub fn meter(power: Power) -> (f32, Color) {
 }
 
 /// The warning after the power numbers: the production speed while short, else nothing.
-/// `min_speed` is the rules' floor in percent.
-pub fn power_warning(power: Power, min_speed: u32) -> String {
+/// `min_speed` is the rules' floor in percent; with `guns` (the player has armed buildings)
+/// it names the turrets too, which reload at the same speed (M3-20).
+pub fn power_warning(power: Power, min_speed: u32, guns: bool) -> String {
     if !power.is_short() {
         return String::new();
     }
     let (num, den) = power.speed(min_speed);
-    format!("LOW POWER: production {}%", num * 100 / den)
+    let what = if guns {
+        "production and turrets"
+    } else {
+        "production"
+    };
+    format!("LOW POWER: {what} {}%", num * 100 / den)
 }
 
 /// Game time at `tick` as `m:ss`, or `h:mm:ss` past the hour.
@@ -153,7 +161,11 @@ fn refresh(
     );
     set_text(
         &mut texts.p2(),
-        power_warning(power, world.rules().low_power_min_speed),
+        power_warning(
+            power,
+            world.rules().low_power_min_speed,
+            armed_buildings(world, LOCAL_PLAYER).next().is_some(),
+        ),
     );
     let speed = speed.map_or_else(String::new, |s| s.label());
     set_text(
@@ -188,12 +200,19 @@ mod tests {
 
     #[test]
     fn the_warning_gives_the_production_speed() {
-        assert_eq!(power_warning(power(20, 20), 25), "");
+        assert_eq!(power_warning(power(20, 20), 25, true), "");
         assert_eq!(
-            power_warning(power(20, 50), 25),
+            power_warning(power(20, 50), 25, false),
             "LOW POWER: production 40%"
         );
-        assert_eq!(power_warning(power(0, 50), 25), "LOW POWER: production 25%");
+        assert_eq!(
+            power_warning(power(0, 50), 25, false),
+            "LOW POWER: production 25%"
+        );
+        assert_eq!(
+            power_warning(power(20, 50), 25, true),
+            "LOW POWER: production and turrets 40%"
+        );
     }
 
     #[test]

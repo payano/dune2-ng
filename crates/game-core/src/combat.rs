@@ -50,9 +50,12 @@
 //! the units, in id order, it keeps its aim ([`Building::aim`]) while that is an enemy its
 //! owner sees within range, else picks the nearest such enemy (units before buildings, walls last, ties
 //! to the lower id), and fires when the aim is in range and its cooldown
-//! ([`Building::cooldown`]) is zero. It needs power: while its owner is short
-//! ([`Power::is_short`](crate::Power::is_short), counted when it aims) it has no aim and
-//! does not fire, though its weapon still reloads.
+//! ([`Building::cooldown`]) is zero. Its reload needs power: while its owner is short
+//! ([`Power::is_short`](crate::Power::is_short), counted when it aims) the cooldown counts
+//! down only on the ticks the owner's production advances ([`Power::advances`]), so it
+//! reloads at the production speed, never below
+//! [`low_power_min_speed`](crate::Rules::low_power_min_speed) percent. It keeps aiming
+//! meanwhile, and a loaded weapon fires at once.
 
 use alloc::vec::Vec;
 
@@ -344,8 +347,8 @@ impl World {
     /// One tick of every armed building's targeting and firing, in id order (see the module
     /// docs).
     pub(crate) fn run_building_combat(&mut self) {
-        // Owners' power, counted once each per tick: (owner, short).
-        let mut short: Vec<(PlayerId, bool)> = Vec::new();
+        // Whether each owner's weapons reload this tick, counted once per owner per tick.
+        let mut reloads: Vec<(PlayerId, bool)> = Vec::new();
         for i in 0..self.buildings.len() {
             let building = &self.buildings[i];
             let Some(kind) = self.rules.building(building.kind).and_then(|t| t.weapon) else {
@@ -354,33 +357,32 @@ impl World {
             let weapon = self.rules.weapon(kind).expect("validated rules");
             let (range, reload) = (weapon.range, weapon.reload);
             let (owner, from) = (building.owner, muzzle(building));
-            let is_short = match short.iter().find(|(p, _)| *p == owner) {
-                Some(&(_, s)) => s,
+            let reloading = match reloads.iter().find(|(p, _)| *p == owner) {
+                Some(&(_, r)) => r,
                 None => {
-                    let s = Power::of(&self.rules, &self.buildings, owner).is_short();
-                    short.push((owner, s));
-                    s
+                    let r = Power::of(&self.rules, &self.buildings, owner)
+                        .advances(self.rules.low_power_min_speed, self.tick());
+                    reloads.push((owner, r));
+                    r
                 }
             };
-            let aim = if is_short {
-                None
-            } else {
-                building
-                    .aim
-                    .filter(|&t| {
-                        self.is_enemy(owner, t)
-                            && self.sees(owner, t)
-                            && self
-                                .target_point(t, from)
-                                .is_some_and(|p| in_range(from, p, range))
-                    })
-                    .or_else(|| self.nearest_enemy(owner, from, range))
-            };
+            let aim = building
+                .aim
+                .filter(|&t| {
+                    self.is_enemy(owner, t)
+                        && self.sees(owner, t)
+                        && self
+                            .target_point(t, from)
+                            .is_some_and(|p| in_range(from, p, range))
+                })
+                .or_else(|| self.nearest_enemy(owner, from, range));
             let point = aim.and_then(|t| self.target_point(t, from));
             let id = self.next_projectile_id;
             let building = &mut self.buildings[i];
             building.aim = aim;
-            building.cooldown = building.cooldown.saturating_sub(1);
+            if reloading {
+                building.cooldown = building.cooldown.saturating_sub(1);
+            }
             if let (Some(target), Some(point), 0) = (aim, point, building.cooldown) {
                 building.cooldown = reload;
                 self.next_projectile_id += 1;
@@ -894,36 +896,57 @@ mod tests {
         );
     }
 
-    #[test]
-    fn an_armed_building_holds_fire_while_its_owner_is_short_of_power() {
-        let mut w = turret_world(12, 6);
-        // The yard supplies 20, three turrets use 30.
-        let yard = w.spawn_building(P0, BuildingKind(0), (8, 0)).unwrap();
-        let turret = w.spawn_building(P0, TURRET, (1, 1)).unwrap();
-        w.spawn_building(P0, TURRET, (1, 4)).unwrap();
-        w.spawn_building(P0, TURRET, (4, 4)).unwrap();
-        w.set_credits(P0, 100);
-        let near = w.spawn_unit(P1, HARVESTER, at(3, 1));
-        w.step(&[Command::Queue {
-            player: P0,
-            producer: yard,
-            item: crate::production::Item::Building(POST),
-        }]);
-        for _ in 0..20 {
+    /// The ticks, from 0, in which `turret` fires during the next `ticks` steps.
+    fn shots_of(w: &mut World, turret: BuildingId, ticks: u64) -> Vec<u64> {
+        let from = muzzle(w.building(turret).expect("standing"));
+        let mut seen = w.next_projectile_id;
+        let mut shots = Vec::new();
+        for tick in 0..ticks {
             w.step(&[]);
+            if w.projectiles()
+                .iter()
+                .any(|p| p.id.0 >= seen && p.from == from)
+            {
+                shots.push(tick);
+            }
+            seen = w.next_projectile_id;
         }
+        shots
+    }
+
+    #[test]
+    fn an_armed_building_reloads_at_the_production_speed_while_short_of_power() {
+        // Three turrets use 30. With the yard (20) they run at two thirds; with nothing
+        // supplied, at the floor (25%); a post (30) more ends the shortage.
+        let short_world = |supply: bool| {
+            let mut w = turret_world(12, 6);
+            if supply {
+                w.spawn_building(P0, BuildingKind(0), (8, 0)).unwrap();
+            }
+            let turret = w.spawn_building(P0, TURRET, (1, 1)).unwrap();
+            w.spawn_building(P0, TURRET, (1, 4)).unwrap();
+            w.spawn_building(P0, TURRET, (4, 4)).unwrap();
+            // Only the first turret reaches it; 200 hp outlasts every run below.
+            let near = w.spawn_unit(P1, HARVESTER, at(3, 1));
+            (w, turret, near)
+        };
+        let (mut w, turret, near) = short_world(true);
         assert!(w.power(P0).is_short());
-        assert_eq!(health(&w, near), Some(200));
-        assert!(w.projectiles().is_empty());
-        assert_eq!(w.building(turret).unwrap().aim, None);
-        // A post (30 power) placed ends the shortage: the turret fires in that tick.
-        w.step(&[Command::PlaceBuilding {
-            owner: P0,
-            kind: POST,
-            origin: (8, 4),
-        }]);
-        assert!(!w.power(P0).is_short());
+        let (num, den) = w.power(P0).speed(25);
+        assert_eq!(num * 3, den * 2);
+        let shots = shots_of(&mut w, turret, 60);
+        // Fires at once (loaded), then 5 ticks of reload take 7 or 8 (every 7.5 on average).
+        assert_eq!(shots, [0, 7, 14, 22, 29, 37, 44, 52, 59]);
         assert_eq!(w.building(turret).unwrap().aim, Some(Target::Unit(near)));
-        assert_eq!(w.projectiles().len(), 1);
+        assert!(health(&w, near).is_some());
+
+        let (mut w, turret, _) = short_world(false);
+        assert_eq!(shots_of(&mut w, turret, 60), [0, 19, 39, 59]);
+
+        // A post ends the shortage: full speed, a shot every 5 ticks.
+        let (mut w, turret, _) = short_world(true);
+        w.spawn_building(P0, POST, (8, 4)).unwrap();
+        assert!(!w.power(P0).is_short());
+        assert_eq!(shots_of(&mut w, turret, 20), [0, 5, 10, 15]);
     }
 }

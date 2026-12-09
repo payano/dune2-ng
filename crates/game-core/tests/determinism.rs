@@ -37,7 +37,7 @@ const WALL: BuildingKind = BuildingKind(5);
 /// files: unit types from a crawl to a little over a tile per tick, one of them a harvester,
 /// all made at the factory; five building types, the 3×2 one a refinery, the 3×2, 2×2 and
 /// 1×1 made at the yard, the 1×1 a turret with the `gun` that uses no power (players here
-/// stay short of it for long stretches, and a turret short of power never fires), and a
+/// stay short of it for long stretches, when turrets reload at the production speed), and a
 /// 1×1 wall placed from the yard at once. Power: the yard supplies 30, the refinery and factory use 20 and 30, so
 /// every player starts short (production at 60%) until they place a 2×2, which supplies 40.
 /// Combat: light, heavy and structure armour; a quick light `gun` and a slow, long `cannon`;
@@ -946,8 +946,8 @@ fn checksum_trace_matches_frozen_value() {
     assert_eq!(trace.len(), TICKS);
     assert_eq!(
         trace.last().copied(),
-        Some(0x7080_12d0_30d0_13e6),
+        Some(0x2c64_b00f_f1d4_3501),
         "final checksum"
     );
-    assert_eq!(fold(&trace), 0x731f_d362_a431_50ba, "trace");
+    assert_eq!(fold(&trace), 0xfdff_eb89_cb3c_5f01, "trace");
 }

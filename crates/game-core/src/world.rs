@@ -492,7 +492,7 @@ impl World {
     /// 5. **Combat**, in id order: every armed unit settles its aim, chases or stops for it
     ///    or heads back to its order's point (joining the path queue), and fires if the aim
     ///    is in range and the weapon has reloaded; then every armed building, in id order,
-    ///    settles its aim and fires likewise if its owner is not short of power ([`combat`]).
+    ///    settles its aim and fires likewise, reloading at its owner's production speed ([`combat`]).
     /// 6. **Paths**: serves the path queue from the front with a budget of
     ///    [`PATH_NODES_PER_TICK`] node pops; a search that runs out pauses and resumes next
     ///    tick (see [`path`]). A search runs from the unit's tile to its target's

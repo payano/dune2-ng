@@ -9,6 +9,9 @@
 //! - **Health bars**: over every damaged unit and building and every selected unit: a dark
 //!   back and a fill (green, amber below half, red below a quarter), lying along the
 //!   screen's horizontal so they read from any view angle. Drawn as gizmos over everything.
+//! - **Slowed turrets** (M3-20): while the local player is short of power, a blinking amber
+//!   lightning bolt over each of their armed buildings, which then reload at the production
+//!   speed ([`slowed_guns`]). Only the owner sees it.
 //!
 //! All of it only where the local player sees it (see `fog/mod.rs`). Explosions on
 //! destruction and wrecks are in `wrecks.rs` (M3-03); sounds come later.
@@ -16,10 +19,11 @@
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;
-use game_core::{ProjectileId, Target, World};
+use game_core::{Building, PlayerId, ProjectileId, Target, World};
 
 use crate::camera::MapView;
 use crate::fog::{self, Fog};
+use crate::scenario::LOCAL_PLAYER;
 use crate::selection::Selection;
 use crate::sim::{self, Sim};
 use crate::terrain::STEP_HEIGHT;
@@ -39,6 +43,23 @@ const FLASH_RADIUS: f32 = 0.32;
 const UNIT_BAR: (f32, f32) = (0.95, 0.34);
 /// Health bars over buildings: height over the ground, and half length per tile of width.
 const BUILDING_BAR: (f32, f32) = (2.5, 0.32);
+/// The slowed-turret bolt: height of its middle over the ground and half its height, world
+/// units.
+const BOLT: (f32, f32) = (1.55, 0.3);
+/// The bolt's outline, in units of its half height: x to the screen's right, y up.
+const BOLT_SHAPE: [(f32, f32); 7] = [
+    (0.25, 1.0),
+    (-0.35, -0.05),
+    (0.05, -0.05),
+    (-0.25, -1.0),
+    (0.35, 0.1),
+    (-0.05, 0.1),
+    (0.25, 1.0),
+];
+/// The bolt's colour (amber, like a tight power meter).
+const BOLT_COLOR: Color = Color::srgb(1.0, 0.72, 0.1);
+/// Blinks of the bolt per second.
+const BOLT_BLINKS: f32 = 1.2;
 
 pub struct CombatViewPlugin;
 
@@ -50,7 +71,12 @@ impl Plugin for CombatViewPlugin {
             .add_systems(Startup, (configure_gizmos, load_assets))
             .add_systems(
                 Update,
-                (sync_shells, animate_flashes, draw_health_bars)
+                (
+                    sync_shells,
+                    animate_flashes,
+                    draw_health_bars,
+                    draw_slowed_guns,
+                )
                     .after(crate::units::UnitsSet)
                     .after(crate::camera::apply),
             );
@@ -364,6 +390,58 @@ fn draw_health_bars(
     }
 }
 
+/// `player`'s armed buildings, in id order.
+pub fn armed_buildings(world: &World, player: PlayerId) -> impl Iterator<Item = &Building> {
+    let rules = world.rules();
+    world.buildings().iter().filter(move |b| {
+        b.owner == player && rules.building(b.kind).is_some_and(|t| t.weapon.is_some())
+    })
+}
+
+/// `player`'s armed buildings reloading slowly because the player is short of power: all of
+/// them while short, else none.
+pub fn slowed_guns(world: &World, player: PlayerId) -> Vec<&Building> {
+    if !world.power(player).is_short() {
+        return Vec::new();
+    }
+    armed_buildings(world, player).collect()
+}
+
+/// How strongly the bolt shows `seconds` in: from 0.25 to 1, [`BOLT_BLINKS`] times a second.
+fn bolt_alpha(seconds: f32) -> f32 {
+    0.625 + 0.375 * (seconds * BOLT_BLINKS * std::f32::consts::TAU).cos()
+}
+
+fn draw_slowed_guns(
+    sim: Res<Sim>,
+    time: Res<Time<Real>>,
+    camera: Query<&GlobalTransform, With<MapView>>,
+    mut back: Gizmos<BarBackGizmos>,
+    mut fill: Gizmos<BarGizmos>,
+) {
+    let world = sim.world();
+    let guns = slowed_guns(world, LOCAL_PLAYER);
+    if guns.is_empty() {
+        return;
+    }
+    let Ok(camera) = camera.single() else {
+        return;
+    };
+    let (right, up) = (camera.right().as_vec3(), camera.up().as_vec3());
+    let alpha = bolt_alpha(time.elapsed_secs());
+    for building in guns {
+        #[expect(clippy::cast_precision_loss, reason = "map coordinates are small")]
+        let centre = Vec2::new(
+            building.origin.0 as f32 + building.size.0 as f32 / 2.0,
+            building.origin.1 as f32 + building.size.1 as f32 / 2.0,
+        );
+        let middle = over_ground(world, centre, BOLT.0);
+        let points = BOLT_SHAPE.map(|(x, y)| middle + (right * x + up * y) * BOLT.1);
+        back.linestrip(points, Color::srgba(0.05, 0.05, 0.05, 0.85 * alpha));
+        fill.linestrip(points, BOLT_COLOR.with_alpha(alpha));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -379,6 +457,41 @@ mod tests {
         // Cools: less green (yellow to orange) as it ages.
         assert!(c0.to_srgba().green > c2.to_srgba().green);
         assert_eq!(flash_look(FLASH_SECONDS * 2.0), flash_look(FLASH_SECONDS));
+    }
+
+    #[test]
+    fn the_bolt_marks_own_turrets_only_while_short_of_power() {
+        use game_core::{Map, Terrain};
+        let rules = game_data::load_shipped_rules().expect("shipped data");
+        let mut map = Map::new(16, 16);
+        for y in 0..16 {
+            for x in 0..16 {
+                map.set_terrain(x, y, Terrain::Rock);
+            }
+        }
+        let mut world = World::new(rules, map, 0);
+        let yard = world.rules().building_kind("construction_yard").unwrap();
+        let turret = world.rules().building_kind("gun_turret").unwrap();
+        let (p0, p1) = (PlayerId(0), PlayerId(1));
+        world.spawn_building(p0, yard, (2, 2)).unwrap();
+        world.spawn_building(p1, yard, (10, 10)).unwrap();
+        // The yard supplies 20, a turret uses 15.
+        let first = world.spawn_building(p0, turret, (6, 3)).unwrap();
+        world.spawn_building(p1, turret, (9, 9)).unwrap();
+        assert!(!world.power(p0).is_short());
+        assert!(slowed_guns(&world, p0).is_empty());
+        let ids = |w: &World| slowed_guns(w, p0).iter().map(|b| b.id).collect::<Vec<_>>();
+        let second = world.spawn_building(p0, turret, (6, 5)).unwrap();
+        assert!(world.power(p0).is_short());
+        assert_eq!(ids(&world), [first, second]);
+        assert_eq!(armed_buildings(&world, p1).count(), 1);
+    }
+
+    #[test]
+    fn the_bolt_blinks_but_never_vanishes() {
+        assert!((bolt_alpha(0.0) - 1.0).abs() < 1e-5);
+        assert!((bolt_alpha(0.5 / BOLT_BLINKS) - 0.25).abs() < 1e-5);
+        assert!((0..100).all(|i| (0.25 - 1e-5..=1.0).contains(&bolt_alpha(i as f32 * 0.037))));
     }
 
     #[test]

@@ -158,9 +158,9 @@ pub struct Rules {
     /// of gap between the two footprints (Chebyshev); `0` means they must touch, edge or
     /// corner.
     pub build_distance: i32,
-    /// How fast production runs, in percent of full speed, however short of power its owner
-    /// is: production slows to the share of the power use that is supplied, but never below
-    /// this. `0..=100`.
+    /// How fast production and armed buildings' reloads run, in percent of full speed,
+    /// however short of power their owner is: they slow to the share of the power use that is
+    /// supplied, but never below this. `0..=100`.
     pub low_power_min_speed: u32,
     /// Armour type names, indexed by [`ArmourKind`].
     pub armours: Vec<String>,

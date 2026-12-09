@@ -1,4 +1,5 @@
-//! Power: buildings supply or use it, and a player short of it produces more slowly.
+//! Power: buildings supply or use it, and a player short of it produces more slowly and its
+//! armed buildings reload more slowly (see [`combat`](crate::combat)).
 //!
 //! # Rules
 //! - Every building of a player counts while it stands: one whose type has positive
