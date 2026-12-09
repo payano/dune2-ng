@@ -37,6 +37,7 @@ pub mod outcome;
 pub mod path;
 pub mod power;
 pub mod production;
+pub mod relief;
 pub mod rng;
 pub mod rules;
 pub mod vision;
@@ -54,6 +55,7 @@ pub use mapgen::MapGenParams;
 pub use outcome::{Outcome, Standing};
 pub use power::Power;
 pub use production::{Item, Production, QUEUE_LIMIT};
+pub use relief::{Ramp, Relief};
 pub use rng::Rng;
 pub use rules::{
     ArmourKind, BuildingKind, BuildingType, HarvesterStats, PlayerId, Recipe, Rules, RulesError,

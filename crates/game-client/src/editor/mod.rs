@@ -8,7 +8,9 @@
 //! (determinism rule 4): a game on the map starts from the map file.
 //!
 //! The side panel (egui) starts with the toolbox ([`tools`]): terrain, ore and clear-ore
-//! brushes painted with the left mouse button, a brush outline under the cursor. Below it, the map's file, New (size), Open, Generate (seed), Save, Undo,
+//! brushes painted with the left mouse button, a Height tool that raises and lowers plateau
+//! levels, a Ramp tool that puts ramps down cliffs, a brush outline (or ramp ghost) under the
+//! cursor. Below it, the map's file, New (size), Open, Generate (seed), Save, Undo,
 //! Redo and "Play this map", which saves the map to a scratch file and starts the game on it
 //! in a process of its own, so the editor stays open behind it. Buttons and keys queue an
 //! [`Action`]; [`perform`] carries them out in `Update`.
@@ -79,8 +81,8 @@ pub struct Editor {
     shown: u64,
     /// The tool in hand.
     brush: Brush,
-    /// While a stroke is painted: the tile it last painted at.
-    stroke: Option<(i32, i32)>,
+    /// The stroke being painted, while a button is held.
+    stroke: Option<tools::Stroke>,
 }
 
 /// The last thing worth telling: what an action did, or why it could not.
@@ -560,7 +562,7 @@ fn panel_contents(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<Acti
     }
 }
 
-/// The toolbox: a button per tool (number keys 1 to 6), the brush size and the ore amount.
+/// The toolbox: a button per tool (number keys 1 to 8), the brush size and the ore amount.
 fn toolbox(ui: &mut egui::Ui, brush: &mut Brush) {
     ui.strong("Toolbox");
     egui::Grid::new("toolbox")
@@ -603,7 +605,10 @@ fn toolbox(ui: &mut egui::Ui, brush: &mut Brush) {
                 .on_hover_text("Ore per tile; 300 shows as one crystal cluster");
         });
     });
-    ui.weak("Left drag paints · middle drag moves the view");
+    ui.weak(format!(
+        "{} · middle drag moves the view",
+        brush.tool.hint()
+    ));
 }
 
 /// The file name of `path`, for labels.

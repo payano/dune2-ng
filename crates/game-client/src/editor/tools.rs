@@ -1,18 +1,25 @@
-//! The editor's toolbox (M4-07): the tools that paint the map, the brush, strokes with the
-//! left mouse button and the brush outline under the cursor.
+//! The editor's toolbox (M4-07, M4-09): the tools that paint the map, the brush, strokes with
+//! the mouse and the brush outline (or the ramp's ghost) under the cursor.
 //!
 //! The brush maths is plain data ([`Brush::tiles`], [`line`], [`outline`]) and a stroke is
 //! [`stroke`], one call per frame with what the mouse did, so both are tested without a
 //! window. Every tile a stroke paints goes through [`Doc::apply`](super::edit::Doc::apply)
 //! as an [`Op`]; a stroke is one undo step.
+//!
+//! Heights are levels and ramps, as the map file stores them. The Height tool raises the
+//! tiles a left drag touches by one level and a right drag lowers them, each tile at most once
+//! per stroke; with Shift the drag flattens them to the level where it began. The Ramp tool
+//! puts a ramp down the cliff clicked ([`ramp_at`]) and a right click takes away the ramp
+//! under the cursor.
 
 use std::collections::BTreeSet;
 
 use bevy::prelude::*;
-use game_core::Terrain;
+use game_core::relief::{DOWNHILL, MAX_LEVEL, RampProblem};
+use game_core::{Ramp, Relief, Terrain};
 
-use super::Editor;
 use super::edit::Op;
+use super::{Editor, Status};
 use crate::hud::HudHover;
 use crate::picking::Pointer;
 use crate::sim::{self, Sim};
@@ -27,16 +34,22 @@ pub enum Tool {
     Ore,
     /// Takes the ore away.
     ClearOre,
+    /// Raises (left) or lowers (right) the level of the tiles by one; Shift flattens.
+    Height,
+    /// Places a ramp down a cliff (left click) or takes one away (right click).
+    Ramp,
 }
 
-/// The toolbox, in the order shown; the number keys 1 to 6 pick them.
-pub const TOOLS: [Tool; 6] = [
+/// The toolbox, in the order shown; the number keys 1 to 8 pick them.
+pub const TOOLS: [Tool; 8] = [
     Tool::Terrain(Terrain::Sand),
     Tool::Terrain(Terrain::Dunes),
     Tool::Terrain(Terrain::Rock),
     Tool::Terrain(Terrain::Mountain),
     Tool::Ore,
     Tool::ClearOre,
+    Tool::Height,
+    Tool::Ramp,
 ];
 
 /// The keys that pick the [`TOOLS`], in the same order.
@@ -47,6 +60,8 @@ pub const TOOL_KEYS: [KeyCode; TOOLS.len()] = [
     KeyCode::Digit4,
     KeyCode::Digit5,
     KeyCode::Digit6,
+    KeyCode::Digit7,
+    KeyCode::Digit8,
 ];
 
 impl Tool {
@@ -58,6 +73,8 @@ impl Tool {
             Tool::Terrain(Terrain::Mountain) => "Mountain",
             Tool::Ore => "Ore",
             Tool::ClearOre => "Clear ore",
+            Tool::Height => "Height",
+            Tool::Ramp => "Ramp",
         }
     }
 
@@ -70,7 +87,23 @@ impl Tool {
             Tool::Terrain(Terrain::Mountain) => [85, 65, 55],
             Tool::Ore => [60, 200, 170],
             Tool::ClearOre => [220, 80, 70],
+            Tool::Height => [175, 150, 225],
+            Tool::Ramp => [120, 195, 95],
         }
+    }
+
+    /// How the mouse works the tool, for the panel.
+    pub fn hint(self) -> &'static str {
+        match self {
+            Tool::Height => "Left drag raises a level, right drag lowers, Shift+drag flattens",
+            Tool::Ramp => "Click a cliff edge: a ramp down it · right click removes one",
+            _ => "Left drag paints",
+        }
+    }
+
+    /// Whether the tool paints with the brush (and so shows its outline).
+    fn brushes(self) -> bool {
+        self != Tool::Ramp
     }
 }
 
@@ -124,15 +157,17 @@ impl Brush {
         tiles.into_iter().collect()
     }
 
-    /// The edit painting `tiles` makes.
-    pub fn op(&self, tiles: Vec<(i32, i32)>) -> Op {
+    /// The edit painting `tiles` makes; `None` for the height and ramp tools, which work
+    /// differently ([`stroke`]).
+    pub fn op(&self, tiles: Vec<(i32, i32)>) -> Option<Op> {
         match self.tool {
-            Tool::Terrain(terrain) => Op::Terrain { tiles, terrain },
-            Tool::Ore => Op::Ore {
+            Tool::Terrain(terrain) => Some(Op::Terrain { tiles, terrain }),
+            Tool::Ore => Some(Op::Ore {
                 tiles,
                 amount: self.ore,
-            },
-            Tool::ClearOre => Op::Ore { tiles, amount: 0 },
+            }),
+            Tool::ClearOre => Some(Op::Ore { tiles, amount: 0 }),
+            Tool::Height | Tool::Ramp => None,
         }
     }
 
@@ -184,20 +219,54 @@ pub fn outline(tiles: &BTreeSet<(i32, i32)>) -> Vec<((i32, i32), (i32, i32))> {
     edges
 }
 
-/// What the left mouse button did this frame, for [`stroke`].
+/// What the mouse did this frame, for [`stroke`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Press {
     /// Pressed this frame.
     pub started: bool,
     /// Held down (including the frame it was pressed).
     pub held: bool,
+    /// The button is the right one (else the left).
+    pub right: bool,
+    /// Shift is held.
+    pub shift: bool,
     /// The tile under the cursor; `None` off the map or over the panel.
     pub tile: Option<(i32, i32)>,
 }
 
-/// Paints with the brush for one frame: a press on the map starts a stroke and paints there,
+/// What a stroke of the Height tool does to each tile it touches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Height {
+    Raise,
+    Lower,
+    /// To this level: the one where the stroke began.
+    Flatten(u8),
+}
+
+impl Height {
+    /// The level a tile at `level` gets.
+    pub fn apply(self, level: u8) -> u8 {
+        match self {
+            Height::Raise => level.saturating_add(1).min(MAX_LEVEL),
+            Height::Lower => level.saturating_sub(1),
+            Height::Flatten(to) => to,
+        }
+    }
+}
+
+/// A stroke being painted: from the press until the button is let go.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stroke {
+    /// The tile it last painted at.
+    last: (i32, i32),
+    /// For the Height tool: what it does, and the tiles it has changed already.
+    height: Option<(Height, BTreeSet<(i32, i32)>)>,
+}
+
+/// Works the tool in hand for one frame: a press on the map starts a stroke and paints there,
 /// moving while held paints along the way, letting go ends it (one undo step). A press that
-/// started over the panel never paints.
+/// started over the panel never paints. The painting tools use the left button only, the
+/// Height tool both, the Ramp tool acts once per click.
 pub fn stroke(editor: &mut Editor, press: Press) {
     if !press.held {
         if editor.stroke.take().is_some() {
@@ -208,16 +277,132 @@ pub fn stroke(editor: &mut Editor, press: Press) {
     let Some(tile) = press.tile else {
         return;
     };
-    let tiles = match editor.stroke {
+    let tool = editor.brush.tool;
+    if press.right && tool != Tool::Height && tool != Tool::Ramp {
+        return;
+    }
+    let tiles = match &editor.stroke {
         None if press.started => {
             editor.doc.begin_stroke();
+            let height = (tool == Tool::Height).then(|| {
+                let level = editor.data().relief.level(tile.0, tile.1).unwrap_or(0);
+                let how = match (press.shift, press.right) {
+                    (true, _) => Height::Flatten(level),
+                    (false, true) => Height::Lower,
+                    (false, false) => Height::Raise,
+                };
+                (how, BTreeSet::new())
+            });
+            editor.stroke = Some(Stroke { last: tile, height });
+            if tool == Tool::Ramp {
+                click_ramp(editor, tile, press.right);
+                return;
+            }
             editor.brush.tiles(tile)
         }
-        Some(last) if last != tile => editor.brush.swept(last, tile),
+        Some(s) if s.last != tile && tool != Tool::Ramp => editor.brush.swept(s.last, tile),
         _ => return,
     };
-    editor.stroke = Some(tile);
-    editor.doc.apply(editor.brush.op(tiles));
+    let stroke = editor.stroke.as_mut().expect("a stroke is open");
+    stroke.last = tile;
+    let op = match &mut stroke.height {
+        Some((how, touched)) => {
+            let relief = &editor.doc.data().relief;
+            let levels = tiles
+                .into_iter()
+                .filter_map(|(x, y)| {
+                    let level = relief.level(x, y)?;
+                    touched.insert((x, y)).then(|| ((x, y), how.apply(level)))
+                })
+                .collect();
+            Some(Op::Levels(levels))
+        }
+        None => editor.brush.op(tiles),
+    };
+    if let Some(op) = op {
+        editor.doc.apply(op);
+    }
+}
+
+/// A click of the Ramp tool at `tile`: the left button places the ramp [`ramp_at`] shows if
+/// it fits, the right takes away the ramp under the cursor.
+fn click_ramp(editor: &mut Editor, tile: (i32, i32), right: bool) {
+    let relief = &editor.data().relief;
+    let mut ramps = relief.ramps().to_vec();
+    if right {
+        match ramp_under(relief, tile) {
+            Some(i) => {
+                ramps.remove(i);
+                editor.doc.apply(Op::Ramps(ramps));
+            }
+            None => editor.status = Status::error("no ramp here to remove"),
+        }
+        return;
+    }
+    let Some((ramp, fits)) = ramp_at(relief, tile) else {
+        return;
+    };
+    match fits {
+        Ok(()) => {
+            ramps.push(ramp);
+            editor.doc.apply(Op::Ramps(ramps));
+        }
+        Err(problem) => {
+            editor.status = Status::error(format!("no ramp fits here: {}", why(problem)));
+        }
+    }
+}
+
+/// Why a ramp does not fit, for the status line.
+fn why(problem: RampProblem) -> String {
+    match problem {
+        RampProblem::OffMap(_) => "it would reach off the map".to_owned(),
+        RampProblem::Climb(at) => format!(
+            "a ramp climbs one level, from flat ground below to a plateau above \
+             (tile {at:?} does not fit)"
+        ),
+        RampProblem::Overlap(_) => "it would overlap another ramp".to_owned(),
+    }
+}
+
+/// The ramp the Ramp tool shows with the cursor on `tile`, and whether it fits
+/// ([`Relief::check_new_ramp`]); `None` off the map.
+///
+/// The ramp runs down the cliff at the cursor: directions are tried steepest first (the
+/// tile behind the cursor highest above the one in front), and for each the cursor on the
+/// ramp's top row, then its approach, then its first sloped tile, in the middle lane first. The
+/// first that fits wins; if none does, the first tried is shown, refused.
+pub fn ramp_at(relief: &Relief, tile: (i32, i32)) -> Option<(Ramp, Result<(), RampProblem>)> {
+    let here = i32::from(relief.level(tile.0, tile.1)?);
+    let level = |(x, y): (i32, i32)| relief.level(x, y).map_or(here, i32::from);
+    let mut downs = DOWNHILL;
+    // A stable sort: equal drops keep DOWNHILL's order.
+    downs.sort_by_key(|&(dx, dy)| {
+        let drop = level((tile.0 - dx, tile.1 - dy)) - level((tile.0 + dx, tile.1 + dy));
+        std::cmp::Reverse(drop)
+    });
+    let candidates = downs.into_iter().flat_map(|(dx, dy)| {
+        [0, -1, 1].into_iter().flat_map(move |u| {
+            [1, 0, 2].into_iter().map(move |v| {
+                let top = (tile.0 - u * dx + v * dy, tile.1 - u * dy - v * dx);
+                relief.ramp(top, (dx, dy))
+            })
+        })
+    });
+    let mut first = None;
+    for ramp in candidates {
+        let fits = relief.check_new_ramp(&ramp);
+        if fits.is_ok() {
+            return Some((ramp, fits));
+        }
+        first.get_or_insert((ramp, fits));
+    }
+    first
+}
+
+/// The index of the ramp whose footprint holds `tile`, if any.
+pub fn ramp_under(relief: &Relief, tile: (i32, i32)) -> Option<usize> {
+    (relief.ramps().iter()).position(|ramp| ramp.footprint().any(|t| t == tile))
 }
 
 /// The tile under the cursor, unless the cursor is over the panel.
@@ -228,8 +413,8 @@ fn hovered(pointer: &Pointer, hud: &HudHover) -> Option<(i32, i32)> {
     pointer.pick.terrain.map(|hit| (hit.tile.x, hit.tile.y))
 }
 
-/// Paints while the left button is held over the map. Alt with the left button turns the
-/// camera instead.
+/// Paints while a button is held over the map (the left one, or the right one for the
+/// tools that use it). Alt with the left button turns the camera instead.
 pub fn paint(
     buttons: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -238,9 +423,19 @@ pub fn paint(
     mut editor: ResMut<Editor>,
 ) {
     let alt = keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
+    let left = buttons.pressed(MouseButton::Left) && !alt;
+    // The button a stroke began with keeps it going; otherwise the left one comes first.
+    let right = !left && buttons.pressed(MouseButton::Right);
+    let button = if right {
+        MouseButton::Right
+    } else {
+        MouseButton::Left
+    };
     let press = Press {
-        started: buttons.just_pressed(MouseButton::Left) && !alt,
-        held: buttons.pressed(MouseButton::Left) && !alt,
+        started: buttons.just_pressed(button) && (left || right),
+        held: left || right,
+        right,
+        shift: keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]),
         tile: hovered(&pointer, &hud),
     };
     stroke(&mut editor, press);
@@ -283,13 +478,20 @@ pub fn brush_gizmos() -> GizmoConfig {
 /// Outline colour of the brush, and while painting.
 const OUTLINE: Color = Color::srgb(1.0, 1.0, 1.0);
 const OUTLINE_PAINTING: Color = Color::srgb(1.0, 0.85, 0.2);
+/// The ramp ghost where it fits, and where it does not.
+const RAMP_FITS: Color = Color::srgb(0.45, 1.0, 0.4);
+const RAMP_REFUSED: Color = Color::srgb(1.0, 0.25, 0.2);
+/// The ramp a right click would take away.
+const RAMP_REMOVE: Color = Color::srgb(1.0, 0.6, 0.15);
 /// How far above the ground the outline floats, in world units.
 const OUTLINE_LIFT: f32 = 0.06;
 /// Pieces per tile side, so the outline follows slopes.
 const OUTLINE_PIECES: usize = 4;
 
 /// The brush's outline on the ground under the cursor: the border of the tiles it would
-/// paint on the map.
+/// paint on the map. For the Ramp tool, the ramp a click would place (green where it fits, red
+/// where not, with a line down its middle lane) and the ramp under the cursor, which a right
+/// click would take away.
 pub fn draw_brush(
     editor: Res<Editor>,
     pointer: Res<Pointer>,
@@ -302,17 +504,6 @@ pub fn draw_brush(
     };
     let world = sim.world();
     let map = world.map();
-    let tiles: BTreeSet<_> = editor
-        .brush
-        .tiles(at)
-        .into_iter()
-        .filter(|&(x, y)| map.in_bounds(x, y))
-        .collect();
-    let color = if editor.stroke.is_some() {
-        OUTLINE_PAINTING
-    } else {
-        OUTLINE
-    };
     let ground = |x: f32, y: f32| {
         Vec3::new(
             x,
@@ -320,13 +511,53 @@ pub fn draw_brush(
             y,
         )
     };
-    for (a, b) in outline(&tiles) {
-        let (a, b) = (
-            Vec2::new(a.0 as f32, a.1 as f32),
-            Vec2::new(b.0 as f32, b.1 as f32),
-        );
-        let points = (0..=OUTLINE_PIECES).map(|i| {
-            let p = a.lerp(b, i as f32 / OUTLINE_PIECES as f32);
+    let mut draw = |tiles: BTreeSet<(i32, i32)>, color: Color| {
+        for (a, b) in outline(&tiles) {
+            let (a, b) = (
+                Vec2::new(a.0 as f32, a.1 as f32),
+                Vec2::new(b.0 as f32, b.1 as f32),
+            );
+            let points = (0..=OUTLINE_PIECES).map(|i| {
+                let p = a.lerp(b, i as f32 / OUTLINE_PIECES as f32);
+                ground(p.x, p.y)
+            });
+            gizmos.linestrip(points, color);
+        }
+    };
+    let on_map = |tiles: &mut dyn Iterator<Item = (i32, i32)>| -> BTreeSet<(i32, i32)> {
+        tiles.filter(|&(x, y)| map.in_bounds(x, y)).collect()
+    };
+    if editor.brush.tool.brushes() {
+        let color = if editor.stroke.is_some() {
+            OUTLINE_PAINTING
+        } else {
+            OUTLINE
+        };
+        draw(on_map(&mut editor.brush.tiles(at).into_iter()), color);
+        return;
+    }
+    let relief = &editor.data().relief;
+    if let Some(i) = ramp_under(relief, at) {
+        draw(on_map(&mut relief.ramps()[i].lanes()), RAMP_REMOVE);
+    }
+    let Some((ramp, fits)) = ramp_at(relief, at) else {
+        return;
+    };
+    let color = if fits.is_ok() {
+        RAMP_FITS
+    } else {
+        RAMP_REFUSED
+    };
+    draw(on_map(&mut ramp.lanes()), color);
+    // Down the middle lane, from the approach to the foot.
+    let centre = |(x, y): (i32, i32)| Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+    let (from, to) = (
+        ramp.tile(-1, 1),
+        ramp.tile(game_core::relief::RAMP_LENGTH, 1),
+    );
+    if map.in_bounds(from.0, from.1) && map.in_bounds(to.0, to.1) {
+        let points = (0..=12).map(|i| {
+            let p = centre(from).lerp(centre(to), i as f32 / 12.0);
             ground(p.x, p.y)
         });
         gizmos.linestrip(points, color);
@@ -446,30 +677,45 @@ mod tests {
         };
         assert_eq!(
             b.op(tiles.clone()),
-            Op::Terrain {
+            Some(Op::Terrain {
                 tiles: tiles.clone(),
                 terrain: Terrain::Mountain
-            }
+            })
         );
         b.tool = Tool::Ore;
         b.ore = 777;
         assert_eq!(
             b.op(tiles.clone()),
-            Op::Ore {
+            Some(Op::Ore {
                 tiles: tiles.clone(),
                 amount: 777
-            }
+            })
         );
         b.tool = Tool::ClearOre;
-        assert_eq!(b.op(tiles.clone()), Op::Ore { tiles, amount: 0 });
+        assert_eq!(
+            b.op(tiles.clone()),
+            Some(Op::Ore {
+                tiles: tiles.clone(),
+                amount: 0
+            })
+        );
+        b.tool = Tool::Height;
+        assert_eq!(b.op(tiles), None);
         assert_eq!(TOOLS.len(), TOOL_KEYS.len());
     }
 
     fn held(tile: (i32, i32)) -> Press {
         Press {
-            started: false,
             held: true,
             tile: Some(tile),
+            ..Press::default()
+        }
+    }
+
+    fn pressed(tile: (i32, i32)) -> Press {
+        Press {
+            started: true,
+            ..held(tile)
         }
     }
 
@@ -525,7 +771,7 @@ mod tests {
             Press {
                 started: true,
                 held: true,
-                tile: None,
+                ..Press::default()
             },
         );
         stroke(&mut ed, held((30, 2)));
@@ -596,6 +842,139 @@ mod tests {
         for (x, y) in ed.brush.tiles(rock) {
             assert_eq!(ed.data().map.get(x, y).unwrap().ore, 0);
         }
+    }
+
+    fn level_at(ed: &Editor, at: (i32, i32)) -> u8 {
+        ed.data().relief.level(at.0, at.1).unwrap()
+    }
+
+    #[test]
+    fn the_height_tool_raises_lowers_and_flattens_each_tile_once_per_stroke() {
+        let mut ed = editor();
+        ed.brush = Brush {
+            tool: Tool::Height,
+            radius: 1,
+            ore: 600,
+        };
+        // Back and forth over the same tiles: each goes up one level only.
+        stroke(&mut ed, pressed((30, 30)));
+        stroke(&mut ed, held((34, 30)));
+        stroke(&mut ed, held((30, 30)));
+        stroke(&mut ed, Press::default());
+        assert_eq!(level_at(&ed, (30, 30)), 1);
+        assert_eq!(level_at(&ed, (32, 31)), 1);
+        assert_eq!(level_at(&ed, (32, 33)), 0);
+        assert_eq!(ed.doc.undo_count(), 1);
+        // A second stroke raises again; the corners follow.
+        stroke(&mut ed, pressed((31, 30)));
+        stroke(&mut ed, Press::default());
+        assert_eq!(level_at(&ed, (31, 30)), 2);
+        assert_eq!(ed.data().map.tile_corners(31, 30), Some([8; 4]));
+        // Right lowers.
+        stroke(
+            &mut ed,
+            Press {
+                right: true,
+                ..pressed((31, 30))
+            },
+        );
+        stroke(&mut ed, Press::default());
+        assert_eq!(level_at(&ed, (31, 30)), 1);
+        // Shift flattens to the level where the stroke began: 0 here, across the raised tiles.
+        ed.brush.radius = 0;
+        stroke(
+            &mut ed,
+            Press {
+                shift: true,
+                ..pressed((26, 30))
+            },
+        );
+        stroke(
+            &mut ed,
+            Press {
+                shift: true,
+                ..held((36, 30))
+            },
+        );
+        stroke(&mut ed, Press::default());
+        assert!((26..=36).all(|x| level_at(&ed, (x, 30)) == 0));
+        assert_eq!(level_at(&ed, (31, 31)), 1, "outside the drag");
+        // Each stroke is one undo step.
+        assert_eq!(ed.doc.undo_count(), 4);
+        for _ in 0..4 {
+            ed.doc.undo();
+        }
+        assert!(ed.data().relief.levels().iter().all(|&l| l == 0));
+        assert!(ed.data().map.height_layer().iter().all(|&h| h == 0));
+    }
+
+    /// An editor whose map has a level-1 plateau over x 20..30, y 20..34.
+    fn plateau() -> Editor {
+        let mut ed = editor();
+        let tiles = (20..34)
+            .flat_map(|y| (20..30).map(move |x| ((x, y), 1)))
+            .collect();
+        ed.doc.apply(Op::Levels(tiles));
+        ed
+    }
+
+    #[test]
+    fn a_ramp_goes_down_the_cliff_clicked() {
+        let mut ed = plateau();
+        ed.brush.tool = Tool::Ramp;
+        // On the east cliff, facing east: the cursor's tile is the middle lane's top.
+        let (ramp, fits) = ramp_at(&ed.data().relief, (29, 26)).unwrap();
+        assert_eq!(fits, Ok(()));
+        assert_eq!((ramp.top, ramp.down, ramp.level), ((29, 25), (1, 0), 1));
+        stroke(&mut ed, pressed((29, 26)));
+        stroke(&mut ed, held((29, 27)));
+        stroke(&mut ed, Press::default());
+        assert_eq!(ed.data().relief.ramps(), [ramp], "one ramp per click");
+        // Both levels are one walkable region now: across the ramp from top to foot.
+        let map = &ed.data().map;
+        assert!((22..=35).all(|x| map.is_passable(x, 26)));
+        edit::check(ed.data()).expect("saves");
+        // The south cliff gets one running south.
+        let (south, fits) = ramp_at(&ed.data().relief, (25, 33)).unwrap();
+        assert_eq!((fits, south.down), (Ok(()), (0, 1)));
+        // On flat ground nothing fits: the ghost is refused and a click places nothing.
+        let (_, fits) = ramp_at(&ed.data().relief, (45, 45)).unwrap();
+        assert!(fits.is_err());
+        stroke(&mut ed, pressed((45, 45)));
+        stroke(&mut ed, Press::default());
+        assert_eq!(ed.data().relief.ramps().len(), 1);
+        assert!(
+            ed.status.error && ed.status.text.contains("no ramp fits"),
+            "{:?}",
+            ed.status
+        );
+        // Right click on the ramp takes it away; undo brings it back.
+        stroke(
+            &mut ed,
+            Press {
+                right: true,
+                ..pressed((31, 25))
+            },
+        );
+        stroke(&mut ed, Press::default());
+        assert!(ed.data().relief.ramps().is_empty());
+        assert!(!ed.data().map.is_passable(29, 26));
+        ed.doc.undo();
+        assert_eq!(ed.data().relief.ramps(), [ramp]);
+        assert!(ramp_at(&ed.data().relief, (-1, 0)).is_none());
+    }
+
+    #[test]
+    fn a_ramp_overlapping_another_is_refused() {
+        let mut ed = plateau();
+        ed.brush.tool = Tool::Ramp;
+        stroke(&mut ed, pressed((29, 26)));
+        stroke(&mut ed, Press::default());
+        // Right beside it: every place the cursor could take on this cliff overlaps.
+        let (_, fits) = ramp_at(&ed.data().relief, (29, 27)).unwrap();
+        assert!(fits.is_err(), "{fits:?}");
+        let (ramp, fits) = ramp_at(&ed.data().relief, (29, 31)).unwrap();
+        assert_eq!(fits, Ok(()), "{ramp:?}");
     }
 
     #[test]
@@ -671,6 +1050,10 @@ mod tests {
         );
         press(&mut app, KeyCode::Digit5);
         assert_eq!(app.world().resource::<Editor>().brush.tool, Tool::Ore);
+        press(&mut app, KeyCode::Digit7);
+        assert_eq!(app.world().resource::<Editor>().brush.tool, Tool::Height);
+        press(&mut app, KeyCode::Digit8);
+        assert_eq!(app.world().resource::<Editor>().brush.tool, Tool::Ramp);
         let radius = app.world().resource::<Editor>().brush.radius;
         press(&mut app, KeyCode::BracketRight);
         assert_eq!(app.world().resource::<Editor>().brush.radius, radius + 1);

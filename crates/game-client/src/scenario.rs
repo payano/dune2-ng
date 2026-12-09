@@ -142,10 +142,20 @@ pub fn start_map(seed: u64, rules: Rules) -> Result<MapData, String> {
                 })
         })
         .collect::<Result<_, _>>()?;
-    Ok(MapData {
-        map: world_map_bare(&world),
-        starts,
-    })
+    // The generator's levels and ramps: paving changes only terrain, so they still write
+    // the corners of the map played.
+    let (_, report) = mapgen::generate_with_report(&MapGenParams {
+        seed,
+        ..MapGenParams::default()
+    });
+    let map = world_map_bare(&world);
+    let relief = report.relief(&map);
+    let data = MapData::new(map, relief, starts);
+    debug_assert!(
+        data.map == world_map_bare(&world),
+        "the generator's relief gives its corners"
+    );
+    Ok(data)
 }
 
 /// Builds the starting world on a loaded map (`--map`), with the simulation seeded by `seed`:
@@ -1267,10 +1277,7 @@ mod tests {
 
     #[test]
     fn a_loaded_map_names_the_start_that_does_not_work() {
-        let data = |starts| MapData {
-            map: rock_map(40, 20),
-            starts,
-        };
+        let data = |starts| MapData::new(rock_map(40, 20), game_core::Relief::flat(40, 20), starts);
         let world = start_on_map(&data(vec![(10, 10), (30, 10)]), 0, rules()).unwrap();
         let yards: Vec<_> = (world.buildings().iter())
             .filter(|b| b.kind == BuildingKind(0))

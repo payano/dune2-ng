@@ -264,6 +264,12 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   (a line of patches, so fast drags leave no gaps); `stroke` turns one frame of the left button and the picked
   tile (`Pointer`, after `PickingSet`) into `Op`s inside one `Doc` stroke. `draw_brush` outlines the patch on
   the sim's ground in its own gizmo group drawn over everything (`--pick` places it in a screenshot).
+  M4-09 adds Height (key 7: left drag raises a level, right drag lowers, Shift+drag flattens to the level where
+  the stroke began; each tile once per stroke, the `Stroke` remembers which) and Ramp (key 8: `ramp_at` picks the
+  ramp down the cliff under the cursor, `draw_brush` shows it green or red, a click places it, a right click
+  removes the ramp under the cursor). Heights are edited as `Op::Levels` and `Op::Ramps` on the document's
+  `Relief`; after every change the document derives the corners the change can reach
+  (`Relief::write_corners_at`), and a level edit that breaks a ramp takes the ramp away in the same undo step.
 - `bench.rs`: `--bench` runs the game in a window with vsync off, steps through the same settings on its own, records frame times and per-pass GPU times (Bevy's `RenderDiagnosticsPlugin`, timestamp
   queries), prints one table and exits.
 - `noise.rs`: float value noise and fBm (optionally tileable) for client visuals only.
@@ -467,13 +473,20 @@ Later:
 - A tile's slope is its highest corner minus its lowest. Tiles up to `Map::MAX_WALK_SLOPE` (1 step) are
   walkable; steeper tiles are cliffs and block like mountains. Neighbouring walkable tiles share their edge's
   corners, so they always connect. Buildings need flat tiles (slope 0).
+- A map's relief is a level per tile plus ramps (`relief::Relief`, M4-09); the corners follow from it by one
+  rule shared by the generator, the map files and the editor (`Relief::write_corners`): a corner takes the
+  lowest level of its tiles × `STEPS_PER_LEVEL`, then each ramp writes its wedge. A ramp climbs exactly one level
+  (approach and top at `L ≥ 1`, run and foot at `L − 1`) and footprints never overlap (`Relief::check`).
+  `Relief::recover` rebuilds levels and ramps from corners alone (for version 1 map files). The world sees only
+  the corners, so the relief is not in the checksum.
 - The generator (`mapgen::elevation`) raises solid highland to level 1 and mountains to level 2. A corner
   takes the lowest level of its tiles, so the plateau's outer ring of tiles is the cliff. Ramps are straight
   wedges 3 lanes wide and 4 tiles long, placed as a spanning tree over the walkable regions. Large plateaus
   then get spare ramps: the site farthest from the plateau's ramps by walking on it is built while that is at
   least `RAMP_SPACING` (32) steps, so no part of a big plateau has its only way down on the far side. A ramp that
   would cut a region apart is refused by a local check. `generate_with_report` lists the ramps and the
-  regions left closed (tiny plateaus, ground walled in by mountains and the map edge).
+  regions left closed (tiny plateaus, ground walled in by mountains and the map edge), and its final levels
+  (`ElevationReport::relief`).
 - Every *base area* (4-connected buildable tiles holding a 3×3 square, `mapgen::ore::base_areas`) stays open and
   near ore, as far as the terrain mix allows. `mapgen::passes` keeps a 3-wide pass through any mountain ring
   around room for a base (mountains are selected again without the pass tiles, so the share holds).
@@ -488,25 +501,23 @@ Later:
   fixed-point height of their own.
 - Line of sight (fog of war, direct fire) samples terrain height along the line with integer maths.
 
-## Map files (`game-data`, M4-05)
-`game_data::map_file`: RON files in `assets/maps/` holding a format version, the size, start positions (the
-tile each player's yard is centred on, 2 to 4), terrain as one string of letters per row, corner heights as one
-string of base-36 digits per corner row (0 to 35 steps), and ore as runs `(x, y, [amounts])` eastward. Rows keep
-the files readable and their diffs small. Loading (`load_map` → `MapData { map, starts }`) refuses a file of
-another version, a wrong size or row length, a bad character, ore off the map, on rock or mountain, zero or given
-twice, and starts that are too few or many, off the map, shared or not on flat rock, each with a `MapError`
-naming what and where. Writing (`save_map`, `MapData::to_text`) is the exact inverse. The client builds the world
-from a loaded map (`scenario::start_on_map`); map contents reach the checksum through the world's map, as before.
-
-**Format v2 (decided in M4-08, built in M4-09):** the relief is stored as a level per tile (`levels`, one digit
-per tile, 0 to 8) and a list of ramps (`ramps: [(x, y, East)]`: top tile on the cliff ring and downhill
-direction; 3 lanes by 4 tiles; level taken from the tile above). `heights` is dropped: corner heights are always
-derived by one rule in `game-core` that the generator, the loader and the editor share (a corner takes the lowest
-level of its tiles × `STEPS_PER_LEVEL`, then each ramp writes its wedge). Terrain and levels are independent: a
-mountain is high because its level is. Version 1 files still load, their levels recovered from the corners (a
-tile's highest corner ÷ 4) and their ramps from the generator's wedge pattern, refused if the result does not
-reproduce the stored corners. Saving always writes v2. The world (and so the checksum) sees only the derived
-corners.
+## Map files (`game-data`, M4-05, format v2 in M4-09)
+`game_data::map_file`: RON files in `assets/maps/` holding a format version (2), the size, start positions (the
+tile each player's yard is centred on, 2 to 4), terrain as one string of letters per row, the relief as one
+string of level digits per row (`levels`, 0 to 8) and a list of ramps (`ramps: [(x, y, East)]`: the top tile of
+the first lane, on the cliff ring, and the way down; 3 lanes by 4 tiles; the level taken from the tile above),
+and ore as runs `(x, y, [amounts])` eastward. Rows keep the files readable and their diffs small. Corner heights
+are not stored: they are derived by the shared rule (`game_core::relief`). Terrain and levels are independent: a
+mountain is high because its level is. Loading (`load_map` → `MapData { map, relief, starts }`, the map's
+corners written from the relief) refuses a file of another version, a wrong size or row length, a bad
+character, a ramp off the map, not climbing exactly one level or overlapping another, ore off the map, on rock or
+mountain, zero or given twice, and starts that are too few or many, off the map, shared or not on flat rock, each
+with a `MapError` naming what and where. Writing (`save_map`, `MapData::to_text`) is the exact inverse and always
+writes version 2. Version 1 files (corner heights as base-36 digits) still load: `Relief::recover` gives levels
+(a tile's highest corner ÷ 4) and ramps (the generator's exact wedge), and the file is refused (`NotLevels`) if
+they do not give the stored corners back. `scenario::start_map` (`--save-map`, the editor's Generate) carries the
+generator's own levels and ramps. The client builds the world from a loaded map (`scenario::start_on_map`); map
+contents reach the checksum through the world's map, as before.
 
 ## Rendering (3D, Bevy)
 - **Terrain:** the height layer becomes a mesh in chunks (32×32 tiles), each at a level of detail chosen by its

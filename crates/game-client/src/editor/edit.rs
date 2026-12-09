@@ -6,22 +6,22 @@
 //! (many operations while a button is held) is one undo step: [`Doc::begin_stroke`] and
 //! [`Doc::end_stroke`] around it.
 //!
+//! Heights are edited as the map file stores them: a level per tile and the ramps
+//! ([`Relief`]). After every change the corner heights the edit can reach are derived again
+//! by the shared rule, so the map's corners always match its relief.
+//!
 //! Edits never touch a `World` (determinism rule 4): the editor shows a world built from
 //! the document, and a game on the map starts from the map as saved.
 
-use game_core::{Map, Terrain};
+use std::collections::BTreeSet;
+
+use game_core::relief::MAX_LEVEL;
+use game_core::{Map, Ramp, Relief, Terrain};
 use game_data::MapData;
 
 /// An edit to the map, as the editor's tools ask for it. Tiles or corners off the map are
 /// skipped, so a brush may hang over the edge.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the height and start tools (M4-09, M4-10) make these"
-    )
-)]
 pub enum Op {
     /// Sets the terrain of these tiles. Tiles turned into rock or mountain lose their ore,
     /// which lies only on sand and dunes.
@@ -32,12 +32,16 @@ pub enum Op {
     /// Sets the ore amount of these tiles (0 clears it). Rock and mountain tiles are skipped:
     /// ore lies only on sand and dunes, as map files require.
     Ore { tiles: Vec<(i32, i32)>, amount: u16 },
-    /// Sets the height in steps of these corners.
-    Corners {
-        corners: Vec<(i32, i32)>,
-        height: u8,
-    },
+    /// Sets the level of each tile (the first time a tile is named counts; levels above
+    /// [`MAX_LEVEL`] are taken as it). Ramps the new levels break are removed with it.
+    Levels(Vec<((i32, i32), u8)>),
+    /// Sets the ramps. The tools only make ramps that fit ([`Relief::check_new_ramp`]).
+    Ramps(Vec<Ramp>),
     /// Sets the start positions, player 0 first.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the start tool (M4-10) makes these")
+    )]
     Starts(Vec<(i32, i32)>),
     /// Replaces the whole map (New, Open, Generate), so that too can be undone.
     Replace(Box<MapData>),
@@ -56,10 +60,14 @@ enum Step {
         from: u16,
         to: u16,
     },
-    Corner {
+    Level {
         at: (i32, i32),
         from: u8,
         to: u8,
+    },
+    Ramps {
+        from: Vec<Ramp>,
+        to: Vec<Ramp>,
     },
     Starts {
         from: Vec<(i32, i32)>,
@@ -72,7 +80,8 @@ enum Step {
 }
 
 impl Step {
-    /// Writes the value after the step (`forward`) or before it into `data`.
+    /// Writes the value after the step (`forward`) or before it into `data`. Corner heights
+    /// are left to [`write_steps`].
     fn write(&self, data: &mut MapData, forward: bool) {
         fn pick<T>(forward: bool, from: T, to: T) -> T {
             if forward { to } else { from }
@@ -82,13 +91,51 @@ impl Step {
                 data.map.set_terrain(at.0, at.1, pick(forward, *from, *to));
             }
             Step::Ore { at, from, to } => data.map.set_ore(at.0, at.1, pick(forward, *from, *to)),
-            Step::Corner { at, from, to } => {
-                data.map
-                    .set_corner_height(at.0, at.1, pick(forward, *from, *to));
+            Step::Level { at, from, to } => {
+                data.relief.set_level(at.0, at.1, pick(forward, *from, *to));
             }
+            Step::Ramps { from, to } => data.relief.set_ramps(pick(forward, from, to).clone()),
             Step::Starts { from, to } => data.starts.clone_from(pick(forward, from, to)),
             Step::Replace { from, to } => *data = (**pick(forward, from, to)).clone(),
         }
+    }
+
+    /// The corners whose height this step can change through the relief.
+    fn corners(&self, out: &mut BTreeSet<(i32, i32)>) {
+        match self {
+            Step::Level { at: (x, y), .. } => {
+                out.extend([(*x, *y), (x + 1, *y), (*x, y + 1), (x + 1, y + 1)]);
+            }
+            Step::Ramps { from, to } => {
+                for ramp in from.iter().chain(to) {
+                    if from.contains(ramp) != to.contains(ramp) {
+                        out.extend(ramp.wedge().map(|(corner, _)| corner));
+                    }
+                }
+            }
+            Step::Terrain { .. }
+            | Step::Ore { .. }
+            | Step::Starts { .. }
+            | Step::Replace { .. } => {}
+        }
+    }
+}
+
+/// Writes `steps` into `data`, forward in order or backward in reverse, then derives the
+/// corner heights they can have changed.
+fn write_steps(data: &mut MapData, steps: &[Step], forward: bool) {
+    let mut corners = BTreeSet::new();
+    let mut each = |step: &Step| {
+        step.write(data, forward);
+        step.corners(&mut corners);
+    };
+    if forward {
+        steps.iter().for_each(&mut each);
+    } else {
+        steps.iter().rev().for_each(&mut each);
+    }
+    if !corners.is_empty() {
+        data.relief.write_corners_at(&mut data.map, &corners);
     }
 }
 
@@ -151,9 +198,7 @@ impl Doc {
         if steps.is_empty() {
             return false;
         }
-        for step in &steps {
-            step.write(&mut self.data, true);
-        }
+        write_steps(&mut self.data, &steps, true);
         self.undone.clear();
         self.revision += 1;
         match self.done.last_mut() {
@@ -186,9 +231,7 @@ impl Doc {
         let Some(change) = self.done.pop() else {
             return false;
         };
-        for step in change.steps.iter().rev() {
-            step.write(&mut self.data, false);
-        }
+        write_steps(&mut self.data, &change.steps, false);
         self.undone.push(change);
         self.revision += 1;
         true
@@ -200,9 +243,7 @@ impl Doc {
         let Some(change) = self.undone.pop() else {
             return false;
         };
-        for step in &change.steps {
-            step.write(&mut self.data, true);
-        }
+        write_steps(&mut self.data, &change.steps, true);
         self.done.push(change);
         self.revision += 1;
         true
@@ -274,16 +315,38 @@ fn steps_of(data: &MapData, op: Op) -> Vec<Step> {
                 }
             }
         }
-        Op::Corners { corners, height } => {
-            for at in unique(corners) {
-                match map.corner_height(at.0, at.1) {
-                    Some(from) if from != height => steps.push(Step::Corner {
-                        at,
-                        from,
-                        to: height,
-                    }),
+        Op::Levels(levels) => {
+            let mut seen = BTreeSet::new();
+            let mut after = data.relief.clone();
+            for (at, level) in levels {
+                let to = level.min(MAX_LEVEL);
+                match data.relief.level(at.0, at.1) {
+                    Some(from) if seen.insert(at) && from != to => {
+                        steps.push(Step::Level { at, from, to });
+                        after.set_level(at.0, at.1, to);
+                    }
                     _ => {}
                 }
+            }
+            // Ramps that no longer climb one level go with the change (undo brings them back).
+            let ramps = data.relief.ramps();
+            let kept: Vec<Ramp> = (ramps.iter())
+                .filter(|ramp| after.check_ramp(ramp).is_ok())
+                .copied()
+                .collect();
+            if !steps.is_empty() && kept.len() != ramps.len() {
+                steps.push(Step::Ramps {
+                    from: ramps.to_vec(),
+                    to: kept,
+                });
+            }
+        }
+        Op::Ramps(ramps) => {
+            if ramps != data.relief.ramps() {
+                steps.push(Step::Ramps {
+                    from: data.relief.ramps().to_vec(),
+                    to: ramps,
+                });
             }
         }
         Op::Starts(starts) => {
@@ -308,7 +371,7 @@ fn steps_of(data: &MapData, op: Op) -> Vec<Step> {
 
 /// `points` without repeats, in their first order.
 fn unique(points: Vec<(i32, i32)>) -> Vec<(i32, i32)> {
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen = BTreeSet::new();
     points.into_iter().filter(|p| seen.insert(*p)).collect()
 }
 
@@ -374,7 +437,7 @@ pub fn new_map(width: i32, height: i32) -> MapData {
             }
         });
     }
-    MapData { map, starts }
+    MapData::new(map, Relief::flat(width, height), starts)
 }
 
 /// Calls `f(map, x, y, distance²)` for the tiles of `map` within `radius` of `centre`.
@@ -410,6 +473,29 @@ mod tests {
         new_map(NEW_MIN_SIDE, NEW_MIN_SIDE)
     }
 
+    /// Every tile of `xs` by `ys` at `level`.
+    fn block((x0, x1): (i32, i32), (y0, y1): (i32, i32), level: u8) -> Vec<((i32, i32), u8)> {
+        (y0..y1)
+            .flat_map(|y| (x0..x1).map(move |x| ((x, y), level)))
+            .collect()
+    }
+
+    /// A ramp down the east side of the block over x 20..30, y 2..12.
+    fn ramp_east() -> Ramp {
+        Ramp {
+            top: (29, 4),
+            down: (1, 0),
+            level: 1,
+        }
+    }
+
+    /// Whether the map's corners are those its relief writes.
+    fn consistent(data: &MapData) -> bool {
+        let mut map = data.map.clone();
+        data.relief.write_corners(&mut map);
+        map == data.map
+    }
+
     fn sand_tile(data: &MapData) -> (i32, i32) {
         let map = &data.map;
         (0..map.height())
@@ -431,10 +517,9 @@ mod tests {
                 tiles: vec![(1, 0), (2, 0), (3, 0)],
                 amount: 450,
             },
-            Op::Corners {
-                corners: vec![(0, 0), (1, 1)],
-                height: 8,
-            },
+            Op::Levels(vec![((0, 0), 2), ((1, 1), 1)]),
+            Op::Levels(block((20, 30), (2, 12), 1)),
+            Op::Ramps(vec![ramp_east()]),
             Op::Terrain {
                 tiles: vec![(2, 0)],
                 terrain: Terrain::Rock,
@@ -455,11 +540,13 @@ mod tests {
         for expected in states.iter().rev().skip(1) {
             assert!(doc.undo());
             assert_eq!(doc.data(), expected);
+            assert!(consistent(doc.data()));
         }
         assert!(!doc.undo());
         for expected in &states[1..] {
             assert!(doc.redo());
             assert_eq!(doc.data(), expected);
+            assert!(consistent(doc.data()));
         }
         assert!(!doc.redo());
     }
@@ -530,10 +617,8 @@ mod tests {
                 tiles: vec![rock],
                 amount: 300,
             },
-            Op::Corners {
-                corners: vec![(0, 0), (NEW_MIN_SIDE + 1, 0)],
-                height: 0,
-            },
+            Op::Levels(vec![((0, 0), 0), ((NEW_MIN_SIDE + 1, 0), 3)]),
+            Op::Ramps(Vec::new()),
             Op::Starts(d.starts.clone()),
             Op::Replace(Box::new(d.clone())),
         ];
@@ -630,13 +715,68 @@ mod tests {
             tiles: vec![sand],
             amount: 1234,
         });
-        doc.apply(Op::Corners {
-            corners: vec![(0, 0), (0, 1), (1, 0), (1, 1)],
-            height: 4,
-        });
+        doc.apply(Op::Levels(block((20, 30), (2, 12), 1)));
+        doc.apply(Op::Ramps(vec![ramp_east()]));
         let text = doc.data().to_text().expect("writes");
         let loaded = game_data::map_file::map_from_str(&text).expect("loads");
         assert_eq!(&loaded, doc.data());
+    }
+
+    #[test]
+    fn levels_make_cliffs_and_a_ramp_joins_them() {
+        let mut doc = Doc::new(data());
+        doc.apply(Op::Levels(block((20, 30), (2, 12), 1)));
+        let map = &doc.data().map;
+        assert!(map.is_passable(25, 6) && !map.is_passable(29, 5) && map.is_passable(31, 5));
+        assert_eq!(doc.data().relief.check_new_ramp(&ramp_east()), Ok(()));
+        doc.apply(Op::Ramps(vec![ramp_east()]));
+        let map = &doc.data().map;
+        assert!((25..=34).all(|x| map.is_passable(x, 5)), "up the ramp");
+        assert!(consistent(doc.data()));
+    }
+
+    #[test]
+    fn a_level_edit_that_breaks_a_ramp_takes_it_away_and_undo_brings_it_back() {
+        let mut doc = Doc::new(data());
+        doc.apply(Op::Levels(block((20, 30), (2, 12), 1)));
+        doc.apply(Op::Ramps(vec![ramp_east()]));
+        let with_ramp = doc.data().clone();
+        // Raising the ramp's foot: it no longer climbs one level.
+        doc.apply(Op::Levels(vec![((33, 5), 1)]));
+        assert!(doc.data().relief.ramps().is_empty());
+        assert!(consistent(doc.data()));
+        check(doc.data()).expect("still saves");
+        doc.undo();
+        assert_eq!(doc.data(), &with_ramp);
+        // An edit elsewhere keeps it.
+        doc.apply(Op::Levels(vec![((40, 40), 2)]));
+        assert_eq!(doc.data().relief.ramps(), [ramp_east()]);
+    }
+
+    #[test]
+    fn painted_levels_and_ramps_give_the_generators_heights() {
+        use game_core::mapgen::{self, MapGenParams};
+        for seed in [0, 5] {
+            let (map, report) = mapgen::generate_with_report(&MapGenParams {
+                seed,
+                ..MapGenParams::default()
+            });
+            let (w, h) = (map.width(), map.height());
+            let mut flat = map.clone();
+            Relief::flat(w, h).write_corners(&mut flat);
+            let mut doc = Doc::new(MapData::new(flat, Relief::flat(w, h), vec![]));
+            let levels = (0..h)
+                .flat_map(|y| (0..w).map(move |x| (x, y)))
+                .zip(&report.levels)
+                .map(|(at, &l)| (at, l))
+                .collect();
+            doc.apply(Op::Levels(levels));
+            doc.apply(Op::Ramps(report.ramps.clone()));
+            assert!(doc.data().map == map, "seed {seed}");
+            doc.undo();
+            doc.undo();
+            assert!(doc.data().map.height_layer().iter().all(|&c| c == 0));
+        }
     }
 
     #[test]

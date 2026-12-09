@@ -7,17 +7,11 @@
 //! eight directions), so specks and strips under three tiles wide stay low as flat rock
 //! outcrops instead of becoming walls of cliff.
 //!
-//! # Corners
-//! A corner takes the lowest level among the tiles that touch it, times
-//! [`Map::STEPS_PER_LEVEL`]. A raised region therefore keeps its full extent, and its outermost
-//! ring of tiles slopes steeply down to its lower neighbours: that ring is the cliff. Lowland
-//! next to a plateau stays flat, and so does rock around a mountain.
-//!
-//! # Ramps
-//! A ramp is a straight wedge [`RAMP_WIDTH`] tiles wide that starts on a plateau's cliff ring
-//! and runs [`Map::STEPS_PER_LEVEL`] tiles downhill, falling one step per tile, so every ramp
-//! tile is walkable. Its corners are written over the cliff and the low ground in front of it;
-//! the tiles beside the ramp become its steep side walls.
+//! # Corners and ramps
+//! The corners follow from the levels and the ramps by the rule all maps share
+//! ([`crate::relief`]): a corner takes the lowest level of the tiles touching it, and each ramp
+//! writes its wedge over the cliff and the low ground in front of it. The pass reports its
+//! final levels and ramps ([`ElevationReport::relief`]), which write its corners exactly.
 //!
 //! A ramp needs (see [`Site`]) a flat walkable approach on top and flat walkable low ground
 //! under its whole run and foot; the footprints of two ramps never overlap. Its side walls may
@@ -48,31 +42,16 @@ use alloc::vec::Vec;
 
 use super::{Grid, mix64};
 use crate::map::{Map, Terrain};
-
-/// Lanes side by side on a ramp, in tiles.
-pub const RAMP_WIDTH: i32 = 3;
-
-/// Tiles from a ramp's top (on the cliff) to its foot, each one step lower than the last.
-const RAMP_LENGTH: i32 = Map::STEPS_PER_LEVEL as i32;
-
-/// A ramp placed by the generator.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Ramp {
-    /// The top tile of the ramp's first lane: on the plateau's cliff ring.
-    pub top: (i32, i32),
-    /// The downhill direction, one of `(1, 0)`, `(0, 1)`, `(-1, 0)` and `(0, -1)`. The other
-    /// lanes lie to its left in map coordinates, at `top + k * (-down.1, down.0)` for
-    /// `k` in `1..RAMP_WIDTH`.
-    pub down: (i32, i32),
-    /// The level of the plateau the ramp climbs to. Its foot is one level lower.
-    pub level: u8,
-}
+use crate::relief::{DOWNHILL, RAMP_LENGTH, RAMP_WIDTH, Ramp, Relief};
 
 /// What the elevation pass did, besides writing the heights.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ElevationReport {
     /// Every ramp, in the order the generator placed them.
     pub ramps: Vec<Ramp>,
+    /// The level of every tile, row-major. With [`ElevationReport::ramps`] it gives the map's
+    /// corner heights by the shared rule ([`ElevationReport::relief`]).
+    pub levels: Vec<u8>,
     /// One tile of each walkable region except the largest (on a tie, the one whose first tile
     /// comes first in row-major order): the region's first tile in row-major order, listed in
     /// that order. No ramp joins these regions to the largest, so ground units can't travel
@@ -80,8 +59,22 @@ pub struct ElevationReport {
     pub closed: Vec<(i32, i32)>,
 }
 
+impl ElevationReport {
+    /// The relief of the generated `map`: its levels and ramps, which write its corner
+    /// heights exactly ([`Relief::write_corners`]).
+    #[must_use]
+    pub fn relief(&self, map: &Map) -> Relief {
+        Relief::new(
+            map.width(),
+            map.height(),
+            self.levels.clone(),
+            self.ramps.clone(),
+        )
+    }
+}
+
 /// The four downhill directions, in the order sites are enumerated.
-const DIRECTIONS: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
+const DIRECTIONS: [(i32, i32); 4] = DOWNHILL;
 
 /// Writes plateau, cliff and ramp heights into `map`, whose terrain is already final.
 ///
@@ -96,11 +89,12 @@ pub(super) fn elevate(map: &mut Map, grid: Grid, highland: &[bool], seed: u64) -
         .collect();
     loop {
         write_corners(map, &levels);
-        let report = place_ramps(map, seed);
+        let mut report = place_ramps(map, seed);
         // Sinking only lowers tiles, so this ends; placing the ramps again can leave another
         // plateau without one, so it repeats until none is left.
         let sunk = sunken_plateaus(map, &levels);
         if sunk.is_empty() {
+            report.levels = levels;
             return report;
         }
         for i in sunk {
@@ -162,22 +156,9 @@ fn sunken_plateaus(map: &Map, levels: &[u8]) -> Vec<usize> {
     (0..levels.len()).filter(|&i| sink[i]).collect()
 }
 
-/// Sets every corner to the lowest level of the tiles touching it (see the module docs).
+/// Sets every corner from `levels` alone, by the shared rule ([`Relief::write_corners`]).
 fn write_corners(map: &mut Map, levels: &[u8]) {
-    let (width, height) = (map.width(), map.height());
-    let level = |x: i32, y: i32| {
-        (x >= 0 && y >= 0 && x < width && y < height).then(|| levels[tile_index(width, x, y)])
-    };
-    for cy in 0..=height {
-        for cx in 0..=width {
-            let lowest = [(cx - 1, cy - 1), (cx, cy - 1), (cx - 1, cy), (cx, cy)]
-                .into_iter()
-                .filter_map(|(x, y)| level(x, y))
-                .min()
-                .expect("every corner touches at least one tile");
-            map.set_corner_height(cx, cy, lowest * Map::STEPS_PER_LEVEL);
-        }
-    }
+    Relief::new(map.width(), map.height(), levels.to_vec(), Vec::new()).write_corners(map);
 }
 
 /// Places ramps until every walkable region is joined to the largest or has no site left.
@@ -431,10 +412,9 @@ struct Site {
 }
 
 impl Site {
-    /// The map tile at local `(u, v)`.
+    /// The map tile at local `(u, v)` ([`Ramp::tile`]).
     fn tile(ramp: &Ramp, u: i32, v: i32) -> (i32, i32) {
-        let ((x, y), (dx, dy)) = (ramp.top, ramp.down);
-        (x + u * dx - v * dy, y + u * dy + v * dx)
+        ramp.tile(u, v)
     }
 
     /// This site's place in the generator's preference order: a seeded hash, distinct for
@@ -467,22 +447,9 @@ impl Site {
             .map(move |(x, y)| tile_index(width, x, y))
     }
 
-    /// The corners of the ramp and their heights: those on the uphill edge of row `u` sit `u`
-    /// steps below the plateau, for `u` in `0..=RAMP_LENGTH`, across lanes `0..RAMP_WIDTH`.
+    /// The corners of the ramp and their heights ([`Ramp::wedge`]).
     fn corners(&self) -> impl Iterator<Item = ((i32, i32), u8)> {
-        let ramp = self.ramp;
-        let (dx, dy) = ramp.down;
-        let top = ramp.level * Map::STEPS_PER_LEVEL;
-        (0..=RAMP_LENGTH).flat_map(move |u| {
-            (0..=RAMP_WIDTH).map(move |v| {
-                // The uphill-left corner of local tile (u, v), in doubled map coordinates: its
-                // centre minus half a step downhill and half a lane to the side.
-                let (x, y) = Site::tile(&ramp, u, v);
-                let corner = ((2 * x + 1 - dx + dy) / 2, (2 * y + 1 - dy - dx) / 2);
-                let drop = u8::try_from(u).expect("ramps are a few tiles long");
-                (corner, top - drop)
-            })
-        })
+        self.ramp.wedge()
     }
 
     /// Writes the ramp's corners if that keeps every walkable region in one piece; otherwise
