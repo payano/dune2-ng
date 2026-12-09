@@ -558,6 +558,12 @@ mod tests {
         for unit in &mut unarmed.units {
             unit.weapon = None;
         }
+        // At least one full harvester load each, whatever the data makes a load.
+        let load = (unarmed.units.iter())
+            .filter_map(|unit| unit.harvester.as_ref())
+            .map(|harvester| harvester.capacity)
+            .min()
+            .expect("a harvester type");
         let mut seed = 0;
         for _ in 0..12 {
             let mut world = start(seed, &unarmed).world;
@@ -567,7 +573,7 @@ mod tests {
             for player in 0..PLAYERS {
                 let credits = world.credits(PlayerId(player));
                 assert!(
-                    credits >= START_CREDITS + 1000,
+                    credits >= START_CREDITS + load,
                     "seed {seed:#x}, player {player}: {credits}"
                 );
             }

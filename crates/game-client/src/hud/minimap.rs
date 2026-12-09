@@ -18,13 +18,13 @@ use game_core::{Map, Sight, Target, Terrain, Vision, World};
 
 use super::pings::{self, PING_COLOR, Pings};
 use super::style::{MARGIN, PANEL_BG};
-use super::{HudBlock, HudInput, HudPanels};
+use super::{HudBlock, HudInputSet, HudPanelsSet};
 use crate::camera::{Lens, MapView};
 use crate::fog::{self, Fog};
 use crate::input::orders::move_orders;
 use crate::input::selection::Selection;
 use crate::models::Roster;
-use crate::models::TeamColor;
+use crate::models::TeamColour;
 use crate::sim::LOCAL_PLAYER;
 use crate::sim::{self, PendingCommands, Sim};
 
@@ -54,9 +54,9 @@ impl Plugin for MinimapPlugin {
         app.add_systems(Startup, spawn).add_systems(
             Update,
             (
-                input.in_set(HudInput).in_set(HudPanels),
+                input.in_set(HudInputSet).in_set(HudPanelsSet),
                 redraw
-                    .after(HudInput)
+                    .after(HudInputSet)
                     .after(crate::camera::apply)
                     .after(fog::FogSet),
             ),
@@ -165,7 +165,9 @@ pub fn base_pixels(map: &Map, width: u32, height: u32, scale: f32, ore_full: u16
     out
 }
 
-/// A pixel buffer to draw the minimap's layers into.
+/// A pixel buffer to draw the minimap's layers into. Coordinates are pixels from the top left:
+/// whole pixels as [`IVec2`] ([`Canvas::blend`], [`Canvas::fill`]), points between them as
+/// [`Vec2`] ([`Canvas::line`], [`Canvas::circle`]).
 pub struct Canvas {
     pub width: u32,
     pub height: u32,
@@ -173,18 +175,18 @@ pub struct Canvas {
 }
 
 impl Canvas {
-    fn index(&self, x: i32, y: i32) -> Option<usize> {
+    fn index(&self, px: IVec2) -> Option<usize> {
         let w = i32::try_from(self.width).ok()?;
         let h = i32::try_from(self.height).ok()?;
-        if !(0..w).contains(&x) || !(0..h).contains(&y) {
+        if !(0..w).contains(&px.x) || !(0..h).contains(&px.y) {
             return None;
         }
-        usize::try_from(y * w + x).ok()
+        usize::try_from(px.y * w + px.x).ok()
     }
 
     /// Blends `colour` (its alpha as opacity) into the pixel, if on the canvas.
-    pub fn blend(&mut self, x: i32, y: i32, colour: [u8; 4]) {
-        let Some(i) = self.index(x, y) else {
+    pub fn blend(&mut self, px: IVec2, colour: [u8; 4]) {
+        let Some(i) = self.index(px) else {
             return;
         };
         let a = u32::from(colour[3]);
@@ -195,11 +197,11 @@ impl Canvas {
         }
     }
 
-    /// Fills the pixels from `(x0, y0)` to `(x1, y1)`, both included.
-    pub fn fill(&mut self, (x0, y0): (i32, i32), (x1, y1): (i32, i32), colour: [u8; 4]) {
-        for y in y0..=y1 {
-            for x in x0..=x1 {
-                self.blend(x, y, colour);
+    /// Fills the pixels from `from` to `to`, both included.
+    pub fn fill(&mut self, from: IVec2, to: IVec2, colour: [u8; 4]) {
+        for y in from.y..=to.y {
+            for x in from.x..=to.x {
+                self.blend(IVec2::new(x, y), colour);
             }
         }
     }
@@ -214,9 +216,7 @@ impl Canvas {
         )]
         for i in 0..=steps as u32 {
             #[expect(clippy::cast_precision_loss, reason = "a pixel count")]
-            let p = a.lerp(b, i as f32 / steps);
-            let (x, y) = to_px(p);
-            self.blend(x, y, colour);
+            self.blend(to_px(a.lerp(b, i as f32 / steps)), colour);
         }
     }
 
@@ -231,8 +231,7 @@ impl Canvas {
         for i in 0..steps as u32 {
             #[expect(clippy::cast_precision_loss, reason = "a pixel count")]
             let angle = i as f32 / steps * std::f32::consts::TAU;
-            let (x, y) = to_px(centre + Vec2::from_angle(angle) * radius);
-            self.blend(x, y, colour);
+            self.blend(to_px(centre + Vec2::from_angle(angle) * radius), colour);
         }
     }
 
@@ -241,9 +240,9 @@ impl Canvas {
     }
 }
 
-#[expect(clippy::cast_possible_truncation, reason = "pixels on a small canvas")]
-fn to_px(p: Vec2) -> (i32, i32) {
-    (p.x.floor() as i32, p.y.floor() as i32)
+/// The pixel a point lies in.
+fn to_px(p: Vec2) -> IVec2 {
+    p.floor().as_ivec2()
 }
 
 fn rgba(colour: Color) -> [u8; 4] {
@@ -541,19 +540,13 @@ fn draw_world(
     scale: f32,
     selected: &std::collections::BTreeSet<game_core::UnitId>,
 ) {
-    let team = |owner| rgba(TeamColor::color(Roster::team(owner)));
-    let px_of = |tiles: f32| to_px(Vec2::splat(tiles * scale)).0;
+    let team = |owner| rgba(TeamColour::colour(Roster::team(owner)));
+    // The pixel a tile corner lies in.
+    let corner_px = |(x, y): (i32, i32)| to_px(IVec2::new(x, y).as_vec2() * scale);
     for b in fog::known_buildings(fog, world) {
-        let (x, y) = b.origin;
-        let (w, h) = b.size;
-        #[expect(clippy::cast_precision_loss, reason = "tile coordinates")]
-        let (x0, y0, x1, y1) = (
-            px_of(x as f32),
-            px_of(y as f32),
-            px_of((x + w) as f32) - 1,
-            px_of((y + h) as f32) - 1,
-        );
-        canvas.fill((x0, y0), (x1.max(x0), y1.max(y0)), team(b.owner));
+        let from = corner_px(b.origin);
+        let to = corner_px((b.origin.0 + b.size.0, b.origin.1 + b.size.1)) - 1;
+        canvas.fill(from, to.max(from), team(b.owner));
     }
     // Units: a square of about a tile and a half, at least two pixels.
     let half = (scale * 0.75).max(1.0);
@@ -567,9 +560,9 @@ fn draw_world(
         } else {
             team(unit.owner)
         };
-        let (x0, y0) = to_px(p - half);
-        let (x1, y1) = to_px(p + half - 0.01);
-        canvas.fill((x0, y0), (x1.max(x0 + 1), y1.max(y0 + 1)), colour);
+        let from = to_px(p - half);
+        let to = to_px(p + half - 0.01);
+        canvas.fill(from, to.max(from + 1), colour);
     }
 }
 
@@ -686,15 +679,15 @@ mod tests {
             height: 4,
             pixels: vec![[0, 0, 0, 255]; 16],
         };
-        canvas.blend(1, 1, [255, 255, 255, 255]);
-        canvas.blend(2, 1, [200, 100, 0, 128]);
-        canvas.blend(-1, 0, [255, 255, 255, 255]);
-        canvas.blend(4, 0, [255, 255, 255, 255]);
+        canvas.blend(IVec2::new(1, 1), [255, 255, 255, 255]);
+        canvas.blend(IVec2::new(2, 1), [200, 100, 0, 128]);
+        canvas.blend(IVec2::new(-1, 0), [255, 255, 255, 255]);
+        canvas.blend(IVec2::new(4, 0), [255, 255, 255, 255]);
         assert_eq!(canvas.pixels[5], [255, 255, 255, 255]);
         assert_eq!(canvas.pixels[6], [100, 50, 0, 255]);
         canvas.line(Vec2::new(0.5, 3.5), Vec2::new(3.5, 3.5), [9, 9, 9, 255]);
         assert!(canvas.pixels[12..16].iter().all(|p| *p == [9, 9, 9, 255]));
-        canvas.fill((0, 0), (1, 0), [7, 7, 7, 255]);
+        canvas.fill(IVec2::ZERO, IVec2::new(1, 0), [7, 7, 7, 255]);
         assert_eq!(canvas.pixels[0], [7, 7, 7, 255]);
         assert_eq!(canvas.pixels[1], [7, 7, 7, 255]);
         assert_eq!(canvas.bytes().len(), 64);

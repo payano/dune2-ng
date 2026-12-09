@@ -14,7 +14,7 @@ use game_data::MapData;
 
 use super::Editor;
 use super::tools::{self, BrushGizmos};
-use game_client::models::TeamColor;
+use game_client::models::TeamColour;
 use game_client::sim::Sim;
 use game_setup::PLAYERS;
 use game_setup::check::{MapCheck, Problem};
@@ -106,7 +106,7 @@ pub fn draw_checks(editor: Res<Editor>, sim: Res<Sim>, mut gizmos: Gizmos<BrushG
     tools::draw_edges(&mut gizmos, world, &checks.closed_edges, STOPS);
     let starts = &editor.data().starts;
     for (i, (found, &(x, y))) in checks.found.starts.iter().zip(starts).enumerate() {
-        let team = TeamColor::ALL[i % TeamColor::ALL.len()].color();
+        let team = TeamColour::ALL[i % TeamColour::ALL.len()].colour();
         if let Ok(base) = &found.base {
             for building in std::iter::once(base.yard).chain(base.refinery) {
                 let tiles = tools::footprint_tiles(world, building);
@@ -151,7 +151,7 @@ pub fn checks_ui(ui: &mut egui::Ui, editor: &Editor) {
     }
     let starts = &editor.data().starts;
     for (i, (start, &(x, y))) in found.starts.iter().zip(starts).enumerate() {
-        let team = color(TeamColor::ALL[i % TeamColor::ALL.len()].color());
+        let team = color(TeamColour::ALL[i % TeamColour::ALL.len()].colour());
         ui.horizontal(|ui| {
             ui.colored_label(team, "⏺");
             ui.label(format!("Player {}: ({x}, {y})", i + 1));

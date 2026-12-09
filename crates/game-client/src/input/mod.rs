@@ -54,4 +54,4 @@ pub fn cursor_free(mode: Option<Res<CursorMode>>) -> bool {
 /// after the interface's input and before selection, orders and Esc-quits, and *consume* the
 /// buttons and keys they use, so a click that places does not also select.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
-pub struct CursorInput;
+pub struct CursorInputSet;

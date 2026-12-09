@@ -12,7 +12,7 @@ use std::f32::consts::FRAC_PI_2;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
-use super::{HudHover, HudInput, HudPanels};
+use super::{HudHover, HudInputSet, HudPanelsSet};
 use crate::camera::MapView;
 use crate::picking::Pointer;
 use crate::sim::Sim;
@@ -40,8 +40,8 @@ impl Plugin for PingsPlugin {
             .add_systems(
                 Update,
                 (
-                    ping_input.in_set(HudInput).in_set(HudPanels),
-                    draw.after(HudInput),
+                    ping_input.in_set(HudInputSet).in_set(HudPanelsSet),
+                    draw.after(HudInputSet),
                 ),
             );
     }
@@ -110,7 +110,7 @@ pub fn ring(age: f32) -> Option<(f32, f32)> {
 
 /// Screenshot mode: a pinned ping at this map point (`--ping`).
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
-pub struct ScreenPing(pub Vec2);
+pub struct ShotPing(pub Vec2);
 
 /// A ground ring, one of a pool of [`MAX_PINGS`]: the `n`th shows the `n`th ping.
 #[derive(Component)]
@@ -120,7 +120,7 @@ fn spawn_assets(
     mut commands: Commands,
     meshes: Option<ResMut<Assets<Mesh>>>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
-    screen: Option<Res<ScreenPing>>,
+    screen: Option<Res<ShotPing>>,
     mut pings: ResMut<Pings>,
 ) {
     if let (Some(mut meshes), Some(mut materials)) = (meshes, materials) {

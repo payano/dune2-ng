@@ -13,7 +13,7 @@
 //!
 //! # The map does not see clicks on the interface
 //! Every interface panel carries [`HudBlock`]. While the cursor is over one ([`HudHover`]), the
-//! panels' own input runs (in [`HudInput`]) and then [`consume_clicks`] clears the mouse
+//! panels' own input runs (in [`HudInputSet`]) and then [`consume_clicks`] clears the mouse
 //! buttons' presses, so placement and selection, which run after, never see them; and
 //! [`consume_wheel`] clears the wheel before the camera reads it, so it does not zoom either.
 
@@ -29,7 +29,7 @@ use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 
-use crate::input::CursorInput;
+use crate::input::CursorInputSet;
 use crate::picking::PickingSet;
 
 pub struct HudPlugin;
@@ -37,15 +37,15 @@ pub struct HudPlugin;
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<HudHover>()
-            .configure_sets(Update, HudInput.after(PickingSet).before(CursorInput))
+            .configure_sets(Update, HudInputSet.after(PickingSet).before(CursorInputSet))
             .add_systems(
                 Update,
                 (
-                    track_hover.before(HudInput),
+                    track_hover.before(HudInputSet),
                     consume_wheel
                         .after(track_hover)
                         .before(crate::camera::control),
-                    consume_clicks.in_set(HudInput).after(HudPanels),
+                    consume_clicks.in_set(HudInputSet).after(HudPanelsSet),
                 ),
             )
             .add_plugins((
@@ -61,11 +61,11 @@ impl Plugin for HudPlugin {
 
 /// The interface's input systems: after picking, before placement and selection.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
-pub struct HudInput;
+pub struct HudInputSet;
 
-/// The panels' own input, inside [`HudInput`], before the clicks are consumed.
+/// The panels' own input, inside [`HudInputSet`], before the clicks are consumed.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
-pub struct HudPanels;
+pub struct HudPanelsSet;
 
 /// Marks an interface panel: the map ignores the mouse while the cursor is over it. Needs
 /// [`Hovered`] (added with it).

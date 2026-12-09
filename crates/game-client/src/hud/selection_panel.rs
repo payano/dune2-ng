@@ -13,7 +13,7 @@ use game_core::{Job, UnitId, UnitKind, World};
 
 use super::display_name;
 use super::style::{BUTTON_BG, BUTTON_HOVER, DIM, MARGIN, PANEL_BG, TEXT, TRACK, set_text, text};
-use super::{HudBlock, HudInput, HudPanels, counted, minimap};
+use super::{HudBlock, HudInputSet, HudPanelsSet, counted, minimap};
 use crate::input::selection::Selection;
 use crate::sim::Sim;
 
@@ -27,8 +27,8 @@ impl Plugin for SelectionPanelPlugin {
         app.add_systems(Startup, spawn).add_systems(
             Update,
             (
-                input.in_set(HudInput).in_set(HudPanels),
-                refresh.after(HudInput),
+                input.in_set(HudInputSet).in_set(HudPanelsSet),
+                refresh.after(HudInputSet),
             ),
         );
     }

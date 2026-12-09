@@ -79,7 +79,7 @@ pub struct View {
     /// Camera distance from its focus, in tiles.
     pub distance: Option<f32>,
     /// Tile to centre on.
-    pub center: Option<(i32, i32)>,
+    pub centre: Option<(i32, i32)>,
     /// Compass direction to look in, degrees clockwise from north.
     pub yaw: Option<f32>,
     /// Draw all terrain at this level of detail (0 finest), for comparing levels.
@@ -477,7 +477,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
                 parse_zoom(value(&mut args, flag)?)?,
                 flag,
             )?,
-            "--center" => set_once(&mut view.center, tile(&mut args, flag)?, flag)?,
+            "--center" => set_once(&mut view.centre, tile(&mut args, flag)?, flag)?,
             "--yaw" => set_once(&mut view.yaw, parse_yaw(value(&mut args, flag)?)?, flag)?,
             "--terrain-lod" => {
                 let level = parse_terrain_level(value(&mut args, flag)?)?;
@@ -1025,7 +1025,7 @@ mod tests {
     fn view_options_apply_to_every_mode() {
         let view = View {
             distance: Some(12.5),
-            center: Some((40, -3)),
+            centre: Some((40, -3)),
             ..View::default()
         };
         assert_eq!(
@@ -1053,7 +1053,7 @@ mod tests {
         );
         let far = run(&["--zoom", "150"]);
         assert_eq!(far.view().distance, Some(150.0));
-        assert_eq!(far.view().center, None);
+        assert_eq!(far.view().centre, None);
     }
 
     #[test]

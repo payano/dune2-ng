@@ -14,7 +14,7 @@
 //! - While a building is being placed ([`placement`](crate::input::placement)) the mouse belongs to placement.
 //!
 //! Selected units get a ring on the ground. Screenshot mode can select with `--select`, a
-//! fixed box ([`ScreenSelect`]), to check the box and the rings in an image.
+//! fixed box ([`ShotSelect`]), to check the box and the rings in an image.
 //!
 //! The selection is the player's view, not simulation state: it lives here, by [`UnitId`],
 //! and only the orders it produces reach the sim.
@@ -26,7 +26,7 @@ use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use game_core::{UnitId, World};
 
-use super::{CursorInput, cursor_free};
+use super::{CursorInputSet, cursor_free};
 use crate::models::Model;
 use crate::picking::{Picker, Pointer};
 use crate::sim::LOCAL_PLAYER;
@@ -55,16 +55,16 @@ impl Plugin for SelectionPlugin {
                 (
                     forget_missing,
                     select
-                        .run_if(not(resource_exists::<ScreenSelect>))
+                        .run_if(not(resource_exists::<ShotSelect>))
                         .run_if(cursor_free),
-                    select_on_screen.run_if(resource_exists::<ScreenSelect>),
+                    select_on_screen.run_if(resource_exists::<ShotSelect>),
                     (draw_rings, draw_box),
                 )
                     .chain()
                     .after(UnitsSet)
                     .after(crate::picking::PickingSet)
-                    .after(crate::hud::HudInput)
-                    .after(CursorInput),
+                    .after(crate::hud::HudInputSet)
+                    .after(CursorInputSet),
             );
     }
 }
@@ -79,7 +79,7 @@ pub struct SelectBox(pub Option<Rect>);
 
 /// Screenshot mode: a box (logical pixels) to select in, as if dragged; drawn as well.
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
-pub struct ScreenSelect(pub Rect);
+pub struct ShotSelect(pub Rect);
 
 /// Whether a press at `start` that is now at `now` has become a drag.
 pub fn is_drag(start: Vec2, now: Vec2) -> bool {
@@ -207,10 +207,10 @@ fn select(
     }
 }
 
-/// Screenshot mode: selects what [`ScreenSelect`]'s box holds, every frame (units get their
+/// Screenshot mode: selects what [`ShotSelect`]'s box holds, every frame (units get their
 /// bounds a frame after they spawn), and shows the box.
 fn select_on_screen(
-    screen: Res<ScreenSelect>,
+    screen: Res<ShotSelect>,
     picker: Picker,
     sim: Res<Sim>,
     views: Query<&UnitView>,

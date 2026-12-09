@@ -21,7 +21,7 @@
 //!   with a marker per point in the order's colour.
 //! - A right click flashes a marker in the colour of what was ordered.
 //!
-//! Screenshot mode can give orders with `--order` ([`ScreenOrders`]) to show the markers.
+//! Screenshot mode can give orders with `--order` ([`ShotOrders`]) to show the markers.
 
 use std::collections::BTreeSet;
 
@@ -30,7 +30,7 @@ use game_core::{Command, Order, Target, UnitId, World};
 
 use super::formation::{SPACING, formation, open_ground};
 use super::selection::{Selection, selectable};
-use super::{CursorInput, CursorMode, cursor_free};
+use super::{CursorInputSet, CursorMode, cursor_free};
 use crate::picking::Pointer;
 use crate::sim::LOCAL_PLAYER;
 use crate::sim::{self, PendingCommands, Sim};
@@ -55,7 +55,7 @@ impl Plugin for OrdersPlugin {
             .add_systems(
                 Update,
                 attack_move_input
-                    .in_set(CursorInput)
+                    .in_set(CursorInputSet)
                     .after(crate::picking::PickingSet),
             )
             .add_systems(
@@ -64,9 +64,9 @@ impl Plugin for OrdersPlugin {
                     (right_click, guard_key)
                         .run_if(cursor_free)
                         .after(crate::picking::PickingSet)
-                        .after(crate::hud::HudInput)
-                        .after(CursorInput),
-                    give_screen_orders.run_if(resource_exists::<ScreenOrders>),
+                        .after(crate::hud::HudInputSet)
+                        .after(CursorInputSet),
+                    give_screen_orders.run_if(resource_exists::<ShotOrders>),
                     draw_routes,
                     draw_flash,
                     draw_attack_move_cursor,
@@ -88,7 +88,7 @@ pub enum Intent {
 }
 
 impl Intent {
-    fn color(self) -> Color {
+    fn colour(self) -> Color {
         match self {
             Intent::Move => Color::srgb(0.4, 1.0, 0.4),
             Intent::Harvest => Color::srgb(0.3, 0.95, 0.9),
@@ -441,7 +441,7 @@ fn draw_attack_move_cursor(
     }
     if let Some(hit) = pointer.pick.terrain {
         let at = lifted(sim.world(), Vec2::new(hit.point.x, hit.point.z));
-        marker(&mut gizmos, at, 0.45, Intent::AttackMove.color());
+        marker(&mut gizmos, at, 0.45, Intent::AttackMove.colour());
     }
 }
 
@@ -487,11 +487,11 @@ fn right_click(
 /// Screenshot mode (`--order`): map points to right-click, in turn, with the local player's
 /// units selected; all but the first are queued. Given once the selection is made.
 #[derive(Resource, Debug, Clone)]
-pub struct ScreenOrders(pub Vec<Vec2>);
+pub struct ShotOrders(pub Vec<Vec2>);
 
 fn give_screen_orders(
     mut commands: Commands,
-    orders: Res<ScreenOrders>,
+    orders: Res<ShotOrders>,
     sim: Res<Sim>,
     selection: Res<Selection>,
     mut pending: ResMut<PendingCommands>,
@@ -504,7 +504,7 @@ fn give_screen_orders(
         info!("--order {point}: {intent:?}, {} commands", given.len());
         pending.0.extend(given);
     }
-    commands.remove_resource::<ScreenOrders>();
+    commands.remove_resource::<ShotOrders>();
 }
 
 /// A map point (tile units) as a world position just over the ground.
@@ -528,10 +528,10 @@ fn draw_routes(
         let points = route(world, id);
         for pair in points.windows(2) {
             let (a, b) = (lifted(world, pair[0].0), lifted(world, pair[1].0));
-            gizmos.line(a, b, pair[1].1.color().with_alpha(0.7));
+            gizmos.line(a, b, pair[1].1.colour().with_alpha(0.7));
         }
         for &(p, intent) in points.iter().skip(1) {
-            marker(&mut gizmos, lifted(world, p), 0.22, intent.color());
+            marker(&mut gizmos, lifted(world, p), 0.22, intent.colour());
         }
     }
 }
@@ -560,7 +560,7 @@ fn draw_flash(
         return;
     }
     let t = age / FLASH_SECONDS;
-    let color = intent.color().with_alpha(1.0 - t);
+    let color = intent.colour().with_alpha(1.0 - t);
     let at = lifted(sim.world(), at);
     // Shrinks onto the point.
     marker(&mut gizmos, at, 0.6 - 0.4 * t, color);

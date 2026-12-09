@@ -3,7 +3,7 @@
 use bevy::prelude::*;
 use game_core::{PlayerId, Rules, UnitKind};
 
-use super::{ModelKind, ModelRecipes, TeamColor};
+use super::{ModelKind, ModelRecipes, TeamColour};
 
 /// How sim players and unit types are drawn. Purely client-side: the sim knows owners and
 /// kinds, this maps them to a team colour and a model.
@@ -51,8 +51,8 @@ impl Roster {
     }
 
     /// The colour of `player`'s units and buildings: the palette in order, repeating.
-    pub fn team(player: PlayerId) -> TeamColor {
-        TeamColor::ALL[usize::from(player.0) % TeamColor::ALL.len()]
+    pub fn team(player: PlayerId) -> TeamColour {
+        TeamColour::ALL[usize::from(player.0) % TeamColour::ALL.len()]
     }
 }
 
@@ -78,8 +78,8 @@ mod tests {
         assert_eq!(roster.model(tank), index("tank"));
         assert_eq!(roster.model(harvester), index("harvester"));
         assert_eq!(roster.model(UnitKind(999)), Roster::DEFAULT_MODEL);
-        assert_eq!(Roster::team(PlayerId(0)), TeamColor::Blue);
-        assert_eq!(Roster::team(PlayerId(1)), TeamColor::Red);
-        assert_eq!(Roster::team(PlayerId(4)), TeamColor::Blue);
+        assert_eq!(Roster::team(PlayerId(0)), TeamColour::Blue);
+        assert_eq!(Roster::team(PlayerId(1)), TeamColour::Red);
+        assert_eq!(Roster::team(PlayerId(4)), TeamColour::Blue);
     }
 }

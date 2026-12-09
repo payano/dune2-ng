@@ -34,7 +34,8 @@ pub struct ModelsFile {
     pub models: Vec<Recipe>,
 }
 
-/// A palette colour.
+/// A palette colour as `models.ron` writes it: the file form of a [`Paint`], which the mesh
+/// kit draws with (whose team colour is a [`TeamColour`](super::TeamColour)).
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
 pub enum Colour {
     /// A fixed colour, sRGB components from 0 to 1.

@@ -62,6 +62,8 @@ Everything in `game-core` must produce bit-identical results on every machine, O
 - Rust 2024 edition, stable toolchain. Keep `cargo clippy -D warnings` clean.
 - Game balance values live in data files (`assets/data/*.ron`), not hard-coded.
 - Tile coordinates are `i32`; world positions are `FxVec` in tile units (tile centre = +0.5).
+- Our identifiers use British spelling (`colour`, `centre`), as the docs and data files do; names that come from
+  Bevy or `game-core` (`Color`, `base_color`, `FxVec::tile_center`) keep theirs. `SystemSet`s end in `Set`.
 - Write tests in `game-core` for every rule (economy, combat, pathfinding, triggers).
 - Verify visual changes by taking a screenshot and looking at it before reporting done.
 - Update `docs/BACKLOG.md` (status) when finishing items; update `docs/ARCHITECTURE.md` when structure changes.

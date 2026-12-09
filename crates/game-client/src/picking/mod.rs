@@ -4,7 +4,7 @@
 //! - [`Picker`], a system parameter that turns a cursor position into a ray, a terrain hit and
 //!   a hovered unit, and selects the units inside a screen rectangle ([`Picker::box_select`]).
 //! - [`Pointer`], the cursor's picks, updated every frame after the camera has moved.
-//! - A debug marker on the pick (F4), and [`ScreenPick`]: a fixed screen point to pick in
+//! - A debug marker on the pick (F4), and [`ShotPick`]: a fixed screen point to pick in
 //!   screenshot mode (`--pick`), where there is no cursor; the pick is logged and marked.
 //!
 //! # What the terrain hit is
@@ -83,7 +83,7 @@ pub struct Pick {
     pub unit: Option<UnitHit>,
 }
 
-/// What lies under the cursor this frame (or under [`ScreenPick`] in screenshot mode).
+/// What lies under the cursor this frame (or under [`ShotPick`] in screenshot mode).
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Default)]
 pub struct Pointer {
     /// The cursor in the camera's viewport, logical pixels from the top left; `None` when it
@@ -95,7 +95,7 @@ pub struct Pointer {
 /// A screen point (pixels from the top left) to pick instead of the cursor: `--pick` in
 /// screenshot mode. Its pick is marked in the image and logged.
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
-pub struct ScreenPick(pub Vec2);
+pub struct ShotPick(pub Vec2);
 
 /// Picking from the map camera: rays through screen points, what they hit, and box select.
 #[derive(SystemParam)]
@@ -198,7 +198,7 @@ impl Picker<'_, '_> {
 
 fn update_pointer(
     window: Option<Single<&Window, With<PrimaryWindow>>>,
-    screen_pick: Option<Res<ScreenPick>>,
+    screen_pick: Option<Res<ShotPick>>,
     picker: Picker,
     mut pointer: ResMut<Pointer>,
 ) {
@@ -221,7 +221,7 @@ fn spawn_marker(
     mut commands: Commands,
     meshes: Option<ResMut<Assets<Mesh>>>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
-    screen_pick: Option<Res<ScreenPick>>,
+    screen_pick: Option<Res<ShotPick>>,
 ) {
     let (Some(mut meshes), Some(mut materials)) = (meshes, materials) else {
         return;
@@ -304,9 +304,9 @@ fn place_marker(
     }
 }
 
-/// Logs what [`ScreenPick`] hits whenever that changes (in screenshot mode, once).
+/// Logs what [`ShotPick`] hits whenever that changes (in screenshot mode, once).
 fn log_pick(
-    screen_pick: Option<Res<ScreenPick>>,
+    screen_pick: Option<Res<ShotPick>>,
     pointer: Res<Pointer>,
     models: Query<&Model>,
     mut last: Local<Option<Pick>>,

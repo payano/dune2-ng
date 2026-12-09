@@ -78,7 +78,10 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
 `sim_sync`, `selection`, `hud`, `effects`, `audio`, `debug`.
 
 ## Client modules today (`crates/game-client/src`)
-- `lib.rs`: the modules below, public, for the game program and `game-editor`.
+- `lib.rs`: the modules below; those the game program and `game-editor` use are public, the rest
+  `pub(crate)`. Folders group by concern: `input/` (selection, orders, formation, groups, placement, game
+  speed), `view/` (units, buildings, wrecks, combat effects), `hud/`, `debug/` (bench, diagnostics, panel,
+  overlay), `camera/`, `picking/`, `terrain/`, `models/`, `fog/`.
 - `main.rs`: parses arguments and loads the data files (`game_data::load_shipped_rules`, exit 65 if they fail)
   before Bevy starts, builds the app, maps `AppExit` to the process exit code.
 - `args.rs`: the game's CLI, parsed into a `Command::Run { mode, game }`. `Mode` (play, `--bench`,
@@ -104,25 +107,25 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   (warnings for what a player went without); R (`restart_on_key`, `restart_on_new_map`) replaces the world with
   the next seed. `LOCAL_PLAYER` (player 0) lives in `sim.rs`; the `Roster` resource (`models/roster.rs`) maps unit
   kinds to models (by name) and players to team colours.
-- `units.rs`: `UnitsPlugin` (M1-12): one model per sim unit (`UnitView { id, yaw }` on the model root), spawned,
+- `view/units.rs`: `UnitsPlugin` (M1-12): one model per sim unit (`UnitView { id, yaw }` on the model root), spawned,
   placed and despawned by unit id each frame. Drawn at `lerp(prev_pos, pos, Time<Fixed>::overstep_fraction)`, so
   motion is linear in time at any refresh rate (one tick behind the sim); height from the sim's ground, tilted with
   its slope; heading derived from the last tick's movement and eased in game time. Pure helpers (`interpolate`,
   `facing_yaw`, `turn_towards`, `ground_normal`) are tested, including a fixed-timestep run at several refresh rates.
-- `selection.rs`: `SelectionPlugin` (M1-13): `Selection` (unit ids, client-side) from left click
+- `input/selection.rs`: `SelectionPlugin` (M1-13): `Selection` (unit ids, client-side) from left click
   (`Picker::pick`) and drag box (`Picker::box_select`), Shift toggles/adds, Alt is left to the camera;
   `move_orders` turns the selection into one move order per unit to its `formation` slot (a grid centred on
   the target with rows across the direction of travel, blocked slots moved to the nearest open grid points;
   queued orders lay it out from the end of each unit's route).
-- `orders.rs`: `OrdersPlugin` (M2-12, M3-02): right click → `smart_orders` by what is under the cursor (enemy unit
+- `input/orders.rs`: `OrdersPlugin` (M2-12, M3-02): right click → `smart_orders` by what is under the cursor (enemy unit
   or building: armed units `Order::Attack`, the rest move there; own refinery: harvesters `Order::Unload`; ore:
   harvesters `Order::Harvest`, each on its own ore tile near the click; else move), units the order does not fit
   move instead; Shift queues. F arms an attack-move (`AttackMoveMode`, in `PlacementInput` so its left click
   does not select; `attack_move_orders`: formation slots, unarmed units move along); H gives `guard_orders`.
   Waypoint markers (`route`: unit, current order's point, queued orders' points) drawn with an `OrderGizmos` gizmo
   group over everything, for selected units with a queue or all selected while Shift is held; a fading marker on
-  each click in the order's colour. `ScreenOrders` (`--order`) right-clicks tiles in screenshot mode.
-- `wrecks.rs`: `WrecksPlugin` (M3-03): explosions from the sim's destruction events (`SimEvents`, filled
+  each click in the order's colour. `ShotOrders` (`--order`) right-clicks tiles in screenshot mode.
+- `view/wrecks.rs`: `WrecksPlugin` (M3-03): explosions from the sim's destruction events (`SimEvents`, filled
   after each tick in `FixedUpdate`, emptied in `First`): fireballs, rising smoke and a short point light,
   a chain of them over a building's footprint; every look is a function of game-time age. One charred model
   per sim wreck (`models::spawn_wreck` keeps the unit's last heading and turret angle, taken from its
@@ -139,15 +142,15 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   soft edges (bilinear plus a 4-tap blur). Enemy units out of sight are hidden (so not pickable); buildings
   shown are the player's own and the remembered enemy ones (`known_buildings`); shells, flashes, explosions,
   wrecks, smoke, health bars and the minimap only show what is in sight. F2 or `--no-fog` turns it off.
-- `combat_view.rs`: `CombatViewPlugin` (M3-01): a glowing ball with a streak per sim projectile (interpolated
+- `view/combat.rs`: `CombatViewPlugin` (M3-01): a glowing ball with a streak per sim projectile (interpolated
   like units, at muzzle height), a fading fire puff where each vanished projectile was heading, and health
   bars (gizmos over everything, along the screen's horizontal) over damaged units and buildings and selected
   units. Turrets turn toward each unit's `aim` in `units.rs` (`UnitView::turret`).
-- `groups.rs`: `GroupsPlugin` (M2-12): ten control groups (`ControlGroups`, client-side unit ids): Ctrl+number
+- `input/groups.rs`: `GroupsPlugin` (M2-12): ten control groups (`ControlGroups`, client-side unit ids): Ctrl+number
   saves, Shift+number adds, number selects, a second press within 0.35 s moves the camera to the group.
   Rings on the ground under selected units (separate entities, so they do not count toward picking bounds) and a
-  UI drag rectangle. `ScreenSelect` (`--select`, screenshot mode) applies a fixed box. Pure logic tested.
-- `buildings.rs`: `BuildingsPlugin` (M2-05): one model per sim building (`BuildingView { id }`), standing on the
+  UI drag rectangle. `ShotSelect` (`--select`, screenshot mode) applies a fixed box. Pure logic tested.
+- `view/buildings.rs`: `BuildingsPlugin` (M2-05): one model per sim building (`BuildingView { id }`), standing on the
   ground at the footprint's centre in its owner's colour; spawned and despawned by building id. Construction
   (M2-11, view only: the sim building is complete when placed): a building first seen in a running world gets
   `Construction { start }` and goes up over `CONSTRUCT_TICKS` sim ticks (scaffold, then the body rises), so it
@@ -155,15 +158,15 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   (M3-16) get a `TurretYaw` on their root; `aim_building_turrets` turns it toward the sim building's `aim` (seen
   from `combat::muzzle`) at `TURRET_RATE`, while the local player sees the building. Walls (M3-17) are posts
   shown standing at once; `join_walls` gives each the `PartName::Join` stretches to known walls of its owner
-  east and south (`WallJoins`), updated as walls come and go. `ScreenConstruct`
+  east and south (`WallJoins`), updated as walls come and go. `ShotConstruct`
   (`--place` + `--construct`) holds placed buildings at a fixed progress for screenshots.
-- `placement.rs`: `PlacementPlugin` (M2-05): placing a building production made ready. The panel sets
+- `input/placement.rs`: `PlacementPlugin` (M2-05): placing a building production made ready. The panel sets
   `Placement`; a ghost box over the footprint under the cursor is green or red by `World::can_place`, left click
   issues `Command::PlaceBuilding`, right click or Esc stops placing (the building stays ready). Walls (M3-17):
   press and drag lays a straight line (`WallDrag`, `wall_line`), a ghost per tile judged as the sim will
   (`wall_ghosts`: earlier segments count as base, credits run out), and the release sends one `PlaceBuilding`
   per green segment; the mode stays on. Runs in `PlacementInput` before selection and Esc-quits and consumes the
-  buttons it uses. `ScreenGhost` (`--ghost`, `--ghost wall,X,Y,X2,Y2` for a line) for screenshots.
+  buttons it uses. `ShotGhost` (`--ghost`, `--ghost wall,X,Y,X2,Y2` for a line) for screenshots.
 - `hud/`: `HudPlugin` (M2-09), the heads-up interface. `top_bar.rs`: credits, a power meter (use against
   supply: green, amber past 80%, red and "LOW POWER: production N%" when short), game speed and game time.
   `minimap.rs`: bottom left, drawn on the CPU into an image (terrain shaded by height, rebuilt with the ore
@@ -176,24 +179,28 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   decided for the local player (defeat shows at once, even while others fight on), with the game time and
   buttons for a new map (as R), keep watching (hides it until the next map) and quit; the game runs on
   behind it. Every panel is a `HudBlock`; `HudHover` says the cursor is over one. Panel input runs in
-  `HudInput`/`HudPanels` (after picking, before placement and selection); then `consume_clicks` clears the
+  `HudInputSet`/`HudPanelsSet` (after picking, before placement and selection); then `consume_clicks` clears the
   mouse presses while over the interface, and the camera ignores the wheel there. Shared colours in `style.rs`.
-- `build_panel.rs`: `BuildPanelPlugin` (M2-07), the HUD's build and production panel, bottom right: one
+- `hud/build_panel.rs`: `BuildPanelPlugin` (M2-07), the HUD's build and production panel, bottom right: one
   section per producer (rebuilt when the producers change) with a button per item: name, cost, queued
   count, progress (text and bar), "no credits", "low power", READY; an idle building shows its power. Left
   click queues (`Command::Queue`) or, on a ready building, starts placing; right click cancels
   (`Command::Cancel`); Rally, then a ground click, sets the rally point (`Command::SetRally`, right click on
   Rally clears it); flags mark rally points. Hover comes from Bevy's UI picking (`Hovered`). `--produce`
   and `--rally` set up production for screenshots (`game_setup::produce_orders`).
-- `speed.rs`: `SpeedPlugin` (M1-14): P pauses, −/+ (and keypad) step through 0.5×–8× by scaling Bevy's virtual
+- `input/speed.rs`: `SpeedPlugin` (M1-14): P pauses, −/+ (and keypad) step through 0.5×–8× by scaling Bevy's virtual
   time, which feeds the fixed-timestep accumulator: more or fewer ticks per real second, same tick contents. The
   camera and the frame-time overlay use real time, so they keep working while paused.
 - `display.rs`: window plugin per mode (borderless fullscreen or 1600×900 logical), F11 / Alt+Enter toggle, Esc.
 - `camera/`: RTS camera. `rig.rs` is pure maths (glam only, unit tested): a `Rig` holds a target `Pose` (focus,
   distance, yaw) set by input or, later, a script (`set_target`, `snap`), and a current pose easing toward it
   (frame-rate independent); pitch follows distance; zoom keeps the point under the cursor; clamped to the map;
-  the focus follows an area-averaged, eased terrain height. `mod.rs` holds the Bevy side: `MapView` component,
-  `spawn`, `control` (input → target) and `apply` (ease, sample terrain via `sim::ground_steps`, write `Transform`).
+  the focus follows an area-averaged, eased terrain height. `ray.rs` is pure maths too: `Eye` (screen point ↔
+  ray) and `Ground` (ray vs the sim height field: clip to the map box, march, bisect; `ground(world)`), so the
+  camera's wheel zoom anchors on the terrain under the cursor without depending on picking. `mod.rs` holds the
+  Bevy side: `MapView` component, `spawn`, `control` (input → target) and `apply` (ease, sample terrain via
+  `terrain::ground_height`, write `Transform`). The wheel over the HUD never reaches `control`:
+  `hud::consume_wheel` zeroes it first.
 - `models/`: `ModelsPlugin`, low-poly models. `kit.rs` builds meshes from primitives (flat or soft normals, linear
   vertex colours, a faction-colour slot as a separate mesh; any affine placement via `Frame`, so mirrors are exact).
   `recipe.rs` (X-01) loads the unit models from `assets/data/models.ron` (client-only data, plain floats; the file
@@ -203,17 +210,18 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   defaults out, so the designer saves the file with `ron_edit::patch` (X-19). Replacing the `ModelRecipes`
   resource builds the library again (in `LibrarySet`, before units are drawn: the test fight's models). `ModelRecipes` checks the file at
   load (unknown colours, pieces or mounts, bad sizes, unknown fields) and builds a `Blueprint` per recipe;
-  `ModelKind` is a recipe's index. `structures.rs` the building models, still in code (parts `Foundation`, `Body`,
+  `ModelKind` is a recipe's index; `roster.rs` the `Roster` (unit type → model, player → `TeamColour`).
+  `structures.rs` the building models, still in code, one `Design` per type picked by its rules flags (wall,
+  refinery, weapon) or name (parts `Foundation`, `Body`,
   `Scaffold`, and `Turret` for the gun turret, which goes on last while it is built; `spawn_building`,
   `construction_pose`, `set_construction`). `mod.rs` turns blueprints into a `ModelLibrary` of shared meshes and
   per-faction materials; `spawn_model` (`spawn_model_with` for extras) builds the entity hierarchy, extras as extra
   meshes under their part; `aim_turrets` applies `TurretYaw`. A glTF loader can later fill the same blueprints.
-- `picking/`: `PickingPlugin`. `ray.rs` is pure maths (glam only, tested): `Eye` (screen point ↔ ray), `Ground` (ray
-  vs the sim height field: clip to the map box, march, bisect), unit boxes, `nearest_unit`, `box_select`. `mod.rs`:
+- `picking/`: `PickingPlugin`. `bounds.rs` is pure maths (glam only, tested): unit boxes (`Bounds`),
+  `nearest_unit`, `box_select`; rays and the ground come from `camera`. `mod.rs`:
   `Picker` system param (`pick`, `box_select`), the `Pointer` resource updated each frame after `camera::apply` (in
   `PickingSet`, which input systems run after), an
-  F4 debug marker, and `ScreenPick` (`--pick`, screenshot mode) that marks and logs a pick. The camera's wheel zoom
-  uses `picking::ground` and `Eye` to anchor on the terrain under the cursor.
+  F4 debug marker, and `ShotPick` (`--pick`, screenshot mode) that marks and logs a pick.
 - `terrain/`: `TerrainPlugin`. `surface.rs` computes heights and blend weights on a grid of 4 vertices per tile
   side (0.9 units per plateau level): vertices touching a walkable tile lie exactly on the sim's ground; the rest
   (cliff tiles) take the Gaussian-blurred ground pushed through a terrace curve, and mountain interiors get noise
@@ -231,12 +239,12 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   where a tile is under 16 px on screen. Each tick the plugin diffs the map layers against what it meshed and rebuilds only
   the chunks a change reaches (all levels); a new world (`Sim::generation`) despawns everything and meshes it from
   scratch. `TerrainStats` (triangles drawn) feeds the F3 overlay.
-- `perf.rs`: the debug overlay (F3; M1-15): FPS and frame times, tick, game speed, seed, checksum, selection count,
+- `debug/perf.rs`: the debug overlay (F3; M1-15): FPS and frame times, tick, game speed, seed, checksum, selection count,
   terrain and ore triangles, window size and the `diag.rs` toggles.
-- `diag.rs`: debug keys F5–F10 that switch shadows, ore crystals, SMAA, the terrain level, soft shadow filtering
+- `debug/diag.rs`: debug keys F5–F10 that switch shadows, ore crystals, SMAA, the terrain level, soft shadow filtering
   and the terrain shader's fine detail while the game runs,
   shown in the F3 overlay with the window's pixel size, to measure what costs frame time.
-- `debug_panel.rs`: `DebugPanelPlugin` (M4-01) adds egui (`bevy_egui`, attached to the main camera, also the
+- `debug/panel.rs`: `DebugPanelPlugin` (M4-01) adds egui (`bevy_egui`, attached to the main camera, also the
   offscreen one, so screenshots show it) and the F1 debug panel (`--debug-panel` starts it open): the `diag.rs`
   settings, including those only `--bench` reached before, the fog, the terrain level and the sim's tick, speed,
   seed and checksum. bevy_egui's input absorbing is on: while egui wants the pointer or keyboard, Bevy's button
@@ -249,9 +257,9 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   (`Ai::set_config`). A small egui notice under the top bar says what was reloaded, or why a file was not
   (parse error, or a change a running game cannot take). `models.ron` is not reloaded. Single-player only for
   now: in multiplayer the AI config would have to reach every peer too.
-- `bench.rs`: `--bench` runs the game in a window with vsync off, steps through the same settings on its own, records frame times and per-pass GPU times (Bevy's `RenderDiagnosticsPlugin`, timestamp
+- `debug/bench.rs`: `--bench` runs the game in a window with vsync off, steps through the same settings on its own, records frame times and per-pass GPU times (Bevy's `RenderDiagnosticsPlugin`, timestamp
   queries), prints one table and exits.
-- `noise.rs`: float value noise and fBm (optionally tileable) for client visuals only.
+- `terrain/noise.rs`: float value noise and fBm (optionally tileable) for client visuals only.
 - `screenshot.rs`: renders into an offscreen 1600×900 image, waits until the render world has no pipelines
   compiling, then `--frames` more frames, captures with Bevy's `Screenshot`, writes an opaque PNG and exits
   (code 1 with a message on failure or after a 300 s timeout). Works without a display server.

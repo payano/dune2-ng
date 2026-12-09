@@ -11,7 +11,7 @@ use game_core::{Outcome, PlayerId, Standing, World};
 
 use super::style::{self, BAD, BUTTON_BG, BUTTON_HOVER, DIM, GOOD, PANEL_BG, TEXT};
 use super::top_bar::clock;
-use super::{HudBlock, HudInput, HudPanels};
+use super::{HudBlock, HudInputSet, HudPanelsSet};
 use crate::ai::AiPlayers;
 use crate::scenario;
 use crate::sim::LOCAL_PLAYER;
@@ -30,8 +30,8 @@ impl Plugin for EndScreenPlugin {
             .add_systems(
                 Update,
                 (
-                    input.in_set(HudInput).in_set(HudPanels),
-                    refresh.after(HudInput),
+                    input.in_set(HudInputSet).in_set(HudPanelsSet),
+                    refresh.after(HudInputSet),
                 ),
             );
     }

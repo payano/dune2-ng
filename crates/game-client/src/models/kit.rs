@@ -69,7 +69,7 @@ impl Paint {
 pub struct MeshData {
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
-    pub colors: Vec<[f32; 4]>,
+    pub colours: Vec<[f32; 4]>,
     pub indices: Vec<u32>,
 }
 
@@ -98,12 +98,12 @@ impl MeshData {
         )
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colors)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colours)
         .with_inserted_indices(Indices::U32(self.indices))
     }
 
     /// Appends one primitive's faces (outward-wound) with the given shading and colour.
-    fn push_faces(&mut self, faces: &[Vec<Vec3>], shading: Shading, color: [f32; 4]) {
+    fn push_faces(&mut self, faces: &[Vec<Vec3>], shading: Shading, colour: [f32; 4]) {
         let face_normals: Vec<Vec3> = faces.iter().map(|f| polygon_normal(f)).collect();
         let cos_crease = SOFT_CREASE_DEGREES.to_radians().cos();
         for (face, &n) in faces.iter().zip(&face_normals) {
@@ -115,7 +115,7 @@ impl MeshData {
                 };
                 self.positions.push(p.to_array());
                 self.normals.push(normal.to_array());
-                self.colors.push(color);
+                self.colours.push(colour);
             }
             let count = u32::try_from(face.len()).expect("face too large");
             for i in 1..count - 1 {
@@ -208,11 +208,11 @@ impl MeshBuilder {
             })
             .filter(|face| face.len() >= 3 && polygon_normal(face) != Vec3::ZERO)
             .collect();
-        let (target, color) = match paint {
-            Paint::Fixed(color) => (&mut self.meshes.fixed, color),
+        let (target, colour) = match paint {
+            Paint::Fixed(colour) => (&mut self.meshes.fixed, colour),
             Paint::Team(shade) => (&mut self.meshes.team, Color::srgb(shade, shade, shade)),
         };
-        target.push_faces(&faces, shading, color.to_linear().to_f32_array());
+        target.push_faces(&faces, shading, colour.to_linear().to_f32_array());
     }
 
     /// A box of full extent `size`, centred on the transform's origin.
@@ -435,7 +435,7 @@ mod tests {
     /// (for a convex shape around `centre`) face outward.
     fn check_well_formed(m: &MeshData, centre: Vec3) {
         assert_eq!(m.positions.len(), m.normals.len());
-        assert_eq!(m.positions.len(), m.colors.len());
+        assert_eq!(m.positions.len(), m.colours.len());
         assert_eq!(m.indices.len() % 3, 0);
         for n in &m.normals {
             assert!((Vec3::from(*n).length() - 1.0).abs() < 1e-4, "normal {n:?}");
@@ -602,8 +602,8 @@ mod tests {
         let m = b.build();
         assert_eq!(m.team.positions.len(), 48);
         assert_eq!(m.fixed.positions.len(), 24);
-        assert_eq!(m.team.colors[0], [1.0, 1.0, 1.0, 1.0]);
-        let shaded = m.team.colors[24];
+        assert_eq!(m.team.colours[0], [1.0, 1.0, 1.0, 1.0]);
+        let shaded = m.team.colours[24];
         assert!(shaded[0] < 0.5 && shaded[0] == shaded[1] && shaded[1] == shaded[2]);
         let (lo, hi) = m.bounds().unwrap();
         assert!(close(lo, Vec3::splat(-0.5)) && close(hi, Vec3::new(3.5, 0.5, 0.5)));
@@ -613,7 +613,7 @@ mod tests {
     fn vertex_colours_are_linear() {
         let m = one(|b| b.cuboid(at(0.0, 0.0, 0.0), Vec3::ONE, GREY));
         // sRGB 0.5 is about 0.214 linear.
-        assert!((m.colors[0][0] - 0.214).abs() < 0.001);
+        assert!((m.colours[0][0] - 0.214).abs() < 0.001);
     }
 
     #[test]

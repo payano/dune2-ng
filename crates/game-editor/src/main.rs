@@ -17,7 +17,7 @@ use game_client::app::{base, scene};
 use game_client::args::Mode;
 use game_client::input::selection::Selection;
 use game_client::models::ModelRecipes;
-use game_client::picking::ScreenPick;
+use game_client::picking::ShotPick;
 use game_client::sim::Sim;
 use game_client::view::buildings::BuildingsPlugin;
 use game_client::view::combat::CombatViewPlugin;
@@ -127,7 +127,7 @@ fn build_editor(
     let mut app = App::new();
     if let Some((x, y)) = mode.staging().and_then(|staging| staging.pick) {
         // Where the brush outline shows in a screenshot.
-        app.insert_resource(ScreenPick(Vec2::new(x, y)));
+        app.insert_resource(ShotPick(Vec2::new(x, y)));
     }
     let view = base(&mut app, mode);
     let editor = Editor::new(start, rules);

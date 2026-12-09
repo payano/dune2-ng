@@ -77,7 +77,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
                 parse_zoom(value(&mut args, flag)?)?,
                 flag,
             )?,
-            "--center" => set_once(&mut view.center, tile(&mut args, flag)?, flag)?,
+            "--center" => set_once(&mut view.centre, tile(&mut args, flag)?, flag)?,
             "--pick" => set_once(&mut pick, parse_pick(value(&mut args, flag)?)?, flag)?,
             _ => unreachable!("{flag} is in FLAGS but not handled"),
         }

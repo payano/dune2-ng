@@ -301,7 +301,7 @@ fn animate_flashes(
 }
 
 /// The fill colour of a health bar `fraction` full.
-pub fn bar_color(fraction: f32) -> Color {
+pub fn bar_colour(fraction: f32) -> Color {
     if fraction < 0.25 {
         Color::srgb(0.95, 0.2, 0.15)
     } else if fraction < 0.5 {
@@ -342,7 +342,7 @@ fn draw_health_bars(
         let (a, b) = (centre - right * half, centre + right * half);
         back.line(a, b, Color::srgba(0.05, 0.05, 0.05, 0.85));
         if f > 0.0 {
-            fill.line(a, a.lerp(b, f), bar_color(f));
+            fill.line(a, a.lerp(b, f), bar_colour(f));
         }
     };
     for unit in world.units() {
@@ -491,8 +491,8 @@ mod tests {
         assert_eq!(fraction(50, 200), 0.25);
         assert_eq!(fraction(300, 200), 1.0);
         assert_eq!(fraction(1, 0), 0.0);
-        assert_eq!(bar_color(0.9), bar_color(0.5));
-        assert_ne!(bar_color(0.49), bar_color(0.5));
-        assert_ne!(bar_color(0.24), bar_color(0.49));
+        assert_eq!(bar_colour(0.9), bar_colour(0.5));
+        assert_ne!(bar_colour(0.49), bar_colour(0.5));
+        assert_ne!(bar_colour(0.24), bar_colour(0.49));
     }
 }

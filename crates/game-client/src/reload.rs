@@ -262,11 +262,19 @@ mod tests {
         World::new(rules, Map::new(8, 8), 1)
     }
 
-    fn edit(dir: &Path, file: &str, from: &str, to: &str) {
-        let path = dir.join(file);
+    /// Changes the unit type `name` in `units.ron` in `dir` as `change` says, the rest of the
+    /// file kept as it is ([`game_data::ron_edit::patch`]), so the test does not depend on
+    /// how the shipped file is laid out.
+    fn edit_unit(dir: &Path, name: &str, change: impl FnOnce(&mut game_data::UnitDef)) {
+        let path = dir.join(game_data::UNITS_FILE);
         let text = std::fs::read_to_string(&path).expect("readable");
-        assert!(text.contains(from), "{file} has no `{from}`");
-        std::fs::write(&path, text.replacen(from, to, 1)).expect("writable");
+        let mut file = game_data::parse_units(&text).expect("shipped units parse");
+        let unit = (file.units.iter_mut())
+            .find(|unit| unit.name == name)
+            .unwrap_or_else(|| panic!("no unit `{name}`"));
+        change(unit);
+        let patched = game_data::ron_edit::patch(&text, &file).expect("patches");
+        std::fs::write(&path, patched).expect("writable");
     }
 
     #[test]
@@ -283,18 +291,7 @@ mod tests {
         let mut world = world();
         let tank = world.rules().unit_kind("tank").expect("a tank");
         let old = world.rules().unit(tank).expect("tank").health;
-        // The tank's entry: its health is the first `health:` after its name.
-        let text = std::fs::read_to_string(dir.join(game_data::UNITS_FILE)).expect("readable");
-        let at = text.find("\"tank\"").expect("tank entry");
-        let health = at + text[at..].find("health:").expect("tank health");
-        let end = health + text[health..].find(',').expect("value end");
-        let edited = format!(
-            "{}health: {},{}",
-            &text[..health],
-            old + 1,
-            &text[end + 1..]
-        );
-        std::fs::write(dir.join(game_data::UNITS_FILE), edited).expect("writable");
+        edit_unit(&dir, "tank", |tank| tank.health = old + 1);
 
         let reload = load(&dir, &world).expect("loads");
         let rules = reload.rules.expect("new rules");
@@ -307,18 +304,16 @@ mod tests {
     fn a_broken_or_refused_file_says_why() {
         let dir = data_copy("broken");
         let world = world();
-        edit(
-            &dir,
-            game_data::UNITS_FILE,
-            "speed: \"2.5\",",
-            "speed: 2.5,",
-        );
+        // Text after the file's value: not RON, however the file is laid out.
+        let path = dir.join(game_data::UNITS_FILE);
+        let text = std::fs::read_to_string(&path).expect("readable");
+        std::fs::write(&path, text + "\n(oops").expect("writable");
         let why = load(&dir, &world).expect_err("does not parse").to_string();
         assert!(why.contains(game_data::UNITS_FILE), "{why}");
         std::fs::remove_dir_all(dir).ok();
 
         let dir = data_copy("refused");
-        edit(&dir, game_data::UNITS_FILE, "\"tank\"", "\"heavy_tank\"");
+        edit_unit(&dir, "tank", |tank| tank.name = "heavy_tank".into());
         let why = load(&dir, &world).expect_err("a renamed type");
         assert!(matches!(why, ReloadError::Refused(_)), "{why}");
         let why = why.to_string();
@@ -353,12 +348,12 @@ mod tests {
         let world = world();
         let rules = world.rules().clone();
         let shipped = game_data::load_ai(&dir, &rules).expect("ai loads");
-        edit(
-            &dir,
-            game_data::AI_FILE,
-            "think_interval: \"0.5\"",
-            "think_interval: \"0.35\"",
-        );
+        let path = dir.join(game_data::AI_FILE);
+        let text = std::fs::read_to_string(&path).expect("readable");
+        let mut file = game_data::parse_ai(&text).expect("shipped ai parses");
+        file.think_interval = "0.35".parse().expect("a decimal");
+        let patched = game_data::ron_edit::patch(&text, &file).expect("patches");
+        std::fs::write(&path, patched).expect("writable");
         let reload = load(&dir, &world).expect("loads");
         assert_eq!(reload.ai.think_interval, 7);
 

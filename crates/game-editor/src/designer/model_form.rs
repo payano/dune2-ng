@@ -4,7 +4,7 @@
 //! Numbers are dragged (and rounded to thousandths, so the file stays readable).
 
 use bevy::color::ColorToPacked;
-use game_client::models::TeamColor;
+use game_client::models::TeamColour;
 use game_client::models::recipe::{Colour, Form, Recipe, ShadingName, Shape};
 
 use bevy_egui::egui;
@@ -32,8 +32,8 @@ pub fn model_panel(
         )));
     }
     ui.horizontal(|ui| {
-        for team in TeamColor::ALL {
-            let [r, g, b, _] = team.color().to_srgba().to_u8_array();
+        for team in TeamColour::ALL {
+            let [r, g, b, _] = team.colour().to_srgba().to_u8_array();
             let text = egui::RichText::new(format!("{team:?}")).color(egui::Color32::from_rgb(
                 r.saturating_add(40),
                 g.saturating_add(40),

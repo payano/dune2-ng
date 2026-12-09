@@ -17,7 +17,7 @@ use crate::debug::panel::DebugPanelPlugin;
 use crate::debug::perf::PerfOverlayPlugin;
 use crate::display;
 use crate::hud::HudPlugin;
-use crate::input::CursorInput;
+use crate::input::CursorInputSet;
 use crate::input::groups::GroupsPlugin;
 use crate::input::orders::OrdersPlugin;
 use crate::input::placement::PlacementPlugin;
@@ -63,7 +63,7 @@ pub fn build(
             Update,
             (
                 // Esc cancels building placement or a rally point first.
-                display::quit_on_escape.after(CursorInput),
+                display::quit_on_escape.after(CursorInputSet),
                 scenario::restart_on_key,
             ),
         );
@@ -193,7 +193,7 @@ fn spawn_camera(
     let map_size = Vec2::new(map.width() as f32, map.height() as f32);
     let focus = start
         .0
-        .center
+        .centre
         .map_or(map_size / 2.0, |(x, y)| sim::tile_centre(x, y));
     let distance = start.0.distance.unwrap_or(DEFAULT_DISTANCE);
     let yaw = start.0.yaw.unwrap_or(0.0).to_radians();

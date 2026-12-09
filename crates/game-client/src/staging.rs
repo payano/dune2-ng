@@ -8,14 +8,14 @@ use bevy::prelude::*;
 use game_core::{AiConfig, BuildingKind, Command, FxVec, PlayerId, Rules, UnitKind, World};
 
 use crate::args::Staging;
-use crate::hud::pings::ScreenPing;
-use crate::input::orders::ScreenOrders;
-use crate::input::placement::ScreenGhost;
-use crate::input::selection::ScreenSelect;
-use crate::picking::ScreenPick;
+use crate::hud::pings::ShotPing;
+use crate::input::orders::ShotOrders;
+use crate::input::placement::ShotGhost;
+use crate::input::selection::ShotSelect;
+use crate::picking::ShotPick;
 use crate::sim;
 use crate::sim::LOCAL_PLAYER;
-use crate::view::buildings::ScreenConstruct;
+use crate::view::buildings::ShotConstruct;
 use crate::view::wrecks::StartEvents;
 
 /// Applies `staging`: changes `world` (placed buildings, spawned units, production, the
@@ -33,16 +33,16 @@ pub fn stage(
     ai: &AiConfig,
 ) -> Result<(), String> {
     if let Some((x, y)) = staging.pick {
-        app.insert_resource(ScreenPick(Vec2::new(x, y)));
+        app.insert_resource(ShotPick(Vec2::new(x, y)));
     }
     if let Some([x0, y0, x1, y1]) = staging.select {
-        app.insert_resource(ScreenSelect(Rect::new(x0, y0, x1, y1)));
+        app.insert_resource(ShotSelect(Rect::new(x0, y0, x1, y1)));
     }
     if let Some((x, y)) = staging.ping {
-        app.insert_resource(ScreenPing(sim::tile_centre(x, y)));
+        app.insert_resource(ShotPing(sim::tile_centre(x, y)));
     }
     if let Some(ghost) = &staging.ghost {
-        app.insert_resource(ScreenGhost {
+        app.insert_resource(ShotGhost {
             kind: building_kind(world.rules(), "--ghost", &ghost.name)?,
             origin: ghost.origin,
             to: ghost.to,
@@ -50,11 +50,11 @@ pub fn stage(
     }
     if !staging.orders.is_empty() {
         let points = staging.orders.iter().map(|&(x, y)| sim::tile_centre(x, y));
-        app.insert_resource(ScreenOrders(points.collect()));
+        app.insert_resource(ShotOrders(points.collect()));
     }
     let placed = place(world, &staging.place)?;
     if let Some(percent) = staging.construct {
-        app.insert_resource(ScreenConstruct {
+        app.insert_resource(ShotConstruct {
             buildings: placed,
             progress: f32::from(percent) / 100.0,
         });

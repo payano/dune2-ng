@@ -76,7 +76,7 @@ pub struct Construction {
 /// Screenshot mode only (`--construct`): show these buildings under construction, held at
 /// `progress` (0 to 1).
 #[derive(Resource, Debug, Clone)]
-pub struct ScreenConstruct {
+pub struct ShotConstruct {
     pub buildings: Vec<BuildingId>,
     pub progress: f32,
 }
@@ -111,7 +111,7 @@ fn sync_buildings(
     mut commands: Commands,
     sim: Res<Sim>,
     library: Option<Res<ModelLibrary>>,
-    screen: Option<Res<ScreenConstruct>>,
+    screen: Option<Res<ShotConstruct>>,
     fog: Option<Res<Fog>>,
     views: Query<(Entity, &BuildingView)>,
     mut last: Local<(PiecesSeen, Option<BuildingId>)>,
@@ -314,7 +314,7 @@ mod tests {
     use game_core::{Command, Map, PlayerId, Terrain};
 
     use super::*;
-    use crate::models::{BuildingModel, ModelRecipes, ModelsPlugin, PartName, TeamColor};
+    use crate::models::{BuildingModel, ModelRecipes, ModelsPlugin, PartName, TeamColour};
     use crate::sim::{PendingCommands, SimEvents, step_world};
 
     #[test]
@@ -559,8 +559,8 @@ mod tests {
             assert!(!rising);
             assert!(names.contains(&PartName::Body) && !names.contains(&PartName::Scaffold));
         }
-        assert_eq!(models[0].1.team, TeamColor::Blue);
-        assert_eq!(models[1].1.team, TeamColor::Red);
+        assert_eq!(models[0].1.team, TeamColour::Blue);
+        assert_eq!(models[1].1.team, TeamColour::Red);
         assert_eq!(models[0].2, Vec3::new(3.5, 0.0, 3.5));
 
         // A building placed during play appears; a new world replaces them all.

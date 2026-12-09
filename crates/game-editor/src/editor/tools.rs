@@ -880,9 +880,9 @@ pub fn draw_outline<G: GizmoConfigGroup>(
     gizmos: &mut Gizmos<G>,
     world: &World,
     tiles: &BTreeSet<(i32, i32)>,
-    color: Color,
+    colour: Color,
 ) {
-    draw_edges(gizmos, world, &outline(tiles), color);
+    draw_edges(gizmos, world, &outline(tiles), colour);
 }
 
 /// Draws tile sides (pairs of corners, as [`outline`] gives them) on the ground of `world`.
@@ -890,7 +890,7 @@ pub fn draw_edges<G: GizmoConfigGroup>(
     gizmos: &mut Gizmos<G>,
     world: &World,
     edges: &[Edge],
-    color: Color,
+    colour: Color,
 ) {
     for &(a, b) in edges {
         let (a, b) = (
@@ -901,7 +901,7 @@ pub fn draw_edges<G: GizmoConfigGroup>(
             let p = a.lerp(b, i as f32 / OUTLINE_PIECES as f32);
             on_ground(world, p)
         });
-        gizmos.linestrip(points, color);
+        gizmos.linestrip(points, colour);
     }
 }
 
@@ -949,7 +949,7 @@ pub fn draw_brush(
         Tool::Start => {
             let starts = &editor.data().starts;
             let moving = editor.stroke.as_ref().and_then(|s| s.start);
-            let (centre, color) = match (moving, start_under(starts, at)) {
+            let (centre, colour) = match (moving, start_under(starts, at)) {
                 (Some(i), _) | (None, Some(i)) => (starts.get(i).copied(), START_PICKED),
                 (None, None) => {
                     let fits =
@@ -958,18 +958,18 @@ pub fn draw_brush(
                 }
             };
             if let Some(yard) = centre.and_then(|c| yard_at(world, c)) {
-                draw_outline(&mut gizmos, world, &footprint_tiles(world, yard), color);
+                draw_outline(&mut gizmos, world, &footprint_tiles(world, yard), colour);
             }
             return;
         }
         tool if tool.brushes() => {
-            let color = if editor.stroke.is_some() {
+            let colour = if editor.stroke.is_some() {
                 OUTLINE_PAINTING
             } else {
                 OUTLINE
             };
             let tiles = on_map(&mut editor.brush.tiles(at).into_iter());
-            draw_outline(&mut gizmos, world, &tiles, color);
+            draw_outline(&mut gizmos, world, &tiles, colour);
             return;
         }
         _ => {}
@@ -982,12 +982,12 @@ pub fn draw_brush(
     let Some((ramp, fits)) = ramp_at(relief, at) else {
         return;
     };
-    let color = if fits.is_ok() {
+    let colour = if fits.is_ok() {
         RAMP_FITS
     } else {
         RAMP_REFUSED
     };
-    draw_outline(&mut gizmos, world, &on_map(&mut ramp.lanes()), color);
+    draw_outline(&mut gizmos, world, &on_map(&mut ramp.lanes()), colour);
     // Down the middle lane, from the approach to the foot.
     let centre = |(x, y): (i32, i32)| Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
     let (from, to) = (
@@ -999,7 +999,7 @@ pub fn draw_brush(
             let p = centre(from).lerp(centre(to), i as f32 / 12.0);
             on_ground(world, p)
         });
-        gizmos.linestrip(points, color);
+        gizmos.linestrip(points, colour);
     }
 }
 
@@ -1046,8 +1046,8 @@ fn draw_place_ghost(
     // The shown world holds everything placed, so it answers for a new piece.
     let fits =
         usize::from(piece.player) < data.starts.len() && fits_on(world, &piece, building).is_ok();
-    let color = if fits { START_FITS } else { START_REFUSED };
-    draw_outline(gizmos, world, &piece_tiles(world, &piece, building), color);
+    let colour = if fits { START_FITS } else { START_REFUSED };
+    draw_outline(gizmos, world, &piece_tiles(world, &piece, building), colour);
 }
 
 #[cfg(test)]

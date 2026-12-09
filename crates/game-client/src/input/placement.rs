@@ -23,12 +23,12 @@
 //! for the next line until right click or Esc.
 //!
 //! # Input priority
-//! Placement runs before selection and before Esc-quits ([`CursorInput`]), and *consumes*
+//! Placement runs before selection and before Esc-quits ([`CursorInputSet`]), and *consumes*
 //! the buttons it uses (`clear_just_pressed`): a click that places does not also select, a
 //! right click that cancels does not also order a move, and Esc that cancels does not quit.
 //! Selection is switched off while placing ([`cursor_free`](super::cursor_free)).
 //!
-//! Screenshot mode can show a fixed ghost with `--ghost NAME,X,Y` ([`ScreenGhost`]), or a
+//! Screenshot mode can show a fixed ghost with `--ghost NAME,X,Y` ([`ShotGhost`]), or a
 //! line of walls with `--ghost wall,X,Y,X2,Y2`.
 
 use std::fmt;
@@ -37,7 +37,7 @@ use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use game_core::{BuildingKind, Command, PlaceError, World};
 
-use super::{CursorInput, CursorMode};
+use super::{CursorInputSet, CursorMode};
 use crate::picking::{PickingSet, Pointer};
 use crate::sim::LOCAL_PLAYER;
 use crate::sim::{PendingCommands, Sim};
@@ -61,12 +61,12 @@ impl Plugin for PlacementPlugin {
             .add_systems(
                 Update,
                 (
-                    place.run_if(not(resource_exists::<ScreenGhost>)),
-                    preview_on_screen.run_if(resource_exists::<ScreenGhost>),
+                    place.run_if(not(resource_exists::<ShotGhost>)),
+                    preview_on_screen.run_if(resource_exists::<ShotGhost>),
                     draw_ghost,
                 )
                     .chain()
-                    .in_set(CursorInput)
+                    .in_set(CursorInputSet)
                     .after(PickingSet),
             );
     }
@@ -106,7 +106,7 @@ impl fmt::Display for Refusal {
 /// Screenshot mode: a ghost of `kind` at `origin`, every frame; for a wall, the line
 /// dragged from there `to` this tile, if given.
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ScreenGhost {
+pub struct ShotGhost {
     pub kind: BuildingKind,
     pub origin: (i32, i32),
     pub to: Option<(i32, i32)>,
@@ -315,7 +315,7 @@ fn place(
 }
 
 fn preview_on_screen(
-    screen: Res<ScreenGhost>,
+    screen: Res<ShotGhost>,
     sim: Res<Sim>,
     mut preview: ResMut<Preview>,
     mut logged: Local<bool>,

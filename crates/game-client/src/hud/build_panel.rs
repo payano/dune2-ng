@@ -16,7 +16,7 @@
 //!   cancels, right click on the button clears the point. Rally points show as flags.
 //!
 //! Clicks on the panel never reach the map: it is a [`HudBlock`], and its input runs in
-//! [`HudPanels`], before the interface consumes the clicks.
+//! [`HudPanelsSet`], before the interface consumes the clicks.
 
 use bevy::light::NotShadowCaster;
 use bevy::picking::hover::Hovered;
@@ -24,8 +24,8 @@ use bevy::prelude::*;
 use game_core::{BuildingId, Command, Item, PlayerId, Production, Rules, World};
 
 use super::style::{self, BUTTON_BG, BUTTON_HOVER, DIM, MARGIN, PANEL_BG, TEXT};
-use super::{HudBlock, HudInput, HudPanels, display_name};
-use crate::input::{CursorInput, CursorMode};
+use super::{HudBlock, HudInputSet, HudPanelsSet, display_name};
+use crate::input::{CursorInputSet, CursorMode};
 use crate::picking::{PickingSet, Pointer};
 use crate::sim::LOCAL_PLAYER;
 use crate::sim::{self, PendingCommands, Sim};
@@ -52,10 +52,10 @@ impl Plugin for BuildPanelPlugin {
                 (
                     (sync_sections, panel_input)
                         .chain()
-                        .in_set(HudInput)
-                        .in_set(HudPanels),
-                    rally_input.in_set(CursorInput).after(PickingSet),
-                    (refresh_buttons, draw_flags).after(CursorInput),
+                        .in_set(HudInputSet)
+                        .in_set(HudPanelsSet),
+                    rally_input.in_set(CursorInputSet).after(PickingSet),
+                    (refresh_buttons, draw_flags).after(CursorInputSet),
                 ),
             );
     }

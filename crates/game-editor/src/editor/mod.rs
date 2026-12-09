@@ -37,7 +37,7 @@ use crate::designer::{EditorView, view_bar};
 use edit::{Doc, NEW_MAX_SIDE, NEW_MIN_SIDE, Op};
 use game_client::camera::MapView;
 use game_client::hud::HudHover;
-use game_client::models::TeamColor;
+use game_client::models::TeamColour;
 use game_client::picking::PickingSet;
 use game_client::sim::Sim;
 use game_client::terrain::{self};
@@ -481,7 +481,7 @@ fn show_doc(mut editor: ResMut<Editor>, mut sim: ResMut<Sim>, mut camera: Single
 fn draw_starts(editor: Res<Editor>, sim: Res<Sim>, mut gizmos: Gizmos) {
     let world = sim.world();
     for (player, &(x, y)) in editor.data().starts.iter().enumerate() {
-        let color = TeamColor::ALL[player % TeamColor::ALL.len()].color();
+        let color = TeamColour::ALL[player % TeamColour::ALL.len()].colour();
         let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
         let ground = terrain::ground_height(world, Vec2::new(cx, cy));
         let at = Vec3::new(cx, ground + 0.05, cy);
@@ -690,8 +690,8 @@ fn place_ui(ui: &mut egui::Ui, brush: &mut Brush, rules: &Rules, starts: usize) 
             ui.weak("no starts yet");
         }
         for player in 0..u8::try_from(starts).unwrap_or(u8::MAX) {
-            let [r, g, b, _] = TeamColor::ALL[usize::from(player) % TeamColor::ALL.len()]
-                .color()
+            let [r, g, b, _] = TeamColour::ALL[usize::from(player) % TeamColour::ALL.len()]
+                .colour()
                 .to_srgba()
                 .to_u8_array();
             let text = egui::RichText::new(format!("Player {}", player + 1))
