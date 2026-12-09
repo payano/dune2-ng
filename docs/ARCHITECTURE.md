@@ -541,6 +541,16 @@ Later:
   fixed-point height of their own.
 - Line of sight (fog of war, direct fire) samples terrain height along the line with integer maths.
 
+## Saving data files (`game-data`, X-10)
+`game_data::ron_edit::patch(old_text, &value)` gives the new text of a data file by editing the old text, so
+the field docs (comments) and hand layout survive a save from a tool (the designer, X-17 on). It parses the old
+text and the serialised value into small syntax trees with byte spans and rewrites only what differs: changed
+scalars in place (`1` and `1.0` count as equal), added fields or entries in their neighbours' style, removed
+ones with the comment lines right above. Fields and map entries match by key in any order; list entries by
+their `name` field if all have one, else by position, in order; anything whose shape changed is written out
+whole (one line up to 100 columns, else one entry per line). The result must deserialise to the value, or the
+save fails. `implicit_some` is honoured when the old file enables it.
+
 ## Map files (`game-data`, M4-05, format v2 in M4-09, v3 in M4-11)
 `game_data::map_file`: RON files in `assets/maps/` holding a format version (3), the size, start positions (the
 tile each player's yard is centred on, 2 to 4), terrain as one string of letters per row, the relief as one

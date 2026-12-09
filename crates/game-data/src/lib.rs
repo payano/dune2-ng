@@ -26,6 +26,7 @@
 
 pub mod decimal;
 pub mod map_file;
+pub mod ron_edit;
 
 use std::collections::BTreeMap;
 use std::fmt;
