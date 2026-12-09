@@ -98,9 +98,14 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   yard sites are tried on a copy of the world; a trial counts if the refinery fits and every base still touches
   the walkable region richest in ore (buildings can wall in a ramp or a neck). Of those, the kept one has room
   for one of each building the yard makes (`room`), then gives every base ore of its own (each player's
-  nearest ore field by path nearer its refinery than any enemy's, `without_own_ore`), then the most room, then
-  the best score. Until a trial has both, the search goes on (up to 240 sites, guided by `OwnOreGuess`); if a
-  player still lacks ore of its own, setup starts over with that player placed last. `LOCAL_PLAYER` is player 0. The `Roster` resource maps unit kinds to models (by name) and players to team
+  nearest ore field by path nearer its refinery than any enemy's, `without_own_ore`), then the most room (up to
+  a proper base: 4 of each, walls aside, each with a free tile around it, where the AI's `find_site` puts them),
+  then the best score. Until a trial has both room for one of each and ore of its own, the search goes on (up to
+  240 sites, guided by `OwnOreGuess`); if a player still lacks ore of its own, setup starts over with that player
+  placed last. A base still short of room for a proper base gets rock grown around its yard (`pave_cramped_bases`:
+  flat sand and dunes at least 3 tiles from ore become rock in a circle widened until it fits, at most 16 tiles)
+  and the setup runs again on that map (up to 3 rounds); about a third of starts are paved. Setup takes about
+  0.6 to 2 s. `LOCAL_PLAYER` is player 0. The `Roster` resource maps unit kinds to models (by name) and players to team
   colours. R (`new_map_on_key`) replaces the world with the next seed of a fixed SplitMix64 sequence.
 - `units.rs`: `UnitsPlugin` (M1-12): one model per sim unit (`UnitView { id, yaw }` on the model root), spawned,
   placed and despawned by unit id each frame. Drawn at `lerp(prev_pos, pos, Time<Fixed>::overstep_fraction)`, so

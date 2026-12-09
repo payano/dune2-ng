@@ -13,7 +13,7 @@ use game_core::mapgen::{self, MapGenParams, ore};
 use game_core::path::{self, Pathfinder};
 use game_core::{
     Ai, AiConfig, BuildingId, BuildingKind, Command, FxVec, Item, Map, PlaceError, PlayerId, Rules,
-    UnitKind, World,
+    Terrain, UnitKind, World,
 };
 
 use crate::models::{ModelKind, TeamColor};
@@ -92,15 +92,111 @@ impl Roster {
     }
 }
 
-/// Builds the starting world from `seed` (map and simulation alike) with `rules`.
+/// Builds the starting world from `seed` (map and simulation alike) with `rules`. Where a base
+/// lacks room for a proper base, rock is grown around it ([`pave_cramped_bases`]) and the
+/// bases are placed again on that map.
 pub fn start(seed: u64, rules: Rules) -> World {
     let map = mapgen::generate(&MapGenParams {
         seed,
         ..MapGenParams::default()
     });
-    let mut world = World::new(rules, map, seed);
+    let mut world = World::new(rules.clone(), map, seed);
     set_up_players(&mut world);
+    // On a paved map the bases are sought again, and may move to sites still cramped.
+    for _ in 0..PAVE_ROUNDS {
+        let Some(paved) = pave_cramped_bases(&world, world_map_bare(&world), seed) else {
+            break;
+        };
+        world = World::new(rules.clone(), paved, seed);
+        set_up_players(&mut world);
+    }
     world
+}
+
+/// How many times [`start`] paves cramped bases and seeks the bases again at most.
+const PAVE_ROUNDS: usize = 3;
+
+/// The map of `world` without its buildings: the ground it was set up on.
+fn world_map_bare(world: &World) -> Map {
+    let mut map = world.map().clone();
+    for y in 0..map.height() {
+        for x in 0..map.width() {
+            map.set_blocked(x, y, false);
+        }
+    }
+    map
+}
+
+/// How far around a cramped yard's centre [`pave_cramped_bases`] turns sand into rock at most,
+/// in tiles: as far as [`Ai::find_site`] looks for sites.
+const PAVE_RADIUS: i32 = game_core::ai::SITE_RADIUS;
+
+/// How near ore [`pave_cramped_bases`] leaves sand alone, in tiles (as the generator keeps rock
+/// clear of ore), so ore fields keep their sandy rim and buildings stay off the harvesters' way.
+const PAVE_ORE_GAP: i32 = 2;
+
+/// `map` (the one `world` was set up on, before any building) with rock grown around every
+/// yard of `world` that lacks room for a proper base ([`room`] under [`full_room`]): flat sand
+/// and dunes without ore within [`PAVE_ORE_GAP`] tiles become rock in a circle about the yard's
+/// centre, widened a tile at a time up to [`PAVE_RADIUS`] until the base has room. `None` if
+/// every base already has room.
+fn pave_cramped_bases(world: &World, mut map: Map, seed: u64) -> Option<Map> {
+    let yard_kind = world.rules().building_kind(START_BUILDING)?;
+    let full = full_room(world, yard_kind);
+    // The bases alone on `map`: the starting units stand around the yards and leave later.
+    let bases = |map: &Map| {
+        let mut bare = World::new(world.rules().clone(), map.clone(), seed);
+        for b in world.buildings() {
+            // Placed before on this ground, and rock stays rock.
+            let _ = bare.spawn_building(b.owner, b.kind, b.origin);
+        }
+        bare
+    };
+    let mut paved = false;
+    for yard in world.buildings().iter().filter(|b| b.kind == yard_kind) {
+        let home = (
+            yard.origin.0 + yard.size.0 / 2,
+            yard.origin.1 + yard.size.1 / 2,
+        );
+        if room(&bases(&map), yard.owner, yard_kind, home) >= full {
+            continue;
+        }
+        for radius in 1..=PAVE_RADIUS {
+            pave(&mut map, home, radius);
+            if room(&bases(&map), yard.owner, yard_kind, home) >= full {
+                break;
+            }
+        }
+        info!(
+            "rock grown around player {}'s {START_BUILDING} at {home:?} for room to build",
+            yard.owner.0
+        );
+        paved = true;
+    }
+    paved.then_some(map)
+}
+
+/// Turns the flat sand and dunes of `map` within `radius` tiles of `centre`, and without ore
+/// within [`PAVE_ORE_GAP`] tiles, into rock.
+fn pave(map: &mut Map, centre: (i32, i32), radius: i32) {
+    for y in centre.1 - radius..=centre.1 + radius {
+        for x in centre.0 - radius..=centre.0 + radius {
+            let sandy = map
+                .get(x, y)
+                .is_some_and(|t| matches!(t.terrain, Terrain::Sand | Terrain::Dunes));
+            let near_ore = (-PAVE_ORE_GAP..=PAVE_ORE_GAP).any(|dy| {
+                (-PAVE_ORE_GAP..=PAVE_ORE_GAP)
+                    .any(|dx| map.get(x + dx, y + dy).is_some_and(|t| t.ore > 0))
+            });
+            if distance_sq((x, y), centre) <= radius * radius
+                && sandy
+                && map.slope(x, y) == Some(0)
+                && !near_ore
+            {
+                map.set_terrain(x, y, Terrain::Rock);
+            }
+        }
+    }
 }
 
 /// Gives every player a base on its own side of the map centre ([`place_base`]): a
@@ -192,9 +288,9 @@ const BASE_TRIES: usize = 24;
 /// to give every base ore of its own.
 const MAX_BASE_TRIES: usize = 240;
 
-/// [`room`] counts up to this many of each building the yard makes: two covers the AI's build
-/// order, which builds no kind more than twice.
-const ROOM_COPIES: usize = 2;
+/// [`room`] counts up to this many of each building the yard makes: a proper base, room for
+/// the AI's build order (no kind more than twice) and as much again for the player.
+const ROOM_COPIES: usize = 4;
 
 /// Places `owner`'s yard (`kind`) and refinery (`refinery`, if the rules have one) near `home`
 /// where its own ore is close by path.
@@ -209,7 +305,8 @@ const ROOM_COPIES: usize = 2;
 /// region richest in ore once both stand ([`reaches_ore`]), since buildings can wall in the
 /// ground a site was scored from. Of those, one with room for one of each building the yard
 /// makes ([`room`]) wins, then one where every base's nearest ore field is its own
-/// ([`without_own_ore`]), then the one with the most room to build on, then
+/// ([`without_own_ore`]), then the one with the most room to build on (up to a proper base,
+/// [`full_room`]; [`pave_cramped_bases`] makes room where no site has it), then
 /// the lowest drive to own ore from the refinery (the yard's site may touch ground near ore
 /// that the refinery cannot stand on) plus the same distance cost, then the better-scored
 /// site. Until a trial has both that room and ore of its own for every base, trials go on past
@@ -257,12 +354,10 @@ fn place_base(
                 place_refinery(world, owner, refinery, site, own_ore).is_some()
             })
     };
-    // How many kinds of building the yard makes: room for one of each is enough to grow.
-    let kinds = (world.rules().made_at(kind).iter())
-        .filter(|item| matches!(item, Item::Building(_)))
-        .count();
-    // The best trial base so far, by (room for one of each, own ore, most room, lowest score,
-    // earliest try).
+    // Room for one of each building: enough to grow (a proper base is more, see `room`).
+    let some = full_room(world, kind) / ROOM_COPIES;
+    // The best trial base so far, by (room for one of each, own ore, most room up to a proper
+    // base, lowest score, earliest try).
     type Rank = (bool, bool, std::cmp::Reverse<usize>, u32, usize);
     let mut best: Option<(Rank, World, (i32, i32))> = None;
     let (mut counted, mut tries) = (0, 0);
@@ -270,8 +365,8 @@ fn place_base(
     // its own, made only once the first trials are done.
     let mut guess: Option<OwnOreGuess> = None;
     for (attempt, &(_, rank)) in scored.iter().enumerate() {
-        let good_found =
-            (best.as_ref()).is_some_and(|((cramped, short, ..), ..)| !cramped && !short);
+        let good_found = (best.as_ref())
+            .is_some_and(|((_, short, std::cmp::Reverse(room), ..), ..)| !short && *room >= some);
         if (counted >= BASE_TRIES && good_found) || tries >= MAX_BASE_TRIES {
             break;
         }
@@ -294,7 +389,7 @@ fn place_base(
             continue;
         }
         let room = room(&trial, owner, kind, centre_of(site));
-        if counted >= BASE_TRIES && room < kinds {
+        if counted >= BASE_TRIES && room < some {
             continue;
         }
         counted += 1;
@@ -310,7 +405,7 @@ fn place_base(
         };
         let away = distance_sq(centre_of(site), centre_of(nearest));
         let key = (
-            room < kinds,
+            room < some,
             short,
             std::cmp::Reverse(room),
             drive + STEP_COST * away.isqrt().unsigned_abs(),
@@ -334,29 +429,42 @@ fn place_base(
 }
 
 /// How many buildings `owner`, with its yard (`yard`) centred on `home`, can put up where the AI
-/// would ([`Ai::find_site`]), on a copy of `world`: one of each building the yard makes in
-/// turn, round after round, until one does not fit or [`ROOM_COPIES`] rounds are done. Some
-/// generated starts sit on a rock patch with room for the yard and refinery but little else,
-/// where a base never grows.
+/// would ([`Ai::find_site`]) with a free tile all round each, on a copy of `world`: one of each
+/// building the yard makes (walls aside, which go up side by side) in turn, round after round,
+/// until one does not fit or [`ROOM_COPIES`] rounds are done. Some generated starts sit on a
+/// rock patch with room for the yard and refinery but little else, where a base never grows.
 fn room(world: &World, owner: PlayerId, yard: BuildingKind, home: (i32, i32)) -> usize {
     let mut trial = world.clone();
     let ai = Ai::new(owner, AiConfig::default());
-    let kinds: Vec<BuildingKind> = trial
-        .rules()
-        .made_at(yard)
-        .into_iter()
+    let kinds = room_kinds(&trial, yard);
+    let rounds = core::iter::repeat_n(&kinds, ROOM_COPIES).flatten();
+    rounds
+        .take_while(|&&kind| {
+            ai.find_site(&trial, kind, home).is_some_and(|site| {
+                let size = footprint(&trial, kind).expect("a building type");
+                let lane =
+                    ring(trial.map(), site, size).all(|(x, y)| !trial.map().is_blocked(x, y));
+                lane && trial.spawn_building(owner, kind, site).is_ok()
+            })
+        })
+        .count()
+}
+
+/// The buildings [`room`] fits: those the yard (`yard`) makes, walls aside.
+fn room_kinds(world: &World, yard: BuildingKind) -> Vec<BuildingKind> {
+    let rules = world.rules();
+    (rules.made_at(yard).into_iter())
         .filter_map(|item| match item {
             Item::Building(kind) => Some(kind),
             Item::Unit(_) => None,
         })
-        .collect();
-    let rounds = core::iter::repeat_n(&kinds, ROOM_COPIES).flatten();
-    rounds
-        .take_while(|&&kind| {
-            ai.find_site(&trial, kind, home)
-                .is_some_and(|site| trial.spawn_building(owner, kind, site).is_ok())
-        })
-        .count()
+        .filter(|&kind| rules.building(kind).is_some_and(|t| !t.wall))
+        .collect()
+}
+
+/// [`room`] for a base with room enough: [`ROOM_COPIES`] of each building.
+fn full_room(world: &World, yard: BuildingKind) -> usize {
+    ROOM_COPIES * room_kinds(world, yard).len()
 }
 
 /// Whether every player's last building, `owner`'s included, touches the walkable region that
@@ -754,7 +862,6 @@ pub fn new_map(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use game_core::{Map, Terrain};
 
     pub(crate) fn rules() -> Rules {
         game_data::load_shipped_rules().expect("shipped data loads")
@@ -869,38 +976,58 @@ mod tests {
     #[test]
     fn every_base_has_room_to_grow() {
         // M3-14: seeds 1 and 2 used to put a base on a rock patch with room for nothing past
-        // the yard and refinery, and its AI sat on its credits all game. (Seed 0's player 1
-        // has room for three, the most within its reach; its AI fits its whole build order.)
-        for seed in 0..24 {
-            // The bases alone: the starting units stand around the yards and leave later.
-            let started = start(seed, rules());
-            let map = mapgen::generate(&MapGenParams {
-                seed,
-                ..MapGenParams::default()
-            });
-            let mut world = World::new(rules(), map, seed);
-            for b in started.buildings() {
-                world.spawn_building(b.owner, b.kind, b.origin).unwrap();
+        // the yard and refinery, and its AI sat on its credits all game.
+        // M3-21: room for one of each was too little to play with; 5 of 40 starts had room
+        // for no more than 2 to 4 of a kind, seed 0 (the map the game opens with) for 4.
+        let mut seeds: Vec<u64> = (0..24).collect();
+        seeds.extend(std::iter::successors(Some(next_seed(0)), |&s| Some(next_seed(s))).take(24));
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let rules = rules();
+        let failures = std::sync::Mutex::new(Vec::new());
+        std::thread::scope(|scope| {
+            for chunk in seeds.chunks(seeds.len().div_ceil(threads)) {
+                let (rules, failures) = (&rules, &failures);
+                scope.spawn(move || {
+                    for &seed in chunk {
+                        let clock = std::time::Instant::now();
+                        let started = start(seed, rules.clone());
+                        let took = clock.elapsed();
+                        for (player, room, full) in bases_room(&started, seed) {
+                            println!("seed {seed:#x}, player {player}: room {room}/{full}, setup {took:?}");
+                            if room < full {
+                                failures.lock().unwrap().push(format!(
+                                    "seed {seed:#x}, player {player}: room for {room} of {full}"
+                                ));
+                            }
+                        }
+                    }
+                });
             }
-            for player in 0..PLAYERS {
+        });
+        let failures = failures.into_inner().unwrap();
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    /// Per player of `started`: [`room`] around its yard with the bases alone (the starting
+    /// units stand around the yards and leave later), and [`full_room`].
+    fn bases_room(started: &World, seed: u64) -> Vec<(u8, usize, usize)> {
+        // The map as set up (paved, perhaps), without the buildings.
+        let mut world = World::new(started.rules().clone(), world_map_bare(started), seed);
+        for b in started.buildings() {
+            world.spawn_building(b.owner, b.kind, b.origin).unwrap();
+        }
+        (0..PLAYERS)
+            .map(|player| {
                 let owner = PlayerId(player);
                 let yard = world.buildings().iter().find(|b| b.owner == owner).unwrap();
                 let home = (
                     yard.origin.0 + yard.size.0 / 2,
                     yard.origin.1 + yard.size.1 / 2,
                 );
-                // At least one of each building the yard makes.
-                let kinds = (world.rules().made_at(yard.kind).iter())
-                    .filter(|item| matches!(item, Item::Building(_)))
-                    .count();
-                let room = room(&world, owner, yard.kind, home);
-                assert!(
-                    room >= kinds,
-                    "seed {seed}, player {player}: room for {room} at {:?}",
-                    yard.origin
-                );
-            }
-        }
+                let full = full_room(&world, yard.kind);
+                (player, room(&world, owner, yard.kind, home), full)
+            })
+            .collect()
     }
 
     #[test]
