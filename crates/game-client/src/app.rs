@@ -19,7 +19,7 @@ use crate::display;
 use crate::groups::GroupsPlugin;
 use crate::hud::HudPlugin;
 use crate::hud::pings::ScreenPing;
-use crate::models::ModelsPlugin;
+use crate::models::{ModelRecipes, ModelsPlugin};
 use crate::orders::{OrdersPlugin, ScreenOrders};
 use crate::perf::PerfOverlayPlugin;
 use crate::picking::{PickingPlugin, ScreenPick};
@@ -46,7 +46,12 @@ const SKY: Color = Color::srgb(0.72, 0.62, 0.50);
 ///
 /// # Panics
 /// If `--ghost` names a building type `rules` lack (`main` checks that first).
-pub fn build(mode: Mode, rules: game_core::Rules, ai: &game_core::AiConfig) -> Result<App, String> {
+pub fn build(
+    mode: Mode,
+    rules: game_core::Rules,
+    ai: &game_core::AiConfig,
+    recipes: ModelRecipes,
+) -> Result<App, String> {
     let mut app = App::new();
     let view = match mode {
         Mode::Play { fullscreen, view } => {
@@ -119,7 +124,9 @@ pub fn build(mode: Mode, rules: game_core::Rules, ai: &game_core::AiConfig) -> R
             to: view.ghost_to,
         });
     }
-    let roster = Roster::new(&rules);
+    let roster = Roster::new(&rules, &recipes);
+    // Before the models plugin, which otherwise loads the shipped recipes itself.
+    app.insert_resource(recipes);
     let mut world = scenario::start(START_SEED, rules);
     let mut placed = Vec::new();
     for (name, origin) in &view.place {

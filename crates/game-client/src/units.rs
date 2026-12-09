@@ -177,7 +177,7 @@ mod tests {
     use game_core::{FxVec, Map, PlayerId};
 
     use super::*;
-    use crate::models::{Model, ModelKind, ModelsPlugin, TeamColor};
+    use crate::models::{Model, ModelRecipes, ModelsPlugin, TeamColor};
 
     fn close(a: f32, b: f32) -> bool {
         (a - b).abs() < 1e-4
@@ -277,12 +277,17 @@ mod tests {
     }
 
     fn app(world: World, roster: Roster) -> App {
+        app_with(world, roster, ModelRecipes::load_shipped().unwrap())
+    }
+
+    fn app_with(world: World, roster: Roster, recipes: ModelRecipes) -> App {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .add_plugins(AssetPlugin::default())
             .init_asset::<Mesh>()
             .init_asset::<StandardMaterial>()
             .init_asset::<crate::fog::FoggedMaterial>()
+            .insert_resource(recipes)
             .add_plugins((ModelsPlugin, UnitsPlugin))
             .insert_resource(Sim::new(world, 0))
             .insert_resource(roster);
@@ -303,9 +308,50 @@ mod tests {
     }
 
     #[test]
+    fn a_unit_type_added_in_data_shows_with_its_own_model() {
+        // X-01: a new unit needs an entry in units.ron and a recipe in models.ron, no code.
+        let dir = game_data::find_data_dir().unwrap();
+        let read = |name| std::fs::read_to_string(dir.join(name)).unwrap();
+        let units = read(game_data::UNITS_FILE).replacen(
+            "    units: [",
+            r#"    units: [
+        (name: "scout", speed: "4", health: 80, armour: "heavy", sight: 9),"#,
+            1,
+        );
+        let rules = game_data::rules_from_str(
+            &units,
+            &read(game_data::BUILDINGS_FILE),
+            &read(game_data::WEAPONS_FILE),
+        )
+        .expect("rules with a scout");
+        let models = read(crate::models::recipe::MODELS_FILE).replacen(
+            "    models: [",
+            r#"    models: [
+        (name: "scout", ring: 0.4, parts: [(name: Body, shapes: [
+            (form: Box(size: (0.4, 0.2, 0.6)), at: (0.0, 0.1, 0.0), paint: "team"),
+        ])]),"#,
+            1,
+        );
+        let recipes = ModelRecipes::parse(&models).expect("recipes with a scout");
+        let roster = Roster::new(&rules, &recipes);
+        let scout = rules.unit_kind("scout").unwrap();
+        let tank = rules.unit_kind("tank").unwrap();
+        let mut world = World::new(rules, Map::new(8, 8), 0);
+        world.spawn_unit(PlayerId(0), scout, FxVec::tile_center(2, 3));
+        world.spawn_unit(PlayerId(0), tank, FxVec::tile_center(5, 5));
+        let mut app = app_with(world, roster.clone(), recipes);
+        let shown = views(&mut app);
+        assert_eq!(shown[0].1.kind, roster.model(scout));
+        assert_ne!(roster.model(scout), roster.model(tank));
+        assert_eq!(shown[0].1.ring, 0.4);
+        assert_eq!(shown[1].1.ring, 0.62);
+    }
+
+    #[test]
     fn one_model_per_unit_with_its_look_rebuilt_for_a_new_world() {
         let rules = game_data::load_shipped_rules().expect("shipped data");
-        let roster = Roster::new(&rules);
+        let recipes = ModelRecipes::load_shipped().unwrap();
+        let roster = Roster::new(&rules, &recipes);
         let (tank, harvester) = (
             rules.unit_kind("tank").unwrap(),
             rules.unit_kind("harvester").unwrap(),
@@ -313,13 +359,14 @@ mod tests {
         let mut world = World::new(rules.clone(), Map::new(8, 8), 0);
         let a = world.spawn_unit(PlayerId(0), tank, FxVec::tile_center(2, 3));
         world.spawn_unit(PlayerId(1), harvester, FxVec::tile_center(5, 5));
-        let mut app = app(world, roster);
+        let mut app = app(world, roster.clone());
         let shown = views(&mut app);
         assert_eq!(shown.len(), 2);
         assert_eq!(shown[0].0.id, a);
-        assert_eq!(shown[0].1.kind, ModelKind::Tank);
+        assert_eq!(shown[0].1.kind, roster.model(tank));
         assert_eq!(shown[0].1.team, TeamColor::Blue);
-        assert_eq!(shown[1].1.kind, ModelKind::Harvester);
+        assert_eq!(shown[1].1.kind, roster.model(harvester));
+        assert_ne!(roster.model(tank), roster.model(harvester));
         assert_eq!(shown[1].1.team, TeamColor::Red);
         assert!(close(shown[0].2.translation.x, 2.5) && close(shown[0].2.translation.z, 3.5));
 

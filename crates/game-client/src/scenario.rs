@@ -16,7 +16,7 @@ use game_core::{
     Terrain, UnitKind, World,
 };
 
-use crate::models::{ModelKind, TeamColor};
+use crate::models::{ModelKind, ModelRecipes, TeamColor};
 use crate::sim::{PendingCommands, Sim};
 
 /// Key that starts over on a new random map.
@@ -53,26 +53,29 @@ pub struct Roster {
 }
 
 impl Roster {
-    /// The model for unit kinds the client has none for.
-    pub const DEFAULT_MODEL: ModelKind = ModelKind::Tank;
+    /// The model for unit kinds the client has none for: the first recipe's.
+    pub const DEFAULT_MODEL: ModelKind = ModelKind(0);
 
-    /// Models for the unit types in `rules`, matched by name.
-    pub fn new(rules: &Rules) -> Roster {
+    /// Models for the unit types in `rules`, matched by name to the `recipes`.
+    pub fn new(rules: &Rules, recipes: &ModelRecipes) -> Roster {
         let models = rules
             .units
             .iter()
             .map(|unit| {
-                ModelKind::ALL
-                    .into_iter()
-                    .find(|kind| kind.name() == unit.name)
-                    .unwrap_or_else(|| {
-                        warn!(
-                            "no model for unit type `{}`, drawn as {:?}",
-                            unit.name,
+                (recipes.recipes().iter())
+                    .position(|recipe| recipe.name == unit.name)
+                    .and_then(|i| u16::try_from(i).ok())
+                    .map_or_else(
+                        || {
+                            warn!(
+                                "no model for unit type `{}`, drawn as `{}`",
+                                unit.name,
+                                recipes.recipes()[0].name
+                            );
                             Self::DEFAULT_MODEL
-                        );
-                        Self::DEFAULT_MODEL
-                    })
+                        },
+                        ModelKind,
+                    )
             })
             .collect();
         Roster { models }
@@ -1111,11 +1114,20 @@ mod tests {
     #[test]
     fn the_roster_maps_unit_types_to_models() {
         let rules = rules();
-        let roster = Roster::new(&rules);
+        let recipes = ModelRecipes::load_shipped().unwrap();
+        let roster = Roster::new(&rules, &recipes);
+        let index = |name: &str| {
+            let i = recipes
+                .recipes()
+                .iter()
+                .position(|r| r.name == name)
+                .unwrap();
+            ModelKind(u16::try_from(i).unwrap())
+        };
         let tank = rules.unit_kind("tank").unwrap();
         let harvester = rules.unit_kind("harvester").unwrap();
-        assert_eq!(roster.model(tank), ModelKind::Tank);
-        assert_eq!(roster.model(harvester), ModelKind::Harvester);
+        assert_eq!(roster.model(tank), index("tank"));
+        assert_eq!(roster.model(harvester), index("harvester"));
         assert_eq!(roster.model(UnitKind(999)), Roster::DEFAULT_MODEL);
         assert_eq!(Roster::team(PlayerId(0)), TeamColor::Blue);
         assert_eq!(Roster::team(PlayerId(1)), TeamColor::Red);

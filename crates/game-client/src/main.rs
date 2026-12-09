@@ -96,7 +96,14 @@ fn main() -> ExitCode {
             return ExitCode::from(EXIT_DATA);
         }
     };
-    let mut app = match app::build(mode, rules, &ai) {
+    let recipes = match models::ModelRecipes::load_shipped() {
+        Ok(recipes) => recipes,
+        Err(err) => {
+            eprintln!("error: cannot load the game data: {err}");
+            return ExitCode::from(EXIT_DATA);
+        }
+    };
+    let mut app = match app::build(mode, rules, &ai, recipes) {
         Ok(app) => app,
         Err(err) => {
             eprintln!("error: {err}");

@@ -197,11 +197,18 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   (frame-rate independent); pitch follows distance; zoom keeps the point under the cursor; clamped to the map;
   the focus follows an area-averaged, eased terrain height. `mod.rs` holds the Bevy side: `MapView` component,
   `spawn`, `control` (input → target) and `apply` (ease, sample terrain via `sim::ground_steps`, write `Transform`).
-- `models/`: `ModelsPlugin`, low-poly models made in code. `kit.rs` builds meshes from primitives (flat or soft
-  normals, linear vertex colours, a faction-colour slot as a separate mesh); `designs.rs` holds a `Blueprint` (named
-  parts with mounts and meshes) per `ModelKind`; `structures.rs` the building models (parts `Foundation`, `Body`, `Scaffold`, and `Turret` for the gun turret, which goes on last while it is built; `spawn_building`, `construction_pose`, `set_construction`); `mod.rs` turns blueprints into a `ModelLibrary` of shared meshes and
-  per-faction materials, `spawn_model` builds the entity hierarchy, `aim_turrets` applies `TurretYaw`. A glTF loader
-  can later fill the same blueprints.
+- `models/`: `ModelsPlugin`, low-poly models. `kit.rs` builds meshes from primitives (flat or soft normals, linear
+  vertex colours, a faction-colour slot as a separate mesh; any affine placement via `Frame`, so mirrors are exact).
+  `recipe.rs` (X-01) loads the unit models from `assets/data/models.ron` (client-only data, plain floats; the file
+  documents its fields): a palette (`Rgb` or `Team(shade)`), shared pieces, and per unit type (matched by name) a
+  selection ring radius, parts (`Body` first) made of kit shapes with `mirror` and `copies`, named mount points,
+  and extras (shapes on a mount, shown only when asked for: later upgrades). `ModelRecipes` checks the file at
+  load (unknown colours, pieces or mounts, bad sizes, unknown fields) and builds a `Blueprint` per recipe;
+  `ModelKind` is a recipe's index. `structures.rs` the building models, still in code (parts `Foundation`, `Body`,
+  `Scaffold`, and `Turret` for the gun turret, which goes on last while it is built; `spawn_building`,
+  `construction_pose`, `set_construction`). `mod.rs` turns blueprints into a `ModelLibrary` of shared meshes and
+  per-faction materials; `spawn_model` (`spawn_model_with` for extras) builds the entity hierarchy, extras as extra
+  meshes under their part; `aim_turrets` applies `TurretYaw`. A glTF loader can later fill the same blueprints.
 - `picking/`: `PickingPlugin`. `ray.rs` is pure maths (glam only, tested): `Eye` (screen point ↔ ray), `Ground` (ray
   vs the sim height field: clip to the map box, march, bisect), unit boxes, `nearest_unit`, `box_select`. `mod.rs`:
   `Picker` system param (`pick`, `box_select`), the `Pointer` resource updated each frame after `camera::apply` (in

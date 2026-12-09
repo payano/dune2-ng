@@ -1,0 +1,185 @@
+// Unit models, built from simple shapes. Loaded by the client only (`game-client`'s
+// `models::recipe`); the simulation never sees them. Buildings are still made in code.
+//
+// Models face -Z with +Y up; one unit is one tile; a model's origin is the ground point under
+// its centre. Numbers here are plain floats (only drawing uses them).
+//
+//   colours: named colours for `paint`: Rgb(r, g, b) is a fixed colour (sRGB, 0 to 1),
+//            Team(shade) the owner's team colour darkened by `shade` (1.0 = the colour itself).
+//            Team colour should cover the large surfaces seen from above, so a unit still
+//            reads as its team when it is a few pixels across.
+//   pieces:  named groups of shapes, placed as one with `form: Piece("name")` (a piece cannot
+//            hold pieces). For parts several models share.
+//   models:  one per unit type, matched by `name` to `units.ron`. A unit type without a model
+//            is drawn with the first one.
+//     name:   the unit type.
+//     ring:   radius of the selection ring under the unit, in tiles.
+//     parts:  the model's parts, `Body` first. Known parts: Body (the hull; moves with the
+//             unit), Turret (turns toward the unit's aim about its own vertical axis).
+//       name:   the part.
+//       at:     where the part's origin sits in the model (the turret's pivot). Default (0, 0, 0).
+//       mounts: named points in the part's frame where extras attach. Put a mount on the
+//               centre line (x = 0) when its extra is mirrored.
+//       shapes: the part's shapes, in its frame.
+//     extras: shapes shown only when asked for (later: upgrades and levels), each list placed
+//             relative to a mount point.
+//       name, mount, shapes.
+//
+//   A shape:
+//     form:    Box(size: (x, y, z), bevel: 0.02)   box of full extent `size` centred on `at`,
+//                                                  edges chamfered by `bevel` (default 0)
+//              Wedge(size: (x, y, z), low: 0.05)   box whose top slopes from full height at
+//                                                  -Z down to `low` at +Z
+//              Prism(sides: 6, bottom: 0.2, top: 0.16, height: 0.1)
+//                                                  prism or frustum along +Y from `at` up
+//              Cylinder(segments: 8, radius: 0.05, height: 0.2)
+//                                                  round prism along +Y from `at` up
+//              Piece("name")                       a group from `pieces`
+//     at:      position (default (0, 0, 0)).
+//     rot:     rotation in degrees about X, then Y, then Z (default none). (-90, 0, 0) points
+//              +Y forward (-Z), for guns; (0, 0, -90) points it right (+X), for wheels.
+//     scale:   (x, y, z), default (1, 1, 1).
+//     paint:   a colour name (not for pieces).
+//     shading: Flat or Soft (normals smoothed over shallow edges). Default Soft for cylinders,
+//              Flat for the rest.
+//     mirror:  true also adds the shape mirrored left to right (across x = 0 of its frame).
+//     copies:  more positions for the same shape, each mirrored too if `mirror` is set.
+(
+    colours: {
+        "body": Rgb(0.66, 0.65, 0.60),
+        "body_dark": Rgb(0.36, 0.36, 0.35),
+        "rubber": Rgb(0.13, 0.12, 0.12),
+        "glass": Rgb(0.10, 0.16, 0.22),
+        "hazard": Rgb(0.88, 0.68, 0.12),
+        "team": Team(1.0),
+        // Darker team colour for trim next to the full team colour.
+        "team_dark": Team(0.62),
+    },
+    pieces: {},
+    models: [
+        // A light battle tank: tracked body with wide team-coloured guards and a hexagonal
+        // turret.
+        (
+            name: "tank",
+            ring: 0.62,
+            parts: [
+                (
+                    name: Body,
+                    mounts: { "hull": (0.0, 0.13, 0.05) },
+                    shapes: [
+                        // Tracks, with their road wheels showing as hubs on the outside.
+                        (form: Box(size: (0.15, 0.17, 0.92), bevel: 0.06), at: (0.24, 0.085, 0.0),
+                            paint: "rubber", shading: Soft, mirror: true),
+                        (form: Cylinder(segments: 8, radius: 0.055, height: 0.02),
+                            at: (0.31, 0.085, -0.27), rot: (0, 0, -90), paint: "body_dark", mirror: true,
+                            copies: [(0.31, 0.085, -0.09), (0.31, 0.085, 0.09), (0.31, 0.085, 0.27)]),
+                        // Track guards: the widest team-coloured surface, slanting down at the front.
+                        (form: Box(size: (0.19, 0.05, 0.84), bevel: 0.015), at: (0.25, 0.185, 0.05),
+                            paint: "team", mirror: true),
+                        (form: Wedge(size: (0.19, 0.05, 0.12), low: 0.015), at: (0.25, 0.185, -0.43),
+                            rot: (0, 180, 0), paint: "team", mirror: true),
+                        // Hull between the tracks, with a sloped glacis plate at the front.
+                        (form: Box(size: (0.32, 0.15, 0.68), bevel: 0.025), at: (0.0, 0.2, 0.06), paint: "body"),
+                        (form: Wedge(size: (0.32, 0.15, 0.12), low: 0.05), at: (0.0, 0.2, -0.34),
+                            rot: (0, 180, 0), paint: "body"),
+                        // Engine deck at the back: dark grille and two exhausts.
+                        (form: Box(size: (0.24, 0.012, 0.14)), at: (0.0, 0.28, 0.32), paint: "body_dark"),
+                        (form: Cylinder(segments: 6, radius: 0.025, height: 0.05), at: (0.1, 0.2, 0.4),
+                            rot: (90, 0, 0), paint: "rubber", mirror: true),
+                    ],
+                ),
+                (
+                    name: Turret,
+                    at: (0.0, 0.27, 0.06),
+                    mounts: { "turret_roof": (0.0, 0.11, 0.0) },
+                    shapes: [
+                        // Hexagonal turret, stretched front to back, with a darker skirt.
+                        (form: Prism(sides: 6, bottom: 0.2, top: 0.16, height: 0.11),
+                            scale: (1.0, 1.0, 1.3), paint: "team"),
+                        (form: Prism(sides: 6, bottom: 0.17, top: 0.2, height: 0.025),
+                            at: (0.0, -0.025, 0.0), scale: (1.0, 1.0, 1.3), paint: "team_dark"),
+                        // Commander's hatch and a sensor mast.
+                        (form: Cylinder(segments: 10, radius: 0.045, height: 0.025), at: (0.06, 0.11, 0.07),
+                            paint: "body_dark"),
+                        (form: Box(size: (0.015, 0.09, 0.015)), at: (-0.08, 0.15, 0.12), paint: "rubber"),
+                        // Mantlet and gun: a long barrel with a fume extractor and a muzzle sleeve.
+                        (form: Box(size: (0.12, 0.08, 0.08), bevel: 0.02), at: (0.0, 0.055, -0.24),
+                            paint: "body_dark", shading: Soft),
+                        (form: Cylinder(segments: 8, radius: 0.024, height: 0.46), at: (0.0, 0.055, -0.26),
+                            rot: (-90, 0, 0), paint: "body_dark"),
+                        (form: Cylinder(segments: 8, radius: 0.036, height: 0.09), at: (0.0, 0.055, -0.4),
+                            rot: (-90, 0, 0), paint: "body_dark"),
+                        (form: Cylinder(segments: 8, radius: 0.032, height: 0.06), at: (0.0, 0.055, -0.68),
+                            rot: (-90, 0, 0), paint: "rubber"),
+                    ],
+                ),
+            ],
+            extras: [
+                // Side skirts over the tracks: an example of an added part (nothing asks for it
+                // yet).
+                (
+                    name: "skirts",
+                    mount: "hull",
+                    shapes: [
+                        (form: Box(size: (0.025, 0.1, 0.7), bevel: 0.008), at: (0.355, 0.0, 0.0),
+                            paint: "team_dark", mirror: true),
+                    ],
+                ),
+            ],
+        ),
+        // An ore harvester on six big wheels: intake drum in front, cab, and a round cargo
+        // tank in team colour along its back.
+        (
+            name: "harvester",
+            ring: 0.78,
+            parts: [
+                (
+                    name: Body,
+                    shapes: [
+                        // Wheels (soft tyres, flat hubs).
+                        (form: Cylinder(segments: 12, radius: 0.15, height: 0.14), at: (0.3, 0.15, -0.36),
+                            rot: (0, 0, -90), paint: "rubber", mirror: true,
+                            copies: [(0.3, 0.15, 0.06), (0.3, 0.15, 0.4)]),
+                        (form: Prism(sides: 6, bottom: 0.07, top: 0.06, height: 0.04), at: (0.42, 0.15, -0.36),
+                            rot: (0, 0, -90), paint: "body_dark", mirror: true,
+                            copies: [(0.42, 0.15, 0.06), (0.42, 0.15, 0.4)]),
+                        // Mudguards along the wheels.
+                        (form: Box(size: (0.19, 0.04, 1.02), bevel: 0.015), at: (0.37, 0.32, 0.02),
+                            paint: "team_dark", mirror: true),
+                        // Chassis.
+                        (form: Box(size: (0.56, 0.14, 1.1), bevel: 0.03), at: (0.0, 0.24, 0.02), paint: "body_dark"),
+                        // Cargo tank: a big horizontal cylinder with a domed end and dark bands.
+                        (form: Cylinder(segments: 14, radius: 0.26, height: 0.66), at: (0.0, 0.5, -0.12),
+                            rot: (90, 0, 0), paint: "team"),
+                        (form: Prism(sides: 14, bottom: 0.26, top: 0.12, height: 0.08), at: (0.0, 0.5, 0.54),
+                            rot: (90, 0, 0), paint: "team", shading: Soft),
+                        (form: Cylinder(segments: 14, radius: 0.268, height: 0.035), at: (0.0, 0.5, -0.08),
+                            rot: (90, 0, 0), paint: "body_dark", copies: [(0.0, 0.5, 0.18)]),
+                        // Saddles under the tank and a hatch on top.
+                        (form: Box(size: (0.4, 0.06, 0.06)), at: (0.0, 0.33, -0.02), paint: "body_dark",
+                            copies: [(0.0, 0.33, 0.42)]),
+                        (form: Cylinder(segments: 10, radius: 0.07, height: 0.04), at: (0.0, 0.74, 0.2),
+                            paint: "body_dark"),
+                        // Cab at the front with a wide window band and a team-coloured roof.
+                        (form: Box(size: (0.56, 0.26, 0.26), bevel: 0.035), at: (0.0, 0.44, -0.33), paint: "body"),
+                        (form: Box(size: (0.58, 0.04, 0.3), bevel: 0.015), at: (0.0, 0.585, -0.33), paint: "team"),
+                        (form: Box(size: (0.48, 0.08, 0.01)), at: (0.0, 0.48, -0.462), paint: "glass"),
+                        (form: Box(size: (0.01, 0.08, 0.16)), at: (0.295, 0.48, -0.36), paint: "glass",
+                            mirror: true),
+                        // Intake: a housing sloping down to a striped drum across the front.
+                        (form: Wedge(size: (0.8, 0.12, 0.14), low: 0.04), at: (0.0, 0.26, -0.55),
+                            paint: "body_dark"),
+                        (form: Cylinder(segments: 10, radius: 0.09, height: 0.82), at: (-0.41, 0.12, -0.6),
+                            rot: (0, 0, -90), paint: "hazard"),
+                        (form: Cylinder(segments: 10, radius: 0.094, height: 0.04), at: (-0.32, 0.12, -0.6),
+                            rot: (0, 0, -90), paint: "rubber",
+                            copies: [(-0.12, 0.12, -0.6), (0.08, 0.12, -0.6), (0.28, 0.12, -0.6)]),
+                        // Exhaust stacks behind the cab.
+                        (form: Cylinder(segments: 6, radius: 0.025, height: 0.3), at: (0.2, 0.5, -0.17),
+                            paint: "rubber", mirror: true),
+                    ],
+                ),
+            ],
+        ),
+    ],
+)

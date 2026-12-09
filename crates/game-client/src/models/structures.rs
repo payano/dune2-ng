@@ -98,6 +98,7 @@ pub fn blueprint(name: &str, width: i32, height: i32) -> Blueprint {
         .into_iter()
         .chain(turret)
         .collect(),
+        extras: Vec::new(),
     }
 }
 

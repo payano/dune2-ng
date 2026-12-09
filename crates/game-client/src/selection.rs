@@ -26,7 +26,7 @@ use bevy::prelude::*;
 use game_core::{Command, Order, UnitId, World};
 
 use crate::build_panel::is_choosing_rally;
-use crate::models::{Model, ModelKind};
+use crate::models::Model;
 use crate::picking::{Picker, Pointer};
 use crate::placement::is_placing;
 use crate::scenario::LOCAL_PLAYER;
@@ -397,14 +397,6 @@ struct RingAssets {
 #[derive(Component)]
 struct SelectionRing(UnitId);
 
-/// Ring radius for each model, in tiles.
-fn ring_radius(kind: ModelKind) -> f32 {
-    match kind {
-        ModelKind::Tank => 0.62,
-        ModelKind::Harvester => 0.78,
-    }
-}
-
 fn spawn_ring_assets(
     mut commands: Commands,
     meshes: Option<ResMut<Assets<Mesh>>>,
@@ -460,7 +452,7 @@ fn draw_rings(
                 SelectionRing(view.id),
                 Mesh3d(assets.mesh.clone()),
                 MeshMaterial3d(assets.material.clone()),
-                ring_transform(transform, ring_radius(model.kind)),
+                ring_transform(transform, model.ring),
                 NotShadowCaster,
             ));
         }
@@ -469,10 +461,8 @@ fn draw_rings(
         return;
     }
     // Follow the units (sorted for lookup by id).
-    let mut placed: Vec<(UnitId, Transform, f32)> = views
-        .iter()
-        .map(|(v, m, t)| (v.id, *t, ring_radius(m.kind)))
-        .collect();
+    let mut placed: Vec<(UnitId, Transform, f32)> =
+        views.iter().map(|(v, m, t)| (v.id, *t, m.ring)).collect();
     placed.sort_unstable_by_key(|p| p.0);
     for (_, ring, mut transform) in &mut rings {
         if let Ok(i) = placed.binary_search_by_key(&ring.0, |p| p.0) {

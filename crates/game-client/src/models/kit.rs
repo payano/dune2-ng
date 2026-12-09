@@ -16,11 +16,30 @@
 //! Vertex colours are linear: palette colours are written in sRGB and converted here.
 
 use bevy::asset::RenderAssetUsages;
+use bevy::math::Affine3A;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
 /// Faces meeting at a smaller angle than this are smoothed by [`Shading::Soft`].
 pub const SOFT_CREASE_DEGREES: f32 = 60.0;
+
+/// Where a primitive goes: a [`Transform`], or any affine map (with mirroring or shear, which
+/// a `Transform` cannot always hold exactly).
+pub trait Frame {
+    fn affine(self) -> Affine3A;
+}
+
+impl Frame for Transform {
+    fn affine(self) -> Affine3A {
+        self.compute_affine()
+    }
+}
+
+impl Frame for Affine3A {
+    fn affine(self) -> Affine3A {
+        self
+    }
+}
 
 /// How a primitive is shaded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,13 +189,13 @@ impl MeshBuilder {
 
     /// Adds faces given in the primitive's local frame, wound counter-clockwise seen from
     /// outside. Degenerate faces are dropped.
-    fn add(&mut self, t: Transform, faces: Vec<Vec<Vec3>>, paint: Paint, shading: Shading) {
+    fn add(&mut self, t: Affine3A, faces: Vec<Vec<Vec3>>, paint: Paint, shading: Shading) {
         // A mirroring transform turns the winding inside out.
-        let flip = t.scale.x * t.scale.y * t.scale.z < 0.0;
+        let flip = t.matrix3.determinant() < 0.0;
         let faces: Vec<Vec<Vec3>> = faces
             .into_iter()
             .map(|face| {
-                let mut face: Vec<Vec3> = face.into_iter().map(|p| t.transform_point(p)).collect();
+                let mut face: Vec<Vec3> = face.into_iter().map(|p| t.transform_point3(p)).collect();
                 // Corners that coincide (a wedge without a low end) would make empty triangles.
                 face.dedup_by(|a, b| a.distance_squared(*b) < 1e-12);
                 if face.len() > 1 && face[0].distance_squared(face[face.len() - 1]) < 1e-12 {
@@ -197,7 +216,7 @@ impl MeshBuilder {
     }
 
     /// A box of full extent `size`, centred on the transform's origin.
-    pub fn cuboid(&mut self, t: Transform, size: Vec3, paint: Paint) {
+    pub fn cuboid(&mut self, t: impl Frame, size: Vec3, paint: Paint) {
         self.bevel_box(t, size, 0.0, paint, Shading::Flat);
     }
 
@@ -205,13 +224,13 @@ impl MeshBuilder {
     /// half the smallest side). With `bevel` 0 it is a plain box.
     pub fn bevel_box(
         &mut self,
-        t: Transform,
+        t: impl Frame,
         size: Vec3,
         bevel: f32,
         paint: Paint,
         shading: Shading,
     ) {
-        self.add(t, bevel_box_faces(size, bevel), paint, shading);
+        self.add(t.affine(), bevel_box_faces(size, bevel), paint, shading);
     }
 
     /// An `sides`-sided prism or frustum along local +Y from 0 to `height`, radius `r_bottom`
@@ -223,7 +242,7 @@ impl MeshBuilder {
     )]
     pub fn prism(
         &mut self,
-        t: Transform,
+        t: impl Frame,
         sides: u32,
         r_bottom: f32,
         r_top: f32,
@@ -232,7 +251,7 @@ impl MeshBuilder {
         shading: Shading,
     ) {
         self.add(
-            t,
+            t.affine(),
             prism_faces(sides, r_bottom, r_top, height),
             paint,
             shading,
@@ -242,7 +261,7 @@ impl MeshBuilder {
     /// A round cylinder along local +Y from 0 to `height`: a soft-shaded prism.
     pub fn cylinder(
         &mut self,
-        t: Transform,
+        t: impl Frame,
         segments: u32,
         radius: f32,
         height: f32,
@@ -253,8 +272,8 @@ impl MeshBuilder {
 
     /// A wedge: a box of full extent `size` whose top slopes from full height at -Z down to
     /// `low` (measured from the bottom) at +Z.
-    pub fn wedge(&mut self, t: Transform, size: Vec3, low: f32, paint: Paint, shading: Shading) {
-        self.add(t, wedge_faces(size, low), paint, shading);
+    pub fn wedge(&mut self, t: impl Frame, size: Vec3, low: f32, paint: Paint, shading: Shading) {
+        self.add(t.affine(), wedge_faces(size, low), paint, shading);
     }
 }
 
