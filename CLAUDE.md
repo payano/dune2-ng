@@ -11,7 +11,39 @@ Prefer solutions Claude can verify itself (tests, headless runs, screenshots) ov
 ## Docs
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): layers, crates, data flow, software stack
 - [docs/PLAN.md](docs/PLAN.md): milestones / roadmap
-- [docs/BACKLOG.md](docs/BACKLOG.md): concrete work items; update status as work lands
+- [docs/BACKLOG.md](docs/BACKLOG.md): items finished before 2026-12-09, with what was built and learnt (history)
+
+## Way of working: GitHub issues and the project board
+All open work is GitHub issues in `payano/dune2-ng`, queued on the project board with id `PVT_kwHOAHqH1s4BvNkv`
+(columns `Backlog` → `Ready` → `In progress` → `Done`; the scripts below use that id). `docs/BACKLOG.md` is
+history only: never add items there. Needs `gh` (logged in) and `jq`.
+
+1. **Pick.** `scripts/next-task.sh` lists work in progress, the next task and what waits on the owner. Resume
+   anything `In progress` first. Otherwise the next task is the first `Ready` issue by the board's `Order` with no
+   open "blocked by" issue and no `decision` label. The owner curates `Ready` (about 10 items); take work from
+   `Backlog` only when the owner asks, and do what the owner asks in the conversation over the queue.
+2. **Read.** `gh issue view <N> --comments`. Older issues carry a backlog ID (`Q-07`), and their history and
+   related finished items are in `docs/BACKLOG.md`.
+3. **Start.** `scripts/task-status.sh <N> "In progress"`. Work on a branch from `main` named `<N>-<short-name>`
+   (one branch may cover a few small related issues).
+4. **Commit.** Messages name the issue: `Fixes #N` in the commit that finishes it, `#N` in the others. GitHub
+   closes the issue only when that commit reaches `main`; until the owner merges, the issue stays `In progress`.
+5. **Report.** When the work is done (the checklist at the end passes), comment on the issue
+   (`gh issue comment <N>`) with what was built, where, and what was learnt: the notes the old backlog's status
+   column held, for the next session. Anything left over or found on the way becomes a new issue, never a
+   silent gap.
+6. **Stuck or waiting.** If the owner must decide or act (a choice, a `--bench` run on the real GPU), comment
+   what is needed, add the `decision` label and move on to the next task.
+
+**New issues:** `gh issue create` with a title in the game's terms, a body with *What* and *Done when*, a
+milestone and labels; then `scripts/task-status.sh <N> Backlog` and a `Size` (XS–XL) on the board. They stay out
+of `Ready` unless the owner says otherwise. A real dependency is a "blocked by" link
+(`gh api -X POST repos/payano/dune2-ng/issues/<N>/dependencies/blocked_by -F issue_id=<the blocker's id>`).
+
+**Labels:** `decision` waits on the owner; `investigate` ends in a written decision and new issues, not code;
+`idea` (explored designs), `code-health`, and the areas `core`, `client`, `editor`, `data`, `setup`, `ai`,
+`performance`. **Milestones:** M1–M4, `X: Units, tech levels, upgrades`, `Q: Code health`, `Later` (M5–M8, one
+issue each, to break down when they come up).
 
 ## Layout (target)
 ```
@@ -67,7 +99,7 @@ Everything in `game-core` must produce bit-identical results on every machine, O
   Bevy or `game-core` (`Color`, `base_color`, `FxVec::tile_center`) keep theirs. `SystemSet`s end in `Set`.
 - Write tests in `game-core` for every rule (economy, combat, pathfinding, triggers).
 - Verify visual changes by taking a screenshot and looking at it before reporting done.
-- Update `docs/BACKLOG.md` (status) when finishing items; update `docs/ARCHITECTURE.md` when structure changes.
+- Report on the issue when finishing work (see Way of working); update `docs/ARCHITECTURE.md` when structure changes.
 
 ## Code quality rules
 Code is written to be read and changed by the next session, which knows nothing of this one. Leave every
@@ -90,7 +122,7 @@ apply them while writing.
 - Visibility as small as works: `pub(crate)` for wiring only this crate uses; `pub` only for what another
   crate calls. Group crate-private wiring under the module that uses it (as `app/` holds the game's own).
 - No copy-paste: the second copy becomes a shared function. No dead code, no commented-out code, no `TODO`
-  without a backlog ID.
+  without an issue number (`TODO(#N)`).
 - A function does one thing at one level of detail; past about 60 lines, or a long `match` of unrelated arms,
   split it (`Staging::take` / `Staging::check` rather than one long `parse`).
 - Bevy systems keep their parameters to what they read; group related queries into a `SystemParam` rather than
@@ -126,4 +158,5 @@ apply them while writing.
 4. `cargo test --workspace --release` (and `cargo test -p game-core` when touching its arithmetic)
 5. A screenshot, viewed, for visual changes
 6. For larger changes: `desloppify --lang rust scan --path .` (`export PATH=$HOME/.local/bin:$PATH`) adds no
-   new issues in the files touched. Open code-health work is in the backlog's Q section.
+   new issues in the files touched. Open code-health work is the "Q: Code health" milestone.
+7. The issue has its report comment (step 5 of the way of working), and the finishing commit says `Fixes #N`

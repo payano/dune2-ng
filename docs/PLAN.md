@@ -3,7 +3,8 @@
 An original harvest-build-conquer RTS for desktop (fullscreen), with a campaign, skirmish against the AI and,
 later, lockstep multiplayer. It is a **modern 3D RTS**: real terrain height that matters in play, strong lighting
 and effects, and modern controls. See [ARCHITECTURE.md](ARCHITECTURE.md) for how it's built and
-[BACKLOG.md](BACKLOG.md) for concrete items.
+GitHub issues for concrete work ([board](https://github.com/users/payano/projects/6);
+[BACKLOG.md](BACKLOG.md) holds the items finished before the move).
 
 ## Principles
 - **Playable early, fun first:** each milestone ends with something you can run and play.
