@@ -11,8 +11,8 @@ use bevy::mesh::{Indices, Mesh, PrimitiveTopology};
 use bevy::prelude::*;
 use game_core::Map;
 
+use super::noise;
 use super::surface::Surface;
-use crate::noise;
 
 /// Ore per extra crystal cluster on a tile (generated fields hold 300 to 900).
 const ORE_PER_CLUSTER: u16 = 300;

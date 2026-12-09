@@ -21,6 +21,7 @@
 mod lod;
 mod material;
 mod mesh;
+mod noise;
 mod ore;
 mod surface;
 

@@ -34,7 +34,7 @@ use crate::models::{
 use crate::scenario::Roster;
 use crate::sim::{self, PiecesSeen, Sim};
 use crate::terrain::{self};
-use crate::units::{facing_yaw, turn_towards};
+use crate::view::units::{facing_yaw, turn_towards};
 
 /// How long the construction animation runs, in sim ticks (2.5 s at 1x).
 pub const CONSTRUCT_TICKS: u64 = 50;

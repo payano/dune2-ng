@@ -1,7 +1,7 @@
 //! Draws combat (M3-01): shells in flight, a flash where each lands, and health bars.
 //!
 //! - **Shells**: one small glowing ball per sim projectile, placed between ticks like units
-//!   ([`crate::units::interpolate`]) at muzzle height over the ground, with a short streak
+//!   ([`crate::view::units::interpolate`]) at muzzle height over the ground, with a short streak
 //!   behind it.
 //! - **Impacts**: when a projectile is gone from the sim (it hit, or its target was destroyed
 //!   first), a puff of fire bursts where it was heading: it swells quickly, turns from white
@@ -14,21 +14,21 @@
 //!   speed ([`slowed_guns`]). Only the owner sees it.
 //!
 //! All of it only where the local player sees it (see `fog/mod.rs`). Explosions on
-//! destruction and wrecks are in `wrecks.rs` (M3-03); sounds come later.
+//! destruction and wrecks are in [`wrecks`](crate::view::wrecks) (M3-03); sounds come later.
 
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;
 use game_core::{Building, PlayerId, ProjectileId, Target, World};
 
-use crate::buildings::footprint_centre;
 use crate::camera::MapView;
 use crate::fog::{self, Fog};
+use crate::input::selection::Selection;
 use crate::scenario::LOCAL_PLAYER;
-use crate::selection::Selection;
 use crate::sim::{self, Sim};
 use crate::terrain::{self};
-use crate::units::interpolate;
+use crate::view::buildings::footprint_centre;
+use crate::view::units::interpolate;
 
 /// How high over the ground shells fly, in world units (about a turret's height).
 const MUZZLE: f32 = 0.42;
@@ -78,7 +78,7 @@ impl Plugin for CombatViewPlugin {
                     draw_health_bars,
                     draw_slowed_guns,
                 )
-                    .after(crate::units::UnitsSet)
+                    .after(crate::view::units::UnitsSet)
                     .after(crate::camera::apply),
             );
     }

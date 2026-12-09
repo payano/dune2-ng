@@ -12,11 +12,11 @@ use std::collections::VecDeque;
 
 use bevy::prelude::*;
 
-use crate::diag::{self, Toggles};
+use crate::debug::diag::{self, Toggles};
+use crate::input::selection::Selection;
+use crate::input::speed::GameSpeed;
 use crate::scenario::LOCAL_PLAYER;
-use crate::selection::Selection;
 use crate::sim::Sim;
-use crate::speed::GameSpeed;
 use crate::terrain::{ForceLevel, TerrainStats};
 
 /// Shows and hides the overlay.

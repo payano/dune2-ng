@@ -26,7 +26,7 @@
 use bevy::math::IRect;
 use game_core::{Map, Terrain, Tile};
 
-use crate::noise;
+use super::noise;
 
 /// Grid vertices per tile side.
 pub const SUB: i32 = 4;

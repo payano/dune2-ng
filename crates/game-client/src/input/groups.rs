@@ -14,7 +14,7 @@ use bevy::prelude::*;
 use game_core::UnitId;
 
 use crate::camera::MapView;
-use crate::selection::{Selection, selectable};
+use crate::input::selection::{Selection, selectable};
 use crate::sim::{self, Sim};
 
 /// Two presses of the same number within this many seconds jump to the group.

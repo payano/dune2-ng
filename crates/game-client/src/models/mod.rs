@@ -62,7 +62,7 @@ impl Plugin for ModelsPlugin {
                 build_library
                     .run_if(recipes_replaced)
                     .in_set(LibrarySet)
-                    .before(crate::units::UnitsSet),
+                    .before(crate::view::units::UnitsSet),
                 aim_turrets,
             ),
         );

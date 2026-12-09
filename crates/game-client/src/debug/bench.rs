@@ -16,7 +16,7 @@ use bevy::render::diagnostic::RenderDiagnosticsPlugin;
 use bevy::render::renderer::RenderAdapterInfo;
 use bevy::window::PrimaryWindow;
 
-use crate::diag::Toggles;
+use crate::debug::diag::Toggles;
 use crate::terrain::{ForceLevel, LEVELS, TerrainStats};
 
 /// Seconds before the first step, for the terrain to mesh and the shaders to compile.

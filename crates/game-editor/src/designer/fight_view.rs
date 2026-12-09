@@ -121,7 +121,7 @@ pub fn plugin(app: &mut App) {
             (start_fight, leave_fight, pace)
                 .chain()
                 .before(LibrarySet)
-                .before(game_client::units::UnitsSet)
+                .before(game_client::view::units::UnitsSet)
                 .before(game_client::camera::apply),
         )
         .add_systems(FixedUpdate, step_fight);

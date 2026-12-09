@@ -28,7 +28,7 @@ use game_core::{Remembered, Sight, Target, World};
 
 use crate::scenario::LOCAL_PLAYER;
 use crate::sim::Sim;
-use crate::units::UnitView;
+use crate::view::units::UnitView;
 
 /// The fog texture, at a fixed handle so materials can point at it before the map is known.
 pub const FOG_TEXTURE: Handle<Image> = uuid_handle!("6f2b8a64-3c1e-4d7a-9b55-0e8c1f4a7d21");

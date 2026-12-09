@@ -119,9 +119,9 @@ pub struct PendingCommands(pub Vec<Command>);
 /// Steps the [`Sim`] in `FixedUpdate` at [`TICKS_PER_SECOND`].
 ///
 /// Bevy's fixed timestep is the accumulator: it collects virtual time (scaled by the game
-/// speed, see `speed.rs`) and runs one tick per 1/20 s of it. What is left over,
+/// speed, see [`speed`](crate::input::speed)) and runs one tick per 1/20 s of it. What is left over,
 /// [`Time::<Fixed>::overstep_fraction`], is how far rendering is between the last two ticks
-/// (see `units.rs`).
+/// (see [`units`](crate::view::units)).
 pub struct SimPlugin;
 
 impl Plugin for SimPlugin {

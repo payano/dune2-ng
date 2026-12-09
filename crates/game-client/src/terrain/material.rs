@@ -17,8 +17,8 @@ use bevy::render::render_resource::{
 };
 use bevy::shader::ShaderRef;
 
+use super::noise;
 use super::surface::smoothstep;
-use crate::noise;
 
 pub type TerrainMaterial = ExtendedMaterial<StandardMaterial, TerrainExtension>;
 

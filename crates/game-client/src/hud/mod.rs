@@ -5,7 +5,7 @@
 //!   owners' colours, the camera's view and pings. Left click or drag moves the camera, right
 //!   click orders the selected units there, Ctrl+click pings.
 //! - Bottom centre, the selection panel ([`selection_panel`]): what is selected.
-//! - Bottom right, the build and production panel (`build_panel.rs`).
+//! - Bottom right, the build and production panel ([`build_panel`]).
 //! - Pings ([`pings`]): a marker on the map and the minimap for a few seconds. Ctrl+click on
 //!   the ground or the minimap, or G with the cursor on the ground; Space jumps the camera to
 //!   the latest.
@@ -17,6 +17,7 @@
 //! buttons' presses, so placement and selection, which run after, never see them; the wheel
 //! does not zoom the camera either.
 
+pub mod build_panel;
 pub mod end_screen;
 pub mod minimap;
 pub mod pings;
@@ -27,15 +28,15 @@ pub mod top_bar;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 
+use crate::input::CursorInput;
 use crate::picking::PickingSet;
-use crate::placement::PlacementInput;
 
 pub struct HudPlugin;
 
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<HudHover>()
-            .configure_sets(Update, HudInput.after(PickingSet).before(PlacementInput))
+            .configure_sets(Update, HudInput.after(PickingSet).before(CursorInput))
             .add_systems(
                 Update,
                 (
@@ -45,6 +46,7 @@ impl Plugin for HudPlugin {
             )
             .add_plugins((
                 top_bar::TopBarPlugin,
+                build_panel::BuildPanelPlugin,
                 minimap::MinimapPlugin,
                 selection_panel::SelectionPanelPlugin,
                 pings::PingsPlugin,
@@ -88,6 +90,15 @@ pub fn consume_clicks(hover: Res<HudHover>, mut buttons: ResMut<ButtonInput<Mous
     }
 }
 
+/// A type name for people: `construction_yard` → `Construction yard`.
+pub fn display_name(name: &str) -> String {
+    let spaced = name.replace('_', " ");
+    let mut chars = spaced.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
+}
+
 /// `count` of a type: `Tank`, `Tank x3`.
 pub fn counted(name: &str, count: usize) -> String {
     if count > 1 {
@@ -100,6 +111,13 @@ pub fn counted(name: &str, count: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_read_like_words() {
+        assert_eq!(display_name("construction_yard"), "Construction yard");
+        assert_eq!(display_name("tank"), "Tank");
+        assert_eq!(display_name(""), "");
+    }
 
     #[test]
     fn counts_show_only_past_one() {

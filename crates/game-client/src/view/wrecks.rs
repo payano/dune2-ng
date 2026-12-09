@@ -20,13 +20,13 @@ use std::f32::consts::TAU;
 use bevy::prelude::*;
 use game_core::{Event, TICKS_PER_SECOND, UnitId, World, Wreck, WreckId, Wrecked};
 
-use crate::buildings::{footprint_centre, footprint_placement};
 use crate::fog::{self, Fog};
 use crate::models::{ModelLibrary, spawn_ruin, spawn_wreck};
 use crate::scenario::Roster;
 use crate::sim::{self, Sim, SimEvents};
 use crate::terrain::{self};
-use crate::units::{UnitView, UnitsSet, placement};
+use crate::view::buildings::{footprint_centre, footprint_placement};
+use crate::view::units::{UnitView, UnitsSet, placement};
 
 /// How long a fireball burns, seconds of game time.
 const FIRE_SECONDS: f32 = 0.7;

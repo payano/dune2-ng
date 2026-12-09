@@ -28,14 +28,14 @@ use std::collections::BTreeSet;
 use bevy::prelude::*;
 use game_core::{Command, Order, Target, UnitId, World};
 
-use crate::build_panel::is_choosing_rally;
+use super::formation::{SPACING, formation, open_ground};
+use super::selection::{Selection, selectable};
+use super::{CursorInput, CursorMode, cursor_free};
 use crate::picking::Pointer;
-use crate::placement::{PlacementInput, is_placing};
 use crate::scenario::LOCAL_PLAYER;
-use crate::selection::{Selection, formation_orders, move_orders, selectable};
 use crate::sim::{self, PendingCommands, Sim};
 use crate::terrain::{self};
-use crate::units::UnitView;
+use crate::view::units::UnitView;
 
 /// How long a right click's marker shows, in seconds.
 const FLASH_SECONDS: f32 = 0.5;
@@ -50,25 +50,22 @@ impl Plugin for OrdersPlugin {
     fn build(&self, app: &mut App) {
         app.init_gizmo_group::<OrderGizmos>()
             .init_resource::<Flash>()
-            .init_resource::<AttackMoveMode>()
+            .init_resource::<CursorMode>()
             .add_systems(Startup, configure_gizmos)
             .add_systems(
                 Update,
                 attack_move_input
-                    .run_if(not(is_placing))
-                    .run_if(not(is_choosing_rally))
-                    .in_set(PlacementInput)
+                    .in_set(CursorInput)
                     .after(crate::picking::PickingSet),
             )
             .add_systems(
                 Update,
                 (
                     (right_click, guard_key)
-                        .run_if(not(is_placing))
-                        .run_if(not(is_choosing_rally))
+                        .run_if(cursor_free)
                         .after(crate::picking::PickingSet)
                         .after(crate::hud::HudInput)
-                        .after(PlacementInput),
+                        .after(CursorInput),
                     give_screen_orders.run_if(resource_exists::<ScreenOrders>),
                     draw_routes,
                     draw_flash,
@@ -272,6 +269,52 @@ fn ore_near(world: &World, (cx, cy): (i32, i32), n: usize) -> Vec<(i32, i32)> {
     tiles
 }
 
+/// The move orders for `selection` to `target`: one per unit of the local player, in id
+/// order; queued after their current orders if `queue`, and then laid out from where the
+/// units will be by then.
+pub fn move_orders(
+    world: &World,
+    selection: &BTreeSet<UnitId>,
+    target: Vec2,
+    queue: bool,
+) -> Vec<Command> {
+    formation_orders(world, selection, target, queue, |_, slot| Order::Move(slot))
+}
+
+/// Like [`move_orders`], but each unit's order for its slot comes from `order` (unit id,
+/// slot point in tile units).
+pub fn formation_orders(
+    world: &World,
+    selection: &BTreeSet<UnitId>,
+    target: Vec2,
+    queue: bool,
+    order: impl Fn(UnitId, game_core::FxVec) -> Order,
+) -> Vec<Command> {
+    let units: Vec<(UnitId, Vec2)> = selection
+        .iter()
+        .filter_map(|&id| {
+            let unit = world.unit(id).filter(|_| selectable(world, id))?;
+            let from = if queue {
+                route_end(world, id)?
+            } else {
+                sim::to_vec2(unit.pos)
+            };
+            Some((id, from))
+        })
+        .collect();
+    let mut slots = formation(&units, target, SPACING, open_ground(world));
+    slots.sort_by_key(|&(id, _)| id);
+    slots
+        .into_iter()
+        .map(|(id, slot)| Command::Order {
+            player: LOCAL_PLAYER,
+            units: vec![id],
+            order: order(id, sim::to_fx_vec(slot)),
+            queue,
+        })
+        .collect()
+}
+
 /// The points a unit's route passes, in tile units: where it is, then each order's point
 /// (the current order's, then the queued ones'), skipping orders whose point is gone.
 pub fn route(world: &World, id: UnitId) -> Vec<(Vec2, Intent)> {
@@ -302,11 +345,7 @@ pub fn route_end(world: &World, id: UnitId) -> Option<Vec2> {
 #[derive(Resource, Default)]
 struct Flash(Option<(Vec2, Intent, f32)>);
 
-/// Whether F was pressed and the next left click gives an attack-move.
-#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AttackMoveMode(pub bool);
-
-/// F arms an attack-move for selected armed units; the next left click on the ground gives
+/// F arms an attack-move ([`CursorMode::AttackMove`], only from [`CursorMode::Select`]) for selected armed units; the next left click on the ground gives
 /// it (and does not select); right click or Esc disarms. Consumes the buttons it uses, like
 /// placement.
 #[expect(
@@ -320,7 +359,7 @@ fn attack_move_input(
     pointer: Res<Pointer>,
     sim: Res<Sim>,
     selection: Res<Selection>,
-    mut mode: ResMut<AttackMoveMode>,
+    mut mode: ResMut<CursorMode>,
     mut pending: ResMut<PendingCommands>,
     mut flash: ResMut<Flash>,
 ) {
@@ -330,18 +369,18 @@ fn attack_move_input(
         .iter()
         .any(|&id| selectable(world, id) && is_armed(world, id));
     let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
-    if keys.just_pressed(KeyCode::KeyF) && !ctrl && armed {
-        mode.0 = true;
+    if keys.just_pressed(KeyCode::KeyF) && !ctrl && armed && *mode == CursorMode::Select {
+        *mode = CursorMode::AttackMove;
     }
-    if !mode.0 {
+    if *mode != CursorMode::AttackMove {
         return;
     }
     if !armed {
-        mode.0 = false;
+        *mode = CursorMode::Select;
         return;
     }
     if keys.clear_just_pressed(KeyCode::Escape) || buttons.clear_just_pressed(MouseButton::Right) {
-        mode.0 = false;
+        *mode = CursorMode::Select;
         return;
     }
     let alt = keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
@@ -359,7 +398,7 @@ fn attack_move_input(
         flash.0 = Some((point, Intent::AttackMove, time.elapsed_secs()));
         pending.0.extend(commands);
     }
-    mode.0 = false;
+    *mode = CursorMode::Select;
 }
 
 /// H: armed selected units guard where they stand (Shift: where their orders leave them).
@@ -392,12 +431,12 @@ fn guard_key(
 
 /// A ring under the cursor while an attack-move is armed.
 fn draw_attack_move_cursor(
-    mode: Res<AttackMoveMode>,
+    mode: Res<CursorMode>,
     pointer: Res<Pointer>,
     sim: Res<Sim>,
     mut gizmos: Gizmos<OrderGizmos>,
 ) {
-    if !mode.0 {
+    if *mode != CursorMode::AttackMove {
         return;
     }
     if let Some(hit) = pointer.pick.terrain {
@@ -529,7 +568,7 @@ fn draw_flash(
 
 #[cfg(test)]
 mod tests {
-    use game_core::{Map, PlayerId, Terrain};
+    use game_core::{FxVec, Map, PlayerId, Terrain};
 
     use super::*;
 
@@ -563,10 +602,10 @@ mod tests {
         world.spawn_building(PlayerId(0), yard, (1, 6)).unwrap();
         world.spawn_building(PlayerId(1), yard, (19, 0)).unwrap();
         let ids = [
-            world.spawn_unit(PlayerId(0), tank, game_core::FxVec::tile_center(8, 3)),
-            world.spawn_unit(PlayerId(0), harvester, game_core::FxVec::tile_center(9, 3)),
-            world.spawn_unit(PlayerId(0), harvester, game_core::FxVec::tile_center(10, 3)),
-            world.spawn_unit(PlayerId(1), tank, game_core::FxVec::tile_center(20, 9)),
+            world.spawn_unit(PlayerId(0), tank, FxVec::tile_center(8, 3)),
+            world.spawn_unit(PlayerId(0), harvester, FxVec::tile_center(9, 3)),
+            world.spawn_unit(PlayerId(0), harvester, FxVec::tile_center(10, 3)),
+            world.spawn_unit(PlayerId(1), tank, FxVec::tile_center(20, 9)),
         ];
         (world, ids)
     }
@@ -574,11 +613,7 @@ mod tests {
     /// Puts a harvester of the local player where it sees the enemy's yard and tank.
     fn spot_enemies(world: &mut World) {
         let harvester = world.rules().unit_kind("harvester").expect("a harvester");
-        world.spawn_unit(
-            LOCAL_PLAYER,
-            harvester,
-            game_core::FxVec::tile_center(18, 6),
-        );
+        world.spawn_unit(LOCAL_PLAYER, harvester, FxVec::tile_center(18, 6));
     }
 
     fn orders(commands: &[Command]) -> Vec<(Vec<UnitId>, Order, bool)> {
@@ -727,11 +762,7 @@ mod tests {
         let given = orders(&guard_orders(&world, &all, false));
         assert_eq!(
             given,
-            [(
-                vec![tank],
-                Order::Guard(game_core::FxVec::tile_center(8, 3)),
-                false
-            )]
+            [(vec![tank], Order::Guard(FxVec::tile_center(8, 3)), false)]
         );
         // Queued: where the orders leave the tank.
         world.step(&move_orders(&world, &BTreeSet::from([tank]), point, false));
@@ -758,5 +789,45 @@ mod tests {
         assert_eq!(route_end(&world, tank), Some(b));
         // A harvester on its own trips has no route beyond itself.
         assert_eq!(route(&world, h1).len(), 1);
+    }
+
+    #[test]
+    fn orders_are_one_move_per_unit_to_open_tiles() {
+        let mut map = Map::new(16, 16);
+        map.set_terrain(8, 8, Terrain::Mountain);
+        let rules = game_data::load_shipped_rules().expect("shipped data");
+        let tank = rules.unit_kind("tank").unwrap();
+        let mut world = World::new(rules, map, 0);
+        for i in 0..5 {
+            world.spawn_unit(LOCAL_PLAYER, tank, FxVec::tile_center(i, 1));
+        }
+        let theirs = world.spawn_unit(PlayerId(1), tank, FxVec::tile_center(6, 1));
+        assert!(selectable(&world, UnitId(0)) && !selectable(&world, theirs));
+        assert!(!selectable(&world, UnitId(99)));
+        let selection: BTreeSet<UnitId> = [0, 2, 3, 4, 5, 99].map(UnitId).into();
+        let orders = move_orders(&world, &selection, Vec2::new(8.5, 8.5), false);
+        assert_eq!(
+            orders.len(),
+            4,
+            "unknown ids and other players' units get no order"
+        );
+        let mut seen = Vec::new();
+        for order in &orders {
+            let Command::Order {
+                player,
+                units,
+                order: Order::Move(target),
+                queue: false,
+            } = order
+            else {
+                panic!("{order:?}");
+            };
+            assert_eq!(*player, LOCAL_PLAYER);
+            assert_eq!(units.len(), 1);
+            let (x, y) = target.tile();
+            assert!(world.map().is_passable(x, y), "{order:?}");
+            seen.push(units[0]);
+        }
+        assert_eq!(seen, [UnitId(0), UnitId(2), UnitId(3), UnitId(4)]);
     }
 }

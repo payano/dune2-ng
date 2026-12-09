@@ -10,28 +10,28 @@ use bevy::winit::WinitPlugin;
 
 use crate::ai::{AiPlayers, AiPlugin};
 use crate::args::{Mode, View};
-use crate::bench::BenchPlugin;
-use crate::build_panel::BuildPanelPlugin;
-use crate::buildings::{BuildingsPlugin, ScreenConstruct};
 use crate::camera::{self, DEFAULT_DISTANCE, MAX_DISTANCE, MapView};
-use crate::debug_panel::DebugPanelPlugin;
-use crate::diag::{DiagPlugin, Toggles};
+use crate::debug::bench::BenchPlugin;
+use crate::debug::diag::{DiagPlugin, Toggles};
+use crate::debug::panel::DebugPanelPlugin;
+use crate::debug::perf::PerfOverlayPlugin;
 use crate::display;
-use crate::groups::GroupsPlugin;
 use crate::hud::HudPlugin;
 use crate::hud::pings::ScreenPing;
+use crate::input::CursorInput;
+use crate::input::groups::GroupsPlugin;
+use crate::input::orders::{OrdersPlugin, ScreenOrders};
+use crate::input::placement::{PlacementPlugin, ScreenGhost};
+use crate::input::selection::{ScreenSelect, SelectionPlugin};
+use crate::input::speed::SpeedPlugin;
 use crate::models::{ModelRecipes, ModelsPlugin};
-use crate::orders::{OrdersPlugin, ScreenOrders};
-use crate::perf::PerfOverlayPlugin;
 use crate::picking::{PickingPlugin, ScreenPick};
-use crate::placement::{PlacementInput, PlacementPlugin, ScreenGhost};
 use crate::scenario::{self, Roster};
 use crate::screenshot::{ScreenshotPlugin, ScreenshotTarget};
-use crate::selection::{ScreenSelect, SelectionPlugin};
 use crate::sim::{self, Sim, SimPlugin};
-use crate::speed::SpeedPlugin;
 use crate::terrain;
-use crate::units::UnitsPlugin;
+use crate::view::buildings::{BuildingsPlugin, ScreenConstruct};
+use crate::view::units::UnitsPlugin;
 
 /// Sky colour behind the map until M1-23 brings a real sky.
 const SKY: Color = Color::srgb(0.72, 0.62, 0.50);
@@ -61,7 +61,7 @@ pub fn build(
             Update,
             (
                 // Esc cancels building placement or a rally point first.
-                display::quit_on_escape.after(PlacementInput),
+                display::quit_on_escape.after(CursorInput),
                 scenario::new_map_on_key,
             ),
         );
@@ -180,14 +180,13 @@ pub fn build(
     .add_plugins((
         BuildingsPlugin,
         PlacementPlugin,
-        BuildPanelPlugin,
         HudPlugin,
         OrdersPlugin,
         GroupsPlugin,
-        crate::combat_view::CombatViewPlugin,
-        crate::wrecks::WrecksPlugin,
+        crate::view::combat::CombatViewPlugin,
+        crate::view::wrecks::WrecksPlugin,
     ))
-    .insert_resource(crate::wrecks::StartEvents(start_events))
+    .insert_resource(crate::view::wrecks::StartEvents(start_events))
     .insert_resource(roster);
     scene(&mut app, Sim::new(world, seed), view);
     Ok(app)

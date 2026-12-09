@@ -13,7 +13,7 @@
 //! long barrel. The large roofs are in team colour. Unknown types get a plain block.
 //!
 //! An armed building has a fourth part, [`PartName::Turret`]: the gun housing and barrel,
-//! which turns to its aim like a tank's turret (see `buildings.rs`). It faces -Z at yaw 0. Fronts (doors, bays) face south, toward the default camera.
+//! which turns to its aim like a tank's turret (see [`buildings`](crate::view::buildings)). It faces -Z at yaw 0. Fronts (doors, bays) face south, toward the default camera.
 //! The origin is the ground point under the footprint's centre; one world unit is one tile,
 //! +X east, +Z south.
 

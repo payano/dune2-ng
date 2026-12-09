@@ -11,10 +11,10 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use game_core::{Job, UnitId, UnitKind, World};
 
+use super::display_name;
 use super::style::{BUTTON_BG, BUTTON_HOVER, DIM, MARGIN, PANEL_BG, TEXT, TRACK, set_text, text};
 use super::{HudBlock, HudInput, HudPanels, counted, minimap};
-use crate::build_panel::display_name;
-use crate::selection::Selection;
+use crate::input::selection::Selection;
 use crate::sim::Sim;
 
 const WIDTH: f32 = 300.0;

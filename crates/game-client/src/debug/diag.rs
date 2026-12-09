@@ -11,7 +11,7 @@
 //! `--bench` also measures settings without a key: shadow map size, the earlier fixed shadow
 //! cascades and a depth prepass.
 //!
-//! Everything starts on; these keys only exist to measure. `--bench` (see `bench.rs`) goes
+//! Everything starts on; these keys only exist to measure. `--bench` (see [`bench`](crate::debug::bench)) goes
 //! through the same settings on its own.
 
 use bevy::anti_alias::smaa::Smaa;
