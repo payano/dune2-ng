@@ -12,6 +12,7 @@ mod build_panel;
 mod buildings;
 mod camera;
 mod combat_view;
+mod debug_panel;
 mod diag;
 mod display;
 mod fog;

@@ -107,6 +107,8 @@ pub struct View {
     pub orders: Vec<(i32, i32)>,
     /// Start with the fog of war off (F2 switches it).
     pub no_fog: bool,
+    /// Start with the debug panel open (F1 switches it).
+    pub debug_panel: bool,
     /// Play mode only: no computer opponent (player 1 stays idle).
     pub no_ai: bool,
     /// A map file to play instead of a generated map.
@@ -292,6 +294,7 @@ Options:
   --terrain-lod <N>     Draw all terrain at detail level N, 0 (finest) to {max_level}, instead
                         of choosing by distance
   --no-fog              Start with the fog of war off: the whole map shows (F2 switches it)
+  --debug-panel         Start with the debug panel open (F1 switches it)
   --no-ai               No computer opponent: the other player's base stands idle
   --map <PATH>          Play the map file PATH (see assets/maps) instead of a generated map
   --seed <N>            Seed of the generated map and the simulation (default 0; the F3
@@ -365,6 +368,7 @@ Keys:
   Q / E                 Turn the view left / right
   Alt+drag              Turn the view (left or middle button)
   Home                  Face north again
+  F1                    Show or hide the debug panel: rendering settings, fog, tick, checksum
   F2                    Debug: fog of war off and on (off shows the whole map)
   F3                    Show or hide the debug overlay: frame times, tick, speed, seed,
                         checksum, selection, credits, terrain triangles
@@ -397,6 +401,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
             Some("--windowed") => windowed = true,
             Some("--bench") => bench = true,
             Some("--no-fog") => view.no_fog = true,
+            Some("--debug-panel") => view.debug_panel = true,
             Some("--no-ai") => view.no_ai = true,
             Some("--screenshot") => {
                 const FLAG: &str = "--screenshot";
@@ -928,6 +933,7 @@ mod tests {
             "--yaw",
             "--pick",
             "--no-fog",
+            "--debug-panel",
             "--no-ai",
             "--help",
         ] {
@@ -946,6 +952,18 @@ mod tests {
             panic!("play mode");
         };
         assert!(!view.no_fog);
+    }
+
+    #[test]
+    fn debug_panel_starts_the_panel_open() {
+        let Mode::Screenshot { view, .. } = run(&["--screenshot", "a.png", "--debug-panel"]) else {
+            panic!("screenshot mode");
+        };
+        assert!(view.debug_panel);
+        let Mode::Play { view, .. } = run(&[]) else {
+            panic!("play mode");
+        };
+        assert!(!view.debug_panel);
     }
 
     #[test]
@@ -981,6 +999,7 @@ mod tests {
             construct: None,
             orders: Vec::new(),
             no_fog: false,
+            debug_panel: false,
             no_ai: false,
             map: None,
             seed: None,

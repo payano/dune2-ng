@@ -17,6 +17,9 @@ ron = "0.12"
 # Only the 3D renderer and UI: no bevy_audio (audio will use kira), no 2D sprites.
 bevy = { version = "=0.20.1", default-features = false, features = ["3d", "ui"] }
 # PNG encoding for screenshots: the version and feature Bevy already uses, so no extra crates.
+# Editor, debug and tweak panels. Pinned with Bevy (0.43 is the release for Bevy 0.20). No clipboard,
+# URL opening or picking: they pull in platform crates the panels do not need yet.
+bevy_egui = { version = "=0.43.1", default-features = false, features = ["render", "default_fonts", "bevy_ui"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [workspace.lints.rust]

@@ -242,6 +242,12 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
 - `diag.rs`: debug keys F5–F10 that switch shadows, ore crystals, SMAA, the terrain level, soft shadow filtering
   and the terrain shader's fine detail while the game runs,
   shown in the F3 overlay with the window's pixel size, to measure what costs frame time.
+- `debug_panel.rs`: `DebugPanelPlugin` (M4-01) adds egui (`bevy_egui`, attached to the main camera, also the
+  offscreen one, so screenshots show it) and the F1 debug panel (`--debug-panel` starts it open): the `diag.rs`
+  settings, including those only `--bench` reached before, the fog, the terrain level and the sim's tick, speed,
+  seed and checksum. bevy_egui's input absorbing is on: while egui wants the pointer or keyboard, Bevy's button
+  state and input messages are cleared for the frame, so game input systems need no egui checks. Play and
+  screenshot modes add it (not `--bench`); the editor's panels (M4-06 on) are further egui windows.
 - `bench.rs`: `--bench` runs the game in a window with vsync off, steps through the same settings on its own, records frame times and per-pass GPU times (Bevy's `RenderDiagnosticsPlugin`, timestamp
   queries), prints one table and exits.
 - `noise.rs`: float value noise and fBm (optionally tileable) for client visuals only.

@@ -14,6 +14,7 @@ use crate::bench::BenchPlugin;
 use crate::build_panel::BuildPanelPlugin;
 use crate::buildings::{BuildingsPlugin, ScreenConstruct};
 use crate::camera::{self, DEFAULT_DISTANCE, MAX_DISTANCE, MapView};
+use crate::debug_panel::DebugPanelPlugin;
 use crate::diag::{DiagPlugin, Toggles};
 use crate::display;
 use crate::groups::GroupsPlugin;
@@ -66,7 +67,13 @@ pub fn build(
                     ),
                 )
                 .add_systems(Update, camera::control.before(camera::apply))
-                .add_plugins((PerfOverlayPlugin, DiagPlugin));
+                .add_plugins((
+                    PerfOverlayPlugin,
+                    DiagPlugin,
+                    DebugPanelPlugin {
+                        open: view.debug_panel,
+                    },
+                ));
             if !view.no_ai {
                 app.insert_resource(AiPlayers::for_opponents(ai));
             }
@@ -94,7 +101,13 @@ pub fn build(
                     .disable::<WinitPlugin>(),
                 ScheduleRunnerPlugin::run_loop(Duration::ZERO),
             ))
-            .add_plugins((ScreenshotPlugin { path, frames }, DiagPlugin));
+            .add_plugins((
+                ScreenshotPlugin { path, frames },
+                DiagPlugin,
+                DebugPanelPlugin {
+                    open: view.debug_panel,
+                },
+            ));
             view
         }
     };
