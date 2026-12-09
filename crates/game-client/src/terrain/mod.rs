@@ -180,14 +180,15 @@ fn bounds_of(levels: &[ChunkMesh]) -> (Vec3, Vec3) {
 
 /// The map layers as last meshed.
 struct Seen {
-    tick: u64,
+    /// The world's tick and the [`Sim::revision`] (map editor edits) meshed.
+    tick: (u64, u32),
     heights: Vec<u8>,
     terrain: Vec<Terrain>,
     ore_levels: Vec<u8>,
 }
 
 impl Seen {
-    fn of(map: &Map, tick: u64) -> Seen {
+    fn of(map: &Map, tick: (u64, u32)) -> Seen {
         Seen {
             tick,
             heights: map.height_layer().to_vec(),
@@ -266,7 +267,7 @@ fn spawn(
     commands.insert_resource(TerrainView {
         generation: sim.generation(),
         surface,
-        seen: Seen::of(map, world.tick()),
+        seen: Seen::of(map, (world.tick(), sim.revision())),
         chunks,
         ore_material,
     });
@@ -315,7 +316,7 @@ fn chunk_rects(map: &Map) -> Vec<IRect> {
     out
 }
 
-/// Re-meshes the chunks a map change can reach, once per tick.
+/// Re-meshes the chunks a map change can reach, once per tick or map editor edit.
 fn sync(
     mut commands: Commands,
     sim: Res<Sim>,
@@ -326,12 +327,13 @@ fn sync(
         return;
     };
     let world = sim.world();
-    if world.tick() == view.seen.tick {
+    let tick = (world.tick(), sim.revision());
+    if tick == view.seen.tick {
         return;
     }
     let map = world.map();
     let changes = Changes::between(&view.seen, map);
-    view.seen = Seen::of(map, world.tick());
+    view.seen = Seen::of(map, tick);
     let view = view.into_inner();
 
     let mut ore_dirty = changes.ore;
@@ -523,7 +525,7 @@ mod tests {
     fn changes_are_found_by_layer() {
         let mut map = Map::new(10, 8);
         map.set_ore(5, 5, 100);
-        let seen = Seen::of(&map, 0);
+        let seen = Seen::of(&map, (0, 0));
         assert_eq!(
             Changes::between(&seen, &map),
             Changes {

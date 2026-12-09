@@ -85,7 +85,9 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   a basic sun; R (new map) in play mode only.
 - `sim.rs`: `Sim` resource holding the `game-core` `World` (read-only to everyone else) with its seed and a
   generation counter (`Sim::replace` starts over with a fresh world; views rebuild when the generation changes),
-  `PendingCommands`, and the `FixedUpdate` system that calls `step` at 20 Hz of virtual time. `ground_steps` asks
+  `PendingCommands`, and the `FixedUpdate` system that calls `step` at 20 Hz of virtual time. In the map editor
+  only, `Sim::show_edit` swaps in a fresh world on the edited map and bumps a `revision` counter, which the
+  terrain watches as it watches ticks. `ground_steps` asks
   the sim for the ground height under a float point; `to_fx_vec`/`to_vec2` convert map points (input-side float →
   fixed, fixed → float for rendering).
 - `scenario.rs`: the starting setup until missions exist: map and simulation from one seed; two players, each
@@ -248,6 +250,15 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   seed and checksum. bevy_egui's input absorbing is on: while egui wants the pointer or keyboard, Bevy's button
   state and input messages are cleared for the frame, so game input systems need no egui checks. Play and
   screenshot modes add it (not `--bench`); the editor's panels (M4-06 on) are further egui windows.
+- `editor/`: the map editor (M4-06), `--editor [file]` (or the map generated from `--seed`); `app::build_editor`
+  builds it in play or screenshot mode with the shared `base` (window, debug tools, egui) and `scene` (sim,
+  terrain, camera, sun, picking, fog) but none of the game's plugins. `edit.rs` (no Bevy, tested): `Doc`, the
+  `MapData` being edited, changed only by `Op`s turned into invertible `Change`s (undo/redo, strokes as one step,
+  dirty since save); `new_map`; `check` (would the file load). `mod.rs`: `Editor` resource, egui side panel,
+  keys and buttons queue `Action`s that `perform` runs; `show_doc` puts an unstepped `World` on the edited map
+  into the `Sim` (`Sim::show_edit` bumps `Sim::revision`, so the terrain re-meshes only changed chunks; a new
+  size goes through `Sim::replace` and gets a new camera); start rings drawn with gizmos. Play this map saves to
+  a scratch file and runs the game as a child process (`--map`), the editor staying open.
 - `bench.rs`: `--bench` runs the game in a window with vsync off, steps through the same settings on its own, records frame times and per-pass GPU times (Bevy's `RenderDiagnosticsPlugin`, timestamp
   queries), prints one table and exits.
 - `noise.rs`: float value noise and fBm (optionally tileable) for client visuals only.

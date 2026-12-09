@@ -27,6 +27,8 @@ docs/
 - Run: `cargo run --release -p game-client` (fullscreen; `-- --windowed` for a window)
 - Maps: `-- --map assets/maps/<file>.ron` plays a map file; `-- --seed <N> --save-map <file>` writes the map a
   seed generates (format: `crates/game-data/src/map_file.rs`)
+- Map editor: `-- --editor [assets/maps/<file>.ron]` (or `--seed <N>` for a generated map); add
+  `--screenshot <path>` for a picture of it
 - Test: `cargo test --workspace --release` (release, so tests reuse the one Bevy build the game uses; a dev
   build of Bevy would be a second ~10-minute build). The overflow-panic tests in `fx.rs` only exist in debug
   builds: also run `cargo test -p game-core` (dev, no Bevy, quick) when touching `game-core` arithmetic

@@ -17,6 +17,7 @@ use crate::camera::{self, DEFAULT_DISTANCE, MAX_DISTANCE, MapView};
 use crate::debug_panel::DebugPanelPlugin;
 use crate::diag::{DiagPlugin, Toggles};
 use crate::display;
+use crate::editor::{Editor, EditorPlugin, EditorStart};
 use crate::groups::GroupsPlugin;
 use crate::hud::HudPlugin;
 use crate::hud::pings::ScreenPing;
@@ -54,70 +55,24 @@ pub fn build(
 ) -> Result<App, String> {
     let mut app = App::new();
     let rules = world.rules().clone();
-    let view = match mode {
-        Mode::Play { fullscreen, view } => {
-            app.add_plugins(DefaultPlugins.set(display::window_plugin(fullscreen)))
-                .add_systems(
-                    Update,
-                    (
-                        display::toggle_fullscreen,
-                        // Esc cancels building placement or a rally point first.
-                        display::quit_on_escape.after(PlacementInput),
-                        scenario::new_map_on_key,
-                    ),
-                )
-                .add_systems(Update, camera::control.before(camera::apply))
-                .add_plugins((
-                    PerfOverlayPlugin,
-                    DiagPlugin,
-                    DebugPanelPlugin {
-                        open: view.debug_panel,
-                    },
-                ));
-            if !view.no_ai {
-                app.insert_resource(AiPlayers::for_opponents(ai));
-            }
-            view
+    let playing = matches!(mode, Mode::Play { .. });
+    let view = base(&mut app, mode);
+    if playing {
+        app.add_systems(
+            Update,
+            (
+                // Esc cancels building placement or a rally point first.
+                display::quit_on_escape.after(PlacementInput),
+                scenario::new_map_on_key,
+            ),
+        );
+        if !view.no_ai {
+            app.insert_resource(AiPlayers::for_opponents(ai));
         }
-        Mode::Bench { fullscreen, view } => {
-            let mut window = display::window_plugin(fullscreen);
-            if let Some(window) = &mut window.primary_window {
-                // Uncapped, so the frame time shows the real cost.
-                window.present_mode = PresentMode::AutoNoVsync;
-            }
-            app.add_plugins(DefaultPlugins.set(window))
-                .add_systems(Update, display::quit_on_escape)
-                .add_plugins((DiagPlugin, BenchPlugin));
-            View {
-                distance: view.distance.or(Some(MAX_DISTANCE)),
-                ..view
-            }
-        }
-        Mode::Screenshot { path, frames, view } => {
-            app.add_plugins((
-                DefaultPlugins
-                    .set(display::headless_window_plugin())
-                    // Needs a display server; the schedule runner drives the app instead.
-                    .disable::<WinitPlugin>(),
-                ScheduleRunnerPlugin::run_loop(Duration::ZERO),
-            ))
-            .add_plugins((
-                ScreenshotPlugin { path, frames },
-                DiagPlugin,
-                DebugPanelPlugin {
-                    open: view.debug_panel,
-                },
-            ));
-            view
-        }
-    };
-
+    }
     app.insert_resource(crate::fog::Fog {
         enabled: !view.no_fog,
     });
-    if let Some(level) = view.terrain_level {
-        app.insert_resource(terrain::ForceLevel(level));
-    }
     if let Some((x, y)) = view.pick {
         app.insert_resource(ScreenPick(Vec2::new(x, y)));
     }
@@ -236,24 +191,98 @@ pub fn build(
         crate::wrecks::WrecksPlugin,
     ))
     .insert_resource(crate::wrecks::StartEvents(start_events))
-    .insert_resource(Sim::new(world, seed))
-    .insert_resource(roster)
-    .insert_resource(StartView(view))
-    .insert_resource(ClearColor(SKY))
-    .insert_resource(GlobalAmbientLight {
-        color: Color::srgb(0.85, 0.9, 1.0),
-        brightness: 380.0,
-        ..default()
-    })
-    .add_plugins((
-        terrain::TerrainPlugin,
-        ModelsPlugin,
-        PickingPlugin,
-        crate::fog::FogPlugin,
-    ))
-    .add_systems(Startup, (spawn_camera, spawn_sun))
-    .add_systems(Update, (camera::apply, fit_sun_cascades).chain());
+    .insert_resource(roster);
+    scene(&mut app, Sim::new(world, seed), view);
     Ok(app)
+}
+
+/// The map editor's app for `mode` (play: a window; screenshot: offscreen), on `start`.
+pub fn build_editor(mode: Mode, start: EditorStart, rules: game_core::Rules) -> App {
+    let mut app = App::new();
+    let view = base(&mut app, mode);
+    let editor = Editor::new(start, rules);
+    let sim = Sim::new(editor.world(), editor.seed());
+    app.insert_resource(editor)
+        // The whole map shows: there is no player to see it.
+        .insert_resource(crate::fog::Fog { enabled: false })
+        .add_plugins(EditorPlugin);
+    scene(&mut app, sim, view);
+    app
+}
+
+/// The window or offscreen target for `mode` and the tools every mode has (debug keys,
+/// overlay, egui); gives the mode's [`View`].
+fn base(app: &mut App, mode: Mode) -> View {
+    let view = match mode {
+        Mode::Play { fullscreen, view } => {
+            app.add_plugins(DefaultPlugins.set(display::window_plugin(fullscreen)))
+                .add_systems(Update, display::toggle_fullscreen)
+                .add_systems(Update, camera::control.before(camera::apply))
+                .add_plugins((
+                    PerfOverlayPlugin,
+                    DiagPlugin,
+                    DebugPanelPlugin {
+                        open: view.debug_panel,
+                    },
+                ));
+            view
+        }
+        Mode::Bench { fullscreen, view } => {
+            let mut window = display::window_plugin(fullscreen);
+            if let Some(window) = &mut window.primary_window {
+                // Uncapped, so the frame time shows the real cost.
+                window.present_mode = PresentMode::AutoNoVsync;
+            }
+            app.add_plugins(DefaultPlugins.set(window))
+                .add_systems(Update, display::quit_on_escape)
+                .add_plugins((DiagPlugin, BenchPlugin));
+            View {
+                distance: view.distance.or(Some(MAX_DISTANCE)),
+                ..view
+            }
+        }
+        Mode::Screenshot { path, frames, view } => {
+            app.add_plugins((
+                DefaultPlugins
+                    .set(display::headless_window_plugin())
+                    // Needs a display server; the schedule runner drives the app instead.
+                    .disable::<WinitPlugin>(),
+                ScheduleRunnerPlugin::run_loop(Duration::ZERO),
+            ))
+            .add_plugins((
+                ScreenshotPlugin { path, frames },
+                DiagPlugin,
+                DebugPanelPlugin {
+                    open: view.debug_panel,
+                },
+            ));
+            view
+        }
+    };
+    if let Some(level) = view.terrain_level {
+        app.insert_resource(terrain::ForceLevel(level));
+    }
+    view
+}
+
+/// What shows the map: the `sim`, terrain, camera, sun and light, picking and the fog.
+fn scene(app: &mut App, sim: Sim, view: View) {
+    app.insert_resource(sim)
+        .insert_resource(StartView(view))
+        .insert_resource(ClearColor(SKY))
+        .insert_resource(GlobalAmbientLight {
+            color: Color::srgb(0.85, 0.9, 1.0),
+            brightness: 380.0,
+            ..default()
+        })
+        .add_plugins((
+            terrain::TerrainPlugin,
+            ModelsPlugin,
+            PickingPlugin,
+            crate::fog::FogPlugin,
+        ))
+        .add_systems(Startup, (spawn_camera, spawn_sun))
+        .add_systems(Update, (camera::apply, fit_sun_cascades).chain());
 }
 
 #[derive(Resource)]

@@ -8,12 +8,14 @@ use bevy::prelude::*;
 use game_core::{Command, Event, Fx, FxVec, TICKS_PER_SECOND, World};
 
 /// The simulation. Read it freely; never mutate it outside [`step_world`]. The only other
-/// change is [`Sim::replace`]: starting over with a fresh world (a new map).
+/// changes are [`Sim::replace`]: starting over with a fresh world (a new map), and, in the map
+/// editor, [`Sim::show_edit`]: the same map edited.
 #[derive(Resource)]
 pub struct Sim {
     world: World,
     seed: u64,
     generation: u32,
+    revision: u32,
 }
 
 impl Sim {
@@ -23,6 +25,7 @@ impl Sim {
             world,
             seed,
             generation: 0,
+            revision: 0,
         }
     }
 
@@ -46,6 +49,24 @@ impl Sim {
         self.world = world;
         self.seed = seed;
         self.generation += 1;
+    }
+
+    /// Counts [`Sim::show_edit`] calls, so views redraw what an edit changed.
+    pub fn revision(&self) -> u32 {
+        self.revision
+    }
+
+    /// The map editor only, which never steps the world: shows `world`, a fresh world on the
+    /// edited map of the same size. Views keep what they drew and redraw only what differs
+    /// (the terrain re-meshes the chunks an edit reaches), unlike [`Sim::replace`].
+    pub fn show_edit(&mut self, world: World) {
+        debug_assert_eq!(
+            (world.map().width(), world.map().height()),
+            (self.world.map().width(), self.world.map().height()),
+            "an edit keeps the map's size; a new size is a new world"
+        );
+        self.world = world;
+        self.revision += 1;
     }
 }
 

@@ -1,0 +1,771 @@
+//! The map editor (M4-06 on): `--editor [file]` opens a map with no game running.
+//!
+//! The map being edited is a [`Doc`] ([`edit`]): a `MapData` changed only by operations, with
+//! undo and redo. The editor shows it through the usual views by putting a world built from
+//! the map, never stepped, into the [`Sim`]: an edit gives a fresh world on the edited map
+//! ([`Sim::show_edit`], the terrain re-meshes only what changed), a map of another size a new
+//! one ([`Sim::replace`]) and a new camera. No sim state is ever changed by the editor
+//! (determinism rule 4): a game on the map starts from the map file.
+//!
+//! The side panel (egui) holds the map's file, New (size), Open, Generate (seed), Save, Undo,
+//! Redo and "Play this map", which saves the map to a scratch file and starts the game on it
+//! in a process of its own, so the editor stays open behind it. Buttons and keys queue an
+//! [`Action`]; [`perform`] carries them out in `Update`.
+
+pub mod edit;
+
+use std::path::{Path, PathBuf};
+use std::process::Child;
+
+use bevy::prelude::*;
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
+use game_core::{Rules, World};
+use game_data::MapData;
+
+use crate::camera::MapView;
+use crate::hud::HudHover;
+use crate::models::TeamColor;
+use crate::scenario;
+use crate::sim::{self, Sim};
+use crate::terrain::STEP_HEIGHT;
+use edit::{Doc, NEW_MAX_SIDE, NEW_MIN_SIDE, Op};
+
+/// Where the editor offers map files and names new ones: `assets/maps`, beside the data files.
+fn maps_dir() -> PathBuf {
+    game_data::find_data_dir()
+        .and_then(|data| data.parent().map(|assets| assets.join("maps")))
+        .unwrap_or_else(|| Path::new("assets").join("maps"))
+}
+
+/// Width of the side panel, in logical pixels.
+const PANEL_WIDTH: f32 = 260.0;
+
+/// What the editor starts on, set up by `main`.
+pub struct EditorStart {
+    pub data: MapData,
+    /// The file it came from, if any: where Save writes.
+    pub path: Option<PathBuf>,
+    /// The seed of the generated map, and of the worlds shown and played.
+    pub seed: u64,
+    /// The editor runs fullscreen; a game started from it does too.
+    pub fullscreen: bool,
+}
+
+/// The editor's state.
+#[derive(Resource)]
+pub struct Editor {
+    doc: Doc,
+    rules: Rules,
+    /// The file Save writes and Open reads, as typed in the panel.
+    file: String,
+    /// What the map is: a file's name, "generated from seed N" or "new".
+    source: String,
+    seed: u64,
+    /// The size New makes.
+    new_size: (i32, i32),
+    status: Status,
+    fullscreen: bool,
+    /// The game started by "Play this map", while it runs.
+    game: Option<Child>,
+    /// Quit was clicked with unsaved changes: a second click quits.
+    quit_armed: bool,
+    /// The map files offered under Open.
+    maps: Vec<PathBuf>,
+    /// The [`Doc::revision`] the [`Sim`] shows.
+    shown: u64,
+}
+
+/// The last thing worth telling: what an action did, or why it could not.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Status {
+    text: String,
+    error: bool,
+}
+
+impl Status {
+    fn ok(text: impl Into<String>) -> Status {
+        Status {
+            text: text.into(),
+            error: false,
+        }
+    }
+
+    fn error(text: impl Into<String>) -> Status {
+        Status {
+            text: text.into(),
+            error: true,
+        }
+    }
+}
+
+impl Editor {
+    pub fn new(start: EditorStart, rules: Rules) -> Editor {
+        let source = match &start.path {
+            Some(path) => file_label(path),
+            None => format!("generated from seed {}", start.seed),
+        };
+        let file = start.path.as_ref().map_or_else(
+            || maps_dir().join("untitled.ron").display().to_string(),
+            |p| p.display().to_string(),
+        );
+        let (w, h) = (start.data.map.width(), start.data.map.height());
+        Editor {
+            doc: Doc::new(start.data),
+            rules,
+            file,
+            source,
+            seed: start.seed,
+            new_size: (
+                w.clamp(NEW_MIN_SIDE, NEW_MAX_SIDE),
+                h.clamp(NEW_MIN_SIDE, NEW_MAX_SIDE),
+            ),
+            status: Status::default(),
+            fullscreen: start.fullscreen,
+            game: None,
+            quit_armed: false,
+            maps: list_maps(&maps_dir()),
+            shown: 0,
+        }
+    }
+
+    /// The map being edited.
+    pub fn data(&self) -> &MapData {
+        self.doc.data()
+    }
+
+    /// The seed of the worlds shown and played.
+    pub fn seed(&self) -> u64 {
+        self.seed
+    }
+
+    /// A world on the edited map, as the views show it: nothing on it, never stepped.
+    pub fn world(&self) -> World {
+        World::new(self.rules.clone(), self.data().map.clone(), self.seed)
+    }
+}
+
+/// Something the panel or a key asks the editor to do.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Action {
+    /// A new map of this size ([`edit::new_map`]).
+    New(i32, i32),
+    /// Open the map file named in the panel.
+    Open,
+    /// Generate a map from this seed, as a game would start on it.
+    Generate(u64),
+    /// Save to the file named in the panel.
+    Save,
+    Undo,
+    Redo,
+    /// Start a game on the map.
+    Play,
+    Quit,
+}
+
+/// Actions asked for this frame, carried out by [`perform`].
+#[derive(Resource, Default)]
+pub struct Actions(pub Vec<Action>);
+
+pub struct EditorPlugin;
+
+impl Plugin for EditorPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Actions>()
+            .init_resource::<HudHover>()
+            .add_systems(
+                Update,
+                (
+                    keys,
+                    perform,
+                    show_doc.before(crate::camera::apply),
+                    watch_game,
+                    draw_starts,
+                )
+                    .chain(),
+            )
+            .add_systems(EguiPrimaryContextPass, panel);
+    }
+}
+
+/// Ctrl+Z undo, Ctrl+Y or Ctrl+Shift+Z redo, Ctrl+S save. egui takes the keys while a text
+/// field has focus, so typing there never edits the map.
+fn keys(keys: Res<ButtonInput<KeyCode>>, mut actions: ResMut<Actions>) {
+    if !keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) {
+        return;
+    }
+    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    if keys.just_pressed(KeyCode::KeyZ) {
+        actions
+            .0
+            .push(if shift { Action::Redo } else { Action::Undo });
+    }
+    if keys.just_pressed(KeyCode::KeyY) {
+        actions.0.push(Action::Redo);
+    }
+    if keys.just_pressed(KeyCode::KeyS) {
+        actions.0.push(Action::Save);
+    }
+}
+
+/// Carries out the actions asked for.
+pub fn perform(
+    mut actions: ResMut<Actions>,
+    mut editor: ResMut<Editor>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    for action in std::mem::take(&mut actions.0) {
+        if action != Action::Quit {
+            editor.quit_armed = false;
+        }
+        if let Some(code) = run(&mut editor, action) {
+            exit.write(code);
+        }
+    }
+}
+
+/// Carries out one action; `Some` to quit.
+fn run(editor: &mut Editor, action: Action) -> Option<AppExit> {
+    match action {
+        Action::New(w, h) => {
+            let (w, h) = (
+                w.clamp(NEW_MIN_SIDE, NEW_MAX_SIDE),
+                h.clamp(NEW_MIN_SIDE, NEW_MAX_SIDE),
+            );
+            editor.doc.apply(Op::Replace(Box::new(edit::new_map(w, h))));
+            editor.source = "new".to_owned();
+            editor.status = Status::ok(format!("new {w}x{h} map"));
+        }
+        Action::Open => {
+            let path = PathBuf::from(editor.file.trim());
+            match game_data::load_map(&path) {
+                Ok(data) => {
+                    editor.doc.apply(Op::Replace(Box::new(data)));
+                    // The map as in the file: unchanged until edited (undo still goes back).
+                    editor.doc.mark_saved();
+                    editor.source = file_label(&path);
+                    editor.status = Status::ok(format!("opened {}", path.display()));
+                }
+                Err(error) => editor.status = Status::error(format!("cannot open: {error}")),
+            }
+        }
+        Action::Generate(seed) => match scenario::start_map(seed, editor.rules.clone()) {
+            Ok(data) => {
+                editor.doc.apply(Op::Replace(Box::new(data)));
+                editor.seed = seed;
+                editor.source = format!("generated from seed {seed}");
+                editor.status = Status::ok(format!("generated the map of seed {seed}"));
+            }
+            Err(error) => editor.status = Status::error(error),
+        },
+        Action::Save => {
+            let path = PathBuf::from(editor.file.trim());
+            editor.status = match save(editor.data(), &path) {
+                Ok(()) => {
+                    editor.doc.mark_saved();
+                    editor.source = file_label(&path);
+                    editor.maps = list_maps(&maps_dir());
+                    Status::ok(format!("saved {}", path.display()))
+                }
+                Err(error) => Status::error(error),
+            };
+        }
+        Action::Undo => {
+            if !editor.doc.undo() {
+                editor.status = Status::ok("nothing to undo");
+            }
+        }
+        Action::Redo => {
+            if !editor.doc.redo() {
+                editor.status = Status::ok("nothing to redo");
+            }
+        }
+        Action::Play => {
+            if editor.game.is_some() {
+                editor.status = Status::error("a game on this map is still running");
+                return None;
+            }
+            editor.status = match play(editor) {
+                Ok(child) => {
+                    editor.game = Some(child);
+                    Status::ok("game started")
+                }
+                Err(error) => Status::error(error),
+            };
+        }
+        Action::Quit => {
+            if editor.doc.is_dirty() && !editor.quit_armed {
+                editor.quit_armed = true;
+                editor.status =
+                    Status::error("unsaved changes: Quit again to leave without saving");
+            } else {
+                return Some(AppExit::Success);
+            }
+        }
+    }
+    None
+}
+
+/// Writes `data` to `path` if it would load again.
+fn save(data: &MapData, path: &Path) -> Result<(), String> {
+    if path.as_os_str().is_empty() {
+        return Err("cannot save: no file named".to_owned());
+    }
+    edit::check(data).map_err(|error| format!("cannot save: {error}"))?;
+    game_data::save_map(path, data).map_err(|error| format!("cannot save: {error}"))
+}
+
+/// Starts a game on the editor's map: checks that it plays, saves it to a scratch file and
+/// runs this program on it.
+fn play(editor: &Editor) -> Result<Child, String> {
+    let data = editor.data();
+    edit::check(data).map_err(|error| format!("cannot play: {error}"))?;
+    scenario::start_on_map(data, editor.seed, editor.rules.clone())
+        .map_err(|error| format!("cannot play: {error}"))?;
+    let path = std::env::temp_dir().join(format!("map-editor-play-{}.ron", std::process::id()));
+    game_data::save_map(&path, data).map_err(|error| format!("cannot play: {error}"))?;
+    let exe = std::env::current_exe().map_err(|error| format!("cannot play: {error}"))?;
+    std::process::Command::new(exe)
+        .args(play_args(&path, editor.seed, editor.fullscreen))
+        .spawn()
+        .map_err(|error| format!("cannot start the game: {error}"))
+}
+
+/// The arguments that play the map file `path`.
+fn play_args(path: &Path, seed: u64, fullscreen: bool) -> Vec<std::ffi::OsString> {
+    let mut args: Vec<std::ffi::OsString> = vec![
+        "--map".into(),
+        path.into(),
+        "--seed".into(),
+        seed.to_string().into(),
+    ];
+    if !fullscreen {
+        args.push("--windowed".into());
+    }
+    args
+}
+
+/// Notices when the game started from the editor ends.
+fn watch_game(mut editor: ResMut<Editor>) {
+    let ended = match editor.game.as_mut().map(Child::try_wait) {
+        None | Some(Ok(None)) => return,
+        Some(Ok(Some(status))) if status.success() => Status::ok("the game ended"),
+        Some(Ok(Some(status))) => Status::error(format!("the game failed ({status})")),
+        Some(Err(error)) => Status::error(format!("lost the game: {error}")),
+    };
+    editor.game = None;
+    editor.status = ended;
+}
+
+/// Keeps the [`Sim`] showing the edited map; a map of another size gets a new camera.
+fn show_doc(mut editor: ResMut<Editor>, mut sim: ResMut<Sim>, mut camera: Single<&mut MapView>) {
+    let revision = editor.doc.revision();
+    if revision == editor.shown {
+        return;
+    }
+    editor.shown = revision;
+    let world = editor.world();
+    let size = |w: &World| (w.map().width(), w.map().height());
+    if size(&world) == size(sim.world()) {
+        sim.show_edit(world);
+    } else {
+        let (w, h) = size(&world);
+        let map_size = Vec2::new(w as f32, h as f32);
+        let pose = camera.0.target();
+        **camera = MapView::new(map_size, map_size / 2.0, pose.distance, pose.yaw);
+        sim.replace(world, editor.seed);
+    }
+}
+
+/// A ring and a post on each start position, in its player's colour.
+fn draw_starts(editor: Res<Editor>, sim: Res<Sim>, mut gizmos: Gizmos) {
+    let world = sim.world();
+    for (player, &(x, y)) in editor.data().starts.iter().enumerate() {
+        let color = TeamColor::ALL[player % TeamColor::ALL.len()].color();
+        let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
+        let ground = sim::ground_steps(world, cx, cy) * STEP_HEIGHT;
+        let at = Vec3::new(cx, ground + 0.05, cy);
+        let flat = Isometry3d::new(at, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2));
+        gizmos.circle(flat, 1.5, color).resolution(32);
+        gizmos.circle(flat, 1.2, color).resolution(32);
+        gizmos.line(at, at + Vec3::Y * 4.0, color);
+    }
+}
+
+/// The side panel.
+fn panel(
+    mut contexts: EguiContexts,
+    mut editor: ResMut<Editor>,
+    mut actions: ResMut<Actions>,
+    mut hover: ResMut<HudHover>,
+) -> Result {
+    let ctx = contexts.ctx_mut()?;
+    let mut root = egui::Ui::new(
+        ctx.clone(),
+        "editor".into(),
+        egui::UiBuilder::new()
+            .layer_id(egui::LayerId::background())
+            .max_rect(ctx.viewport_rect()),
+    );
+    egui::Panel::left("editor_panel")
+        .resizable(false)
+        .exact_size(PANEL_WIDTH)
+        .show(&mut root, |ui| {
+            panel_contents(ui, &mut editor, &mut actions.0)
+        });
+    hover.set_if_neq(HudHover(ctx.is_pointer_over_egui()));
+    Ok(())
+}
+
+fn panel_contents(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<Action>) {
+    let ed = &mut *editor;
+    ui.heading("Map editor");
+    let (w, h) = (ed.data().map.width(), ed.data().map.height());
+    let dirty = if ed.doc.is_dirty() { "  (unsaved)" } else { "" };
+    ui.label(format!("{}{dirty}", ed.source));
+    ui.label(format!(
+        "{w} × {h} tiles, {} starts",
+        ed.data().starts.len()
+    ));
+    ui.separator();
+
+    ui.label("File");
+    ui.add(egui::TextEdit::singleline(&mut ed.file).desired_width(f32::INFINITY));
+    ui.horizontal(|ui| {
+        if ui.button("Save  (Ctrl+S)").clicked() {
+            actions.push(Action::Save);
+        }
+        if ui.button("Open").clicked() {
+            actions.push(Action::Open);
+        }
+    });
+    if !ed.maps.is_empty() {
+        egui::CollapsingHeader::new("Maps")
+            .default_open(true)
+            .show(ui, |ui| {
+                for path in &ed.maps {
+                    let label = file_label(path);
+                    if ui
+                        .selectable_label(Path::new(ed.file.trim()) == path, label)
+                        .clicked()
+                    {
+                        ed.file = path.display().to_string();
+                        actions.push(Action::Open);
+                    }
+                }
+            });
+    }
+    ui.separator();
+
+    ui.horizontal(|ui| {
+        ui.add_enabled_ui(ed.doc.undo_count() > 0, |ui| {
+            if ui
+                .button(format!("Undo ({})", ed.doc.undo_count()))
+                .clicked()
+            {
+                actions.push(Action::Undo);
+            }
+        });
+        ui.add_enabled_ui(ed.doc.redo_count() > 0, |ui| {
+            if ui
+                .button(format!("Redo ({})", ed.doc.redo_count()))
+                .clicked()
+            {
+                actions.push(Action::Redo);
+            }
+        });
+    });
+    ui.separator();
+
+    ui.horizontal(|ui| {
+        let side = NEW_MIN_SIDE..=NEW_MAX_SIDE;
+        ui.add(egui::DragValue::new(&mut ed.new_size.0).range(side.clone()));
+        ui.label("×");
+        ui.add(egui::DragValue::new(&mut ed.new_size.1).range(side));
+        if ui.button("New").clicked() {
+            actions.push(Action::New(ed.new_size.0, ed.new_size.1));
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.label("Seed");
+        ui.add(egui::DragValue::new(&mut ed.seed));
+        if ui.button("Generate").clicked() {
+            actions.push(Action::Generate(ed.seed));
+        }
+    });
+    ui.separator();
+
+    egui::CollapsingHeader::new("Starts")
+        .default_open(true)
+        .show(ui, |ui| {
+            for (player, &(x, y)) in ed.data().starts.iter().enumerate() {
+                let [r, g, b, _] = TeamColor::ALL[player % TeamColor::ALL.len()]
+                    .color()
+                    .to_srgba()
+                    .to_u8_array();
+                ui.horizontal(|ui| {
+                    ui.colored_label(egui::Color32::from_rgb(r, g, b), "⏺");
+                    ui.label(format!("Player {}: ({x}, {y})", player + 1));
+                });
+            }
+        });
+    ui.separator();
+
+    let playing = ed.game.is_some();
+    ui.add_enabled_ui(!playing, |ui| {
+        let label = if playing {
+            "Game running…"
+        } else {
+            "Play this map"
+        };
+        if ui.button(label).clicked() {
+            actions.push(Action::Play);
+        }
+    });
+    if ui.button("Quit").clicked() {
+        actions.push(Action::Quit);
+    }
+    if !ed.status.text.is_empty() {
+        ui.separator();
+        let color = if ed.status.error {
+            egui::Color32::from_rgb(230, 90, 70)
+        } else {
+            ui.visuals().text_color()
+        };
+        ui.colored_label(color, &ed.status.text);
+    }
+}
+
+/// The file name of `path`, for labels.
+fn file_label(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
+/// The map files (`*.ron`) in `dir`, sorted; none if it cannot be read.
+fn list_maps(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut maps: Vec<PathBuf> = entries
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "ron"))
+        .collect();
+    maps.sort();
+    maps
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn editor() -> Editor {
+        let rules = game_data::load_shipped_rules().expect("rules");
+        Editor::new(
+            EditorStart {
+                data: edit::new_map(64, 64),
+                path: None,
+                seed: 3,
+                fullscreen: false,
+            },
+            rules,
+        )
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("editor-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        dir.join(name)
+    }
+
+    #[test]
+    fn save_then_open_gives_the_same_map() {
+        let mut ed = editor();
+        ed.doc.apply(Op::Terrain {
+            tiles: vec![(1, 1), (2, 1)],
+            terrain: game_core::Terrain::Dunes,
+        });
+        let edited = ed.data().clone();
+        let path = scratch("round_trip.ron");
+        ed.file = path.display().to_string();
+        assert!(ed.doc.is_dirty());
+        assert_eq!(run(&mut ed, Action::Save), None);
+        assert!(!ed.status.error, "{:?}", ed.status);
+        assert!(!ed.doc.is_dirty());
+        run(&mut ed, Action::New(48, 48));
+        assert_eq!(ed.data().map.width(), 48);
+        run(&mut ed, Action::Open);
+        assert!(!ed.status.error, "{:?}", ed.status);
+        assert_eq!(ed.data(), &edited);
+        assert!(!ed.doc.is_dirty());
+        // Open is a change like any other: undo goes back to the new map.
+        run(&mut ed, Action::Undo);
+        assert_eq!(ed.data().map.width(), 48);
+    }
+
+    #[test]
+    fn a_map_that_would_not_load_is_not_saved() {
+        let mut ed = editor();
+        ed.doc.apply(Op::Starts(vec![(0, 0)]));
+        let path = scratch("refused.ron");
+        let _ = std::fs::remove_file(&path);
+        ed.file = path.display().to_string();
+        run(&mut ed, Action::Save);
+        assert!(ed.status.error);
+        assert!(
+            ed.status.text.contains("start positions"),
+            "{:?}",
+            ed.status
+        );
+        assert!(!path.exists());
+        assert!(ed.doc.is_dirty());
+    }
+
+    #[test]
+    fn a_bad_file_is_not_opened() {
+        let mut ed = editor();
+        let before = ed.data().clone();
+        let path = scratch("bad.ron");
+        std::fs::write(&path, "(version: 1)").expect("write");
+        ed.file = path.display().to_string();
+        run(&mut ed, Action::Open);
+        assert!(ed.status.error);
+        assert_eq!(ed.data(), &before);
+        assert_eq!(ed.doc.undo_count(), 0);
+    }
+
+    #[test]
+    fn undo_and_redo_actions_move_through_the_history() {
+        let mut ed = editor();
+        let start = ed.data().clone();
+        run(&mut ed, Action::New(50, 60));
+        let new = ed.data().clone();
+        run(&mut ed, Action::Undo);
+        assert_eq!(ed.data(), &start);
+        run(&mut ed, Action::Redo);
+        assert_eq!(ed.data(), &new);
+        run(&mut ed, Action::Redo);
+        assert_eq!(ed.status.text, "nothing to redo");
+    }
+
+    #[test]
+    fn new_clamps_the_size() {
+        let mut ed = editor();
+        run(&mut ed, Action::New(1, 100_000));
+        let map = &ed.data().map;
+        assert_eq!((map.width(), map.height()), (NEW_MIN_SIDE, NEW_MAX_SIDE));
+    }
+
+    #[test]
+    fn quit_with_unsaved_changes_asks_twice() {
+        let mut ed = editor();
+        assert_eq!(run(&mut ed, Action::Quit), Some(AppExit::Success));
+        run(&mut ed, Action::New(50, 50));
+        assert_eq!(run(&mut ed, Action::Quit), None);
+        assert!(ed.status.error);
+        assert_eq!(run(&mut ed, Action::Quit), Some(AppExit::Success));
+    }
+
+    #[test]
+    fn play_refuses_a_map_without_room_for_a_yard() {
+        let mut ed = editor();
+        let start = ed.data().starts[0];
+        // The start's own tile stays rock (the file allows it), the yard around it does not fit.
+        let around: Vec<_> = (-1..=1)
+            .flat_map(|dy| (-1..=1).map(move |dx| (start.0 + dx, start.1 + dy)))
+            .filter(|&t| t != start)
+            .collect();
+        ed.doc.apply(Op::Terrain {
+            tiles: around,
+            terrain: game_core::Terrain::Mountain,
+        });
+        run(&mut ed, Action::Play);
+        assert!(ed.status.error);
+        assert!(ed.status.text.contains("does not fit"), "{:?}", ed.status);
+        assert!(ed.game.is_none());
+    }
+
+    #[test]
+    fn play_runs_the_game_on_the_saved_map() {
+        let args = play_args(Path::new("/tmp/m.ron"), 9, false);
+        let args: Vec<_> = args.iter().map(|a| a.to_str().unwrap()).collect();
+        assert_eq!(args, ["--map", "/tmp/m.ron", "--seed", "9", "--windowed"]);
+        // And they parse as a game on that map.
+        let parsed = crate::args::parse(args.iter().map(std::ffi::OsString::from));
+        match parsed {
+            Ok(crate::args::Command::Run(mode)) => {
+                let view = mode.view();
+                assert_eq!(view.map.as_deref(), Some(Path::new("/tmp/m.ron")));
+                assert_eq!(view.seed, Some(9));
+                assert!(!view.editor);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(!play_args(Path::new("m.ron"), 0, true).contains(&"--windowed".into()));
+    }
+
+    #[test]
+    fn the_shipped_maps_are_listed() {
+        let maps = list_maps(Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../assets/maps"
+        )));
+        assert!(maps.iter().any(|p| p.ends_with("seed_0.ron")), "{maps:?}");
+        assert!(list_maps(Path::new("/no/such/dir")).is_empty());
+    }
+
+    #[test]
+    fn the_sim_shows_edits_and_a_new_size_gets_a_new_world_and_camera() {
+        let ed = editor();
+        let sim = Sim::new(ed.world(), ed.seed());
+        let mut app = App::new();
+        app.add_message::<AppExit>()
+            .init_resource::<Actions>()
+            .insert_resource(ed)
+            .insert_resource(sim)
+            .add_systems(Update, (perform, show_doc).chain());
+        let size = Vec2::splat(64.0);
+        app.world_mut()
+            .spawn(MapView::new(size, size / 2.0, 40.0, 0.0));
+        let sim_state = |app: &App| {
+            let sim = app.world().resource::<Sim>();
+            let map = sim.world().map();
+            (
+                sim.generation(),
+                sim.revision(),
+                map.width(),
+                map.get(0, 0).unwrap().terrain,
+            )
+        };
+        app.update();
+        assert_eq!(sim_state(&app), (0, 0, 64, game_core::Terrain::Sand));
+
+        app.world_mut()
+            .resource_mut::<Editor>()
+            .doc
+            .apply(Op::Terrain {
+                tiles: vec![(0, 0)],
+                terrain: game_core::Terrain::Dunes,
+            });
+        app.update();
+        assert_eq!(sim_state(&app), (0, 1, 64, game_core::Terrain::Dunes));
+
+        app.world_mut()
+            .resource_mut::<Actions>()
+            .0
+            .push(Action::New(80, 50));
+        app.update();
+        assert_eq!(sim_state(&app), (1, 1, 80, game_core::Terrain::Sand));
+        let mut views = app.world_mut().query::<&MapView>();
+        let focus = views.single(app.world()).unwrap().0.target().focus;
+        assert_eq!(focus, Vec2::new(40.0, 25.0));
+
+        app.world_mut()
+            .resource_mut::<Actions>()
+            .0
+            .push(Action::Undo);
+        app.update();
+        assert_eq!(sim_state(&app), (2, 1, 64, game_core::Terrain::Dunes));
+    }
+}

@@ -115,6 +115,8 @@ pub struct View {
     pub map: Option<PathBuf>,
     /// The seed of the first map (unless `map` is given) and of the simulation.
     pub seed: Option<u64>,
+    /// Open the map editor (on `map`, or on the map generated from `seed`) instead of a game.
+    pub editor: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -155,6 +157,8 @@ pub enum ArgError {
     PingWithoutScreenshot,
     InvalidSeed(String),
     SaveMapWithMode,
+    /// `--editor` with an option that sets up a game.
+    EditorWith(&'static str),
 }
 
 impl fmt::Display for ArgError {
@@ -263,9 +267,13 @@ impl fmt::Display for ArgError {
             Self::SaveMapWithMode => {
                 write!(
                     f,
-                    "--save-map cannot be combined with --screenshot or --bench"
+                    "--save-map cannot be combined with --screenshot, --bench or --editor"
                 )
             }
+            Self::EditorWith(flag) => write!(
+                f,
+                "{flag} sets up a game; the map editor (--editor) runs none"
+            ),
         }
     }
 }
@@ -301,6 +309,8 @@ Options:
                         overlay shows the current one); decimal or hex like 0x1f
   --save-map <PATH>     Write the map the game would start on (generated from --seed, or
                         --map) to the map file PATH and exit, to keep or edit it
+  --editor [PATH]       Open the map editor on the map file PATH, or on the map generated
+                        from --seed. With --screenshot: a picture of the editor
   --pick <X,Y>          With --screenshot: pick at pixel X,Y as if the cursor were there,
                         mark the terrain point (yellow) or unit (magenta) hit and log it
   --select <X0,Y0,X1,Y1>
@@ -378,6 +388,11 @@ Keys:
   F9 / F10              Debug: soft shadow edges / terrain shader detail on and off
   F11, Alt+Enter        Toggle fullscreen
   Esc                   Stop placing a building or choosing a rally point; otherwise quit
+
+Map editor keys (--editor; the camera keys above work too):
+  Ctrl+Z                Undo
+  Ctrl+Y, Ctrl+Shift+Z  Redo
+  Ctrl+S                Save to the file named in the panel
 ",
         width = crate::screenshot::WIDTH,
         height = crate::screenshot::HEIGHT,
@@ -387,7 +402,7 @@ Keys:
 
 /// Parses the arguments that follow the program name.
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgError> {
-    let mut args = args.into_iter();
+    let mut args = args.into_iter().peekable();
     let mut windowed = false;
     let mut bench = false;
     let mut screenshot: Option<PathBuf> = None;
@@ -412,6 +427,19 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
                 const FLAG: &str = "--map";
                 let path = PathBuf::from(value(&mut args, FLAG)?);
                 set_once(&mut view.map, path, FLAG)?;
+            }
+            Some("--editor") => {
+                const FLAG: &str = "--editor";
+                if view.editor {
+                    return Err(ArgError::Repeated(FLAG));
+                }
+                view.editor = true;
+                // The file is optional: a following option is not one.
+                let path =
+                    args.next_if(|v| !v.is_empty() && !v.as_encoded_bytes().starts_with(b"--"));
+                if let Some(path) = path {
+                    set_once(&mut view.map, PathBuf::from(path), FLAG)?;
+                }
             }
             Some("--save-map") => {
                 const FLAG: &str = "--save-map";
@@ -546,7 +574,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
         return Err(ArgError::BenchWithScreenshot);
     }
     if let Some(path) = save_map {
-        if bench || screenshot.is_some() {
+        if bench || screenshot.is_some() || view.editor {
             return Err(ArgError::SaveMapWithMode);
         }
         return Ok(Command::SaveMap {
@@ -554,6 +582,25 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
             map: view.map,
             seed: view.seed,
         });
+    }
+    if view.editor {
+        if bench {
+            return Err(ArgError::EditorWith("--bench"));
+        }
+        let game_options = [
+            ("--no-ai", view.no_ai),
+            ("--select", view.select.is_some()),
+            ("--ghost", view.ghost.is_some()),
+            ("--ticks", view.ticks.is_some()),
+            ("--produce", view.produce.is_some()),
+            ("--rally", view.rally.is_some()),
+            ("--ping", view.ping.is_some()),
+            ("--place", !view.place.is_empty()),
+            ("--spawn", !view.spawn.is_empty()),
+        ];
+        if let Some((flag, _)) = game_options.iter().find(|(_, given)| *given) {
+            return Err(ArgError::EditorWith(flag));
+        }
     }
     if view.pick.is_some() && screenshot.is_none() {
         return Err(ArgError::PickWithoutScreenshot);
@@ -1003,6 +1050,7 @@ mod tests {
             no_ai: false,
             map: None,
             seed: None,
+            editor: false,
         };
         assert_eq!(
             run(&["--zoom", "12.5", "--center", "40,-3"]),
@@ -1469,6 +1517,80 @@ mod tests {
         );
         assert_eq!(
             parse_strs(&["--save-map", "out.ron", "--bench"]),
+            Err(ArgError::SaveMapWithMode)
+        );
+    }
+
+    #[test]
+    fn editor_opens_a_file_or_a_generated_map() {
+        let editor = |map: Option<&str>, seed: Option<u64>, fullscreen: bool| Mode::Play {
+            fullscreen,
+            view: View {
+                editor: true,
+                map: map.map(PathBuf::from),
+                seed,
+                ..View::default()
+            },
+        };
+        assert_eq!(run(&["--editor"]), editor(None, None, true));
+        assert_eq!(
+            run(&["--editor", "a.ron", "--windowed"]),
+            editor(Some("a.ron"), None, false)
+        );
+        // An option after --editor is not its file.
+        assert_eq!(
+            run(&["--editor", "--seed", "5"]),
+            editor(None, Some(5), true)
+        );
+        assert_eq!(
+            run(&["--map", "b.ron", "--editor"]),
+            editor(Some("b.ron"), None, true)
+        );
+        assert_eq!(
+            parse_strs(&["--editor", "a.ron", "--map", "b.ron"]),
+            Err(ArgError::Repeated("--map"))
+        );
+        assert_eq!(
+            parse_strs(&["--editor", "--editor"]),
+            Err(ArgError::Repeated("--editor"))
+        );
+        match run(&["--editor", "--screenshot", "e.png", "--zoom", "60"]) {
+            Mode::Screenshot { view, .. } => {
+                assert!(view.editor);
+                assert_eq!(view.distance, Some(60.0));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn editor_refuses_game_options() {
+        for (args, flag) in [
+            (&["--editor", "--bench"][..], "--bench"),
+            (&["--editor", "--no-ai"], "--no-ai"),
+            (
+                &["--editor", "--screenshot", "e.png", "--ticks", "5"],
+                "--ticks",
+            ),
+            (
+                &[
+                    "--editor",
+                    "--screenshot",
+                    "e.png",
+                    "--place",
+                    "factory,1,1",
+                ],
+                "--place",
+            ),
+        ] {
+            assert_eq!(
+                parse_strs(args),
+                Err(ArgError::EditorWith(flag)),
+                "{args:?}"
+            );
+        }
+        assert_eq!(
+            parse_strs(&["--editor", "--save-map", "out.ron"]),
             Err(ArgError::SaveMapWithMode)
         );
     }

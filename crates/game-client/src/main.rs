@@ -15,6 +15,7 @@ mod combat_view;
 mod debug_panel;
 mod diag;
 mod display;
+mod editor;
 mod fog;
 mod groups;
 mod hud;
@@ -91,6 +92,9 @@ fn main() -> ExitCode {
             }
         }
     }
+    if mode.view().editor {
+        return run_editor(mode, rules);
+    }
     let ai = match game_data::load_shipped_ai(&rules) {
         Ok(ai) => ai,
         Err(err) => {
@@ -127,7 +131,43 @@ fn main() -> ExitCode {
             return ExitCode::from(EXIT_USAGE);
         }
     };
-    match app.run() {
+    exit_code(app.run())
+}
+
+/// `--editor`: the map editor on the map file given, or on the map generated from `--seed`.
+fn run_editor(mode: args::Mode, rules: game_core::Rules) -> ExitCode {
+    let view = mode.view();
+    let seed = view.seed.unwrap_or(scenario::START_SEED);
+    let data = match &view.map {
+        Some(path) => match load_map(path) {
+            Ok(data) => data,
+            Err(code) => return code,
+        },
+        None => match scenario::start_map(seed, rules.clone()) {
+            Ok(data) => data,
+            Err(err) => {
+                eprintln!("error: {err}");
+                return ExitCode::from(EXIT_DATA);
+            }
+        },
+    };
+    let start = editor::EditorStart {
+        data,
+        path: view.map.clone(),
+        seed,
+        fullscreen: matches!(
+            mode,
+            args::Mode::Play {
+                fullscreen: true,
+                ..
+            }
+        ),
+    };
+    exit_code(app::build_editor(mode, start, rules).run())
+}
+
+fn exit_code(exit: AppExit) -> ExitCode {
+    match exit {
         AppExit::Success => ExitCode::SUCCESS,
         AppExit::Error(code) => ExitCode::from(code.get()),
     }
