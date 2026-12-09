@@ -22,7 +22,7 @@ use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use game_core::{AiConfig, Command, Rules, RulesChangeError, World};
 
-use crate::ai::AiPlayers;
+use crate::app::ai::AiPlayers;
 use crate::sim::{PendingCommands, Sim};
 
 /// The files watched, in the order they are reported.

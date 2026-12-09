@@ -4,7 +4,7 @@
 use bevy::prelude::*;
 use game_setup::{Note, next_seed};
 
-use crate::ai::AiPlayers;
+use crate::app::ai::AiPlayers;
 use crate::sim::{PendingCommands, Sim};
 
 /// Key that starts over on a new random map.

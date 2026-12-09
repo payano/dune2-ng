@@ -78,10 +78,11 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
 `sim_sync`, `selection`, `hud`, `effects`, `audio`, `debug`.
 
 ## Client modules today (`crates/game-client/src`)
-- `lib.rs`: the modules below; those the game program and `game-editor` use are public, the rest
-  `pub(crate)`. Folders group by concern: `input/` (selection, orders, formation, groups, placement, game
-  speed), `view/` (units, buildings, wrecks, combat effects), `hud/`, `debug/` (bench, diagnostics, panel,
-  overlay), `camera/`, `picking/`, `terrain/`, `models/`, `fog/`.
+- `lib.rs`: the modules below; those the game program and `game-editor` use are public; the game's own
+  wiring is `pub(crate)` inside `app/`. Folders group by concern: `app/` (the app per mode, with computer
+  players, debug tools, display, data reload, restart and screenshot staging), `args/`, `input/` (selection,
+  orders, formation, groups, placement, game speed), `view/` (units, buildings, wrecks, combat effects), `hud/`,
+  `camera/`, `picking/`, `terrain/`, `models/`, `fog/`.
 - `main.rs`: parses arguments and loads the data files (`game_data::load_shipped_rules`, exit 65 if they fail)
   before Bevy starts, builds the app, maps `AppExit` to the process exit code.
 - `args/`: the game's CLI, parsed into a `Command::Run { mode, game }`. `Mode` (play, `--bench`,
@@ -92,9 +93,9 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   `Mode::Screenshot` has one (`args/staging.rs`: the flags, their values and which needs which). Also
   `--save-map`, `--help`; exit 64 on bad usage. The value parsers (`args/values.rs`) are public for the editor's
   own parser (`game-editor/src/args.rs`).
-- `staging.rs`: applies a screenshot's `Staging` to the starting world and the app (`stage`), checking every
+- `app/staging.rs`: applies a screenshot's `Staging` to the starting world and the app (`stage`), checking every
   name and tile against the rules and the map; a `StagingError` names the flag and keeps its cause.
-- `app.rs`: builds the Bevy app per mode (play: winit window; screenshot: no window, `WinitPlugin` disabled,
+- `app/mod.rs`: builds the Bevy app per mode (play: winit window; screenshot: no window, `WinitPlugin` disabled,
   schedule runner); takes the starting world `main` built (`game_setup::start` or `start_on_map`) and logs its notes, inserts the `Sim`, spawns terrain, camera and
   a basic sun; R (new map) in play mode only.
 - `sim.rs`: `Sim` resource holding the `game-core` `World` (read-only to everyone else) with its seed and a
@@ -104,7 +105,7 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   terrain watches as it watches ticks. `ground_steps` asks
   the sim for the ground height under a float point; `to_fx_vec`/`to_vec2` convert map points (input-side float →
   fixed, fixed → float for rendering).
-- `scenario.rs`: the client's side of the starting setup (`game-setup`): `log_notes` logs what a setup noted
+- `app/scenario.rs`: the client's side of the starting setup (`game-setup`): `log_notes` logs what a setup noted
   (warnings for what a player went without); R (`restart_on_key`, `restart_on_new_map`) replaces the world with
   the next seed. `LOCAL_PLAYER` (player 0) lives in `sim.rs`; the `Roster` resource (`models/roster.rs`) maps unit
   kinds to models (by name) and players to team colours.
@@ -133,7 +134,7 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   `UnitView` when the event arrives; `models::spawn_ruin` is a building's slab and stump), smouldering for
   its first seconds and sinking into the ground in its last. `StartEvents` carries the events of
   `--ticks` into screenshot mode.
-- `ai.rs`: `AiPlugin` (M3-05): `AiPlayers` (one `game_core::Ai` per player but the local one, from `ai.ron`; play
+- `app/ai.rs`: `AiPlugin` (M3-05): `AiPlayers` (one `game_core::Ai` per player but the local one, from `ai.ron`; play
   mode only, not with `--no-ai`) think in `FixedUpdate` before `step_world` and append to `PendingCommands`;
   R gives fresh AIs. Tests play whole games headless: the AI destroys a passive player's base on several seeds.
 - `fog/`: `FogPlugin` (M3-04): the local player's fog of war. A two-channel texture (`FOG_TEXTURE`, one texel
@@ -192,7 +193,7 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
 - `input/speed.rs`: `SpeedPlugin` (M1-14): P pauses, −/+ (and keypad) step through 0.5×–8× by scaling Bevy's virtual
   time, which feeds the fixed-timestep accumulator: more or fewer ticks per real second, same tick contents. The
   camera and the frame-time overlay use real time, so they keep working while paused.
-- `display.rs`: window plugin per mode (borderless fullscreen or 1600×900 logical), F11 / Alt+Enter toggle, Esc.
+- `app/display.rs`: window plugin per mode (borderless fullscreen or 1600×900 logical), F11 / Alt+Enter toggle, Esc.
 - `camera/`: RTS camera. `rig.rs` is pure maths (glam only, unit tested): a `Rig` holds a target `Pose` (focus,
   distance, yaw) set by input or, later, a script (`set_target`, `snap`), and a current pose easing toward it
   (frame-rate independent); pitch follows distance; zoom keeps the point under the cursor; clamped to the map;
@@ -240,25 +241,25 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   where a tile is under 16 px on screen. Each tick the plugin diffs the map layers against what it meshed and rebuilds only
   the chunks a change reaches (all levels); a new world (`Sim::generation`) despawns everything and meshes it from
   scratch. `TerrainStats` (triangles drawn) feeds the F3 overlay.
-- `debug/perf.rs`: the debug overlay (F3; M1-15): FPS and frame times, tick, game speed, seed, checksum, selection count,
+- `app/debug/perf.rs`: the debug overlay (F3; M1-15): FPS and frame times, tick, game speed, seed, checksum, selection count,
   terrain and ore triangles, window size and the `diag.rs` toggles.
-- `debug/diag.rs`: debug keys F5–F10 that switch shadows, ore crystals, SMAA, the terrain level, soft shadow filtering
+- `app/debug/diag.rs`: debug keys F5–F10 that switch shadows, ore crystals, SMAA, the terrain level, soft shadow filtering
   and the terrain shader's fine detail while the game runs,
   shown in the F3 overlay with the window's pixel size, to measure what costs frame time.
-- `debug/panel.rs`: `DebugPanelPlugin` (M4-01) adds egui (`bevy_egui`, attached to the main camera, also the
+- `app/debug/panel.rs`: `DebugPanelPlugin` (M4-01) adds egui (`bevy_egui`, attached to the main camera, also the
   offscreen one, so screenshots show it) and the F1 debug panel (`--debug-panel` starts it open): the `diag.rs`
   settings, including those only `--bench` reached before, the fog, the terrain level and the sim's tick, speed,
   seed and checksum. bevy_egui's input absorbing is on: while egui wants the pointer or keyboard, Bevy's button
   state and input messages are cleared for the frame, so game input systems need no egui checks. Play and
   screenshot modes add it (not `--bench`); the editor's panels (M4-06 on) are further egui windows.
-- `reload.rs`: `ReloadPlugin` (M4-02, play mode only): hot reload of `units.ron`, `buildings.ron`,
+- `app/reload.rs`: `ReloadPlugin` (M4-02, play mode only): hot reload of `units.ron`, `buildings.ron`,
   `weapons.ron` and `ai.ron`. Polls the files' modification times twice a second (no file-watcher crate); on a
   change loads the rules again and, if they differ and pass `Rules::check_change`, sends them as
   `Command::SetRules` (first command of the next tick); `ai.ron` goes to every `AiPlayers` AI
   (`Ai::set_config`). A small egui notice under the top bar says what was reloaded, or why a file was not
   (parse error, or a change a running game cannot take). `models.ron` is not reloaded. Single-player only for
   now: in multiplayer the AI config would have to reach every peer too.
-- `debug/bench.rs`: `--bench` runs the game in a window with vsync off, steps through the same settings on its own, records frame times and per-pass GPU times (Bevy's `RenderDiagnosticsPlugin`, timestamp
+- `app/debug/bench.rs`: `--bench` runs the game in a window with vsync off, steps through the same settings on its own, records frame times and per-pass GPU times (Bevy's `RenderDiagnosticsPlugin`, timestamp
   queries), prints one table and exits.
 - `terrain/noise.rs`: float value noise and fBm (optionally tileable) for client visuals only.
 - `screenshot.rs`: renders into an offscreen 1600×900 image, waits until the render world has no pipelines
@@ -681,7 +682,7 @@ before.
 | Game UI (heads-up interface, menus) | Bevy UI | Minimal modern RTS interface |
 | Audio | **kira** (via bevy_kira_audio or directly) | Music crossfades, sound-effect mixing, 3D-positioned sounds |
 | Data formats | **serde** + **RON** (JSON where tools need it) | Units, buildings, maps, missions, campaign |
-| Hot reload | Polled modification times (`reload.rs`); **notify** if assets need it later | Data changes apply without restart |
+| Hot reload | Polled modification times (`app/reload.rs`); **notify** if assets need it later | Data changes apply without restart |
 | Mission scripting (if needed) | **Rhai** (`no_float`) | Deterministic embedded scripting |
 | Networking (later) | **quinn** (QUIC/UDP) or **matchbox** (WebRTC) | Lockstep command exchange |
 | Map editing | In-game editor (egui) + procedural generator | Tiled import optional |

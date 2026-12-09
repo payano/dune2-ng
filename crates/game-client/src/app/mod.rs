@@ -1,4 +1,18 @@
-//! Builds the Bevy app for each run mode.
+//! Builds the Bevy app for each run mode ([`build`]), with the game program's own wiring
+//! beside it, which only the game uses and only [`build`] reaches:
+//! - `ai`: computer players thinking in play mode;
+//! - `debug`: the debug panel, the diagnostics toggles, the perf overlay and `--bench`;
+//! - `display`: the window (fullscreen, Esc to quit);
+//! - `reload`: reloading the data files while the game runs;
+//! - `scenario`: the starting world's notes and the R restart;
+//! - `staging`: a screenshot's staging, applied before the first frame.
+
+pub(crate) mod ai;
+pub(crate) mod debug;
+pub(crate) mod display;
+pub(crate) mod reload;
+pub(crate) mod scenario;
+pub(crate) mod staging;
 
 use std::time::Duration;
 
@@ -8,14 +22,8 @@ use bevy::prelude::*;
 use bevy::window::PresentMode;
 use bevy::winit::WinitPlugin;
 
-use crate::ai::{AiPlayers, AiPlugin};
 use crate::args::{Game, Mode, Staging, View};
 use crate::camera::{self, DEFAULT_DISTANCE, MAX_DISTANCE, MapView};
-use crate::debug::bench::BenchPlugin;
-use crate::debug::diag::{DiagPlugin, Toggles};
-use crate::debug::panel::DebugPanelPlugin;
-use crate::debug::perf::PerfOverlayPlugin;
-use crate::display;
 use crate::hud::HudPlugin;
 use crate::input::CursorInputSet;
 use crate::input::groups::GroupsPlugin;
@@ -25,14 +33,18 @@ use crate::input::selection::SelectionPlugin;
 use crate::input::speed::SpeedPlugin;
 use crate::models::{ModelRecipes, ModelsPlugin, Roster};
 use crate::picking::PickingPlugin;
-use crate::scenario;
 use crate::screenshot::{ScreenshotPlugin, ScreenshotTarget};
 use crate::sim::{self, Sim, SimPlugin};
+use crate::terrain;
 use crate::view::buildings::BuildingsPlugin;
 use crate::view::units::UnitsPlugin;
-use crate::{staging, terrain};
+use ai::{AiPlayers, AiPlugin};
+use debug::bench::BenchPlugin;
+use debug::diag::{DiagPlugin, Toggles};
+use debug::panel::DebugPanelPlugin;
+use debug::perf::PerfOverlayPlugin;
 
-pub use crate::staging::StagingError;
+pub use staging::StagingError;
 
 /// Sky colour behind the map until M1-23 brings a real sky.
 const SKY: Color = Color::srgb(0.72, 0.62, 0.50);
@@ -72,7 +84,7 @@ pub fn build(
         if !game.no_ai {
             app.insert_resource(AiPlayers::for_opponents(ai));
         }
-        app.add_plugins(crate::reload::ReloadPlugin);
+        app.add_plugins(reload::ReloadPlugin);
     }
     app.insert_resource(crate::fog::Fog {
         enabled: !game.no_fog,

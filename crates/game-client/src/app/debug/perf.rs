@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 
 use bevy::prelude::*;
 
-use crate::debug::diag::{self, Toggles};
+use crate::app::debug::diag::{self, Toggles};
 use crate::input::selection::Selection;
 use crate::input::speed::GameSpeed;
 use crate::sim::LOCAL_PLAYER;

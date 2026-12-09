@@ -6,7 +6,7 @@ use super::ArgError;
 use super::values::{lossy, parse_pick, parse_tile, set_once, tile, value};
 
 /// What a screenshot sets up before its first frame: changes to the starting world, scripted
-/// input and markers to show. Only [`Mode::Screenshot`] has one; the flags are refused
+/// input and markers to show. Only [`Mode::Screenshot`](super::Mode::Screenshot) has one; the flags are refused
 /// without `--screenshot` ([`ArgError::NeedsScreenshot`]).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Staging {
