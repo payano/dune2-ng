@@ -498,6 +498,16 @@ twice, and starts that are too few or many, off the map, shared or not on flat r
 naming what and where. Writing (`save_map`, `MapData::to_text`) is the exact inverse. The client builds the world
 from a loaded map (`scenario::start_on_map`); map contents reach the checksum through the world's map, as before.
 
+**Format v2 (decided in M4-08, built in M4-09):** the relief is stored as a level per tile (`levels`, one digit
+per tile, 0 to 8) and a list of ramps (`ramps: [(x, y, East)]`: top tile on the cliff ring and downhill
+direction; 3 lanes by 4 tiles; level taken from the tile above). `heights` is dropped: corner heights are always
+derived by one rule in `game-core` that the generator, the loader and the editor share (a corner takes the lowest
+level of its tiles × `STEPS_PER_LEVEL`, then each ramp writes its wedge). Terrain and levels are independent: a
+mountain is high because its level is. Version 1 files still load, their levels recovered from the corners (a
+tile's highest corner ÷ 4) and their ramps from the generator's wedge pattern, refused if the result does not
+reproduce the stored corners. Saving always writes v2. The world (and so the checksum) sees only the derived
+corners.
+
 ## Rendering (3D, Bevy)
 - **Terrain:** the height layer becomes a mesh in chunks (32×32 tiles), each at a level of detail chosen by its
   on-screen error; only changed chunks are re-meshed. A terrain
