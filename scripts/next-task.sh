@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Prints what to work on next, from the GitHub project board with id PVT_kwHOAHqH1s4BvNkv:
 # work in progress first, then the Ready queue by its Order field. The next task is the first Ready
-# item with no open blocker. Items labelled `decision` wait on the owner and are listed apart.
+# item with no open blocker. Items labelled `decision` wait on the owner and are listed apart. Work in
+# progress shows its assignee, and is flagged when it has none.
 # Needs `gh` (logged in, with the `project` scope) and `jq`.
 set -euo pipefail
 
@@ -20,6 +21,7 @@ query($board: ID!) {
             ... on Issue {
               number title state
               labels(first: 20) { nodes { name } }
+              assignees(first: 5) { nodes { login } }
               issueDependenciesSummary { blockedBy }
             }
           }
@@ -34,13 +36,16 @@ gh api graphql -f query="$query" -f board="$board" | jq -r '
    | select(.content.state == "OPEN")
    | {n: .content.number, title: .content.title, status: .status.name, order: .order.number,
       size: (.size.name // "?"), blocked: .content.issueDependenciesSummary.blockedBy,
-      owner: ([.content.labels.nodes[].name] | index("decision") != null)}] as $items
+      owner: ([.content.labels.nodes[].name] | index("decision") != null),
+      assignees: [.content.assignees.nodes[].login]}] as $items
   | def line: "  #\(.n) \(.title) [\(.size)]"
       + (if .blocked > 0 then " (blocked by \(.blocked) open)" else "" end)
       + (if .owner then " (waits on owner)" else "" end);
   ($items | map(select(.status == "Ready")) | sort_by(.order)) as $ready
   | ($ready | map(select(.blocked == 0 and (.owner | not))) | first) as $next
-  | "In progress:", ($items | map(select(.status == "In progress"))[] | line),
+  | def who: if .assignees == [] then " NOT ASSIGNED: assign it (scripts/task-status.sh)"
+             else " (assigned: \(.assignees | join(", ")))" end;
+  "In progress:", ($items | map(select(.status == "In progress"))[] | line + who),
     "",
     (if $next then "Next: #\($next.n) \($next.title)" else "Next: nothing unblocked in Ready" end),
     "",

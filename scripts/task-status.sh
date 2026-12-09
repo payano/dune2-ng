@@ -2,8 +2,9 @@
 # Moves an issue on the project board with id PVT_kwHOAHqH1s4BvNkv to a status column, and
 # optionally sets its place in the queue:
 #   scripts/task-status.sh <issue number> <Backlog|Ready|"In progress"|Done> [order]
-# Closing an issue moves it to Done by itself (a board automation), so this is mostly for starting work
-# and for changing the queue. Needs `gh` (logged in, with the `project` scope) and `jq`.
+# Work in progress always has an assignee: "In progress" assigns the issue to the logged-in account, and
+# Backlog or Ready removes that assignment. Closing an issue moves it to Done by itself (a board automation),
+# so this is mostly for starting work and for changing the queue. Needs `gh` (logged in, with the `project` scope) and `jq`.
 set -euo pipefail
 
 if [[ $# -lt 2 || $# -gt 3 ]]; then
@@ -40,4 +41,8 @@ if [[ -n $order ]]; then
   order_field=$(jq -r '.[] | select(.name == "Order") | .id' <<<"$fields")
   gh project item-edit --project-id "$board" --id "$item" --field-id "$order_field" --number "$order" >/dev/null
 fi
+case $status in
+  "In progress") gh issue edit "$issue" -R "$owner/$repo" --add-assignee @me >/dev/null ;;
+  Backlog | Ready) gh issue edit "$issue" -R "$owner/$repo" --remove-assignee @me >/dev/null ;;
+esac
 echo "#$issue → $status${order:+ (order $order)}"

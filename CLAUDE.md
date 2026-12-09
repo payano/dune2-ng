@@ -24,8 +24,9 @@ history only: never add items there. Needs `gh` (logged in) and `jq`.
    `Backlog` only when the owner asks, and do what the owner asks in the conversation over the queue.
 2. **Read.** `gh issue view <N> --comments`. Older issues carry a backlog ID (`Q-07`), and their history and
    related finished items are in `docs/BACKLOG.md`.
-3. **Start.** `scripts/task-status.sh <N> "In progress"`. Work on a branch from `main` named `<N>-<short-name>`
-   (one branch may cover a few small related issues).
+3. **Start.** `scripts/task-status.sh <N> "In progress"`, which also assigns the issue: work in progress always
+   has an assignee (moving it back to `Ready` or `Backlog` unassigns it). Work on a branch from `main` named
+   `<N>-<short-name>` (one branch may cover a few small related issues).
 4. **Commit.** Messages name the issue: `Fixes #N` in the commit that finishes it, `#N` in the others. GitHub
    closes the issue only when that commit reaches `main`; until the owner merges, the issue stays `In progress`.
 5. **Report.** When the work is done (the checklist at the end passes), comment on the issue
