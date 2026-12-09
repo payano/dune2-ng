@@ -14,7 +14,7 @@ use std::path::Path;
 
 use bevy::math::Affine3A;
 use bevy::prelude::*;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::kit::{MeshBuilder, Paint, Shading};
 use super::{Blueprint, ExtraBlueprint, PartBlueprint, PartName};
@@ -23,7 +23,7 @@ use super::{Blueprint, ExtraBlueprint, PartBlueprint, PartName};
 pub const MODELS_FILE: &str = "models.ron";
 
 /// The contents of [`MODELS_FILE`].
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ModelsFile {
     /// Named colours shapes are painted with.
@@ -35,7 +35,7 @@ pub struct ModelsFile {
 }
 
 /// A palette colour.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
 pub enum Colour {
     /// A fixed colour, sRGB components from 0 to 1.
     Rgb(f32, f32, f32),
@@ -44,7 +44,7 @@ pub enum Colour {
 }
 
 /// One model.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Recipe {
     /// The unit type (in `units.ron`) the model is for.
@@ -54,26 +54,26 @@ pub struct Recipe {
     /// The parts, [`PartName::Body`] first.
     pub parts: Vec<PartRecipe>,
     /// Shapes shown only when asked for, each on a mount point.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extras: Vec<ExtraRecipe>,
 }
 
 /// One part of a model.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct PartRecipe {
     pub name: PartName,
     /// Where the part's origin sits in the model (the turret's pivot, say).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub at: [f32; 3],
     /// Named points in the part's frame where extras attach.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub mounts: BTreeMap<String, [f32; 3]>,
     pub shapes: Vec<Shape>,
 }
 
 /// Shapes added to a model when asked for by name, at one of its mount points.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ExtraRecipe {
     pub name: String,
@@ -83,29 +83,29 @@ pub struct ExtraRecipe {
 }
 
 /// One kit shape (or a piece) and where it goes.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Shape {
     pub form: Form,
     /// Position of the shape's origin.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub at: [f32; 3],
     /// Rotation in degrees about X, then Y, then Z.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub rot: [f32; 3],
-    #[serde(default = "unit_scale")]
+    #[serde(default = "unit_scale", skip_serializing_if = "is_unit_scale")]
     pub scale: [f32; 3],
     /// A palette colour; none for a piece (its shapes have their own).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paint: Option<String>,
     /// Defaults to soft for cylinders, flat for the rest.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shading: Option<ShadingName>,
     /// Also adds the shape mirrored left to right (X to -X).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mirror: bool,
     /// More positions for the same shape, besides `at`.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub copies: Vec<[f32; 3]>,
 }
 
@@ -113,20 +113,37 @@ fn unit_scale() -> [f32; 3] {
     [1.0; 3]
 }
 
+// Defaults are left out when a file is written, as they are when written by hand.
+fn is_zero(v: &[f32; 3]) -> bool {
+    *v == [0.0; 3]
+}
+
+fn is_unit_scale(v: &[f32; 3]) -> bool {
+    *v == [1.0; 3]
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if"
+)]
+fn is_nil(v: &f32) -> bool {
+    *v == 0.0
+}
+
 /// Shading in the data file.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShadingName {
     Flat,
     Soft,
 }
 
 /// The kit primitives (see [`MeshBuilder`]).
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub enum Form {
     /// A box of full extent `size`, edges chamfered by `bevel`.
     Box {
         size: [f32; 3],
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "is_nil")]
         bevel: f32,
     },
     /// A box whose top slopes from full height at -Z down to `low` at +Z.
@@ -174,6 +191,17 @@ impl fmt::Display for RecipeError {
     }
 }
 
+/// Reads a models file as it stands, without checking its recipes.
+///
+/// # Errors
+/// The text is not a models file.
+pub fn parse_file(text: &str) -> Result<ModelsFile, RecipeError> {
+    ron::Options::default()
+        .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
+        .from_str(text)
+        .map_err(|e| RecipeError::Parse(e.to_string()))
+}
+
 /// The checked recipes, ready to build: the client's resource for them.
 #[derive(Resource, Debug, Clone)]
 pub struct ModelRecipes {
@@ -186,13 +214,22 @@ impl ModelRecipes {
     /// # Errors
     /// The text is not a models file, or a recipe is invalid ([`ModelRecipes::check`]).
     pub fn parse(text: &str) -> Result<ModelRecipes, RecipeError> {
-        let file: ModelsFile = ron::Options::default()
-            .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
-            .from_str(text)
-            .map_err(|e| RecipeError::Parse(e.to_string()))?;
+        ModelRecipes::new(parse_file(text)?)
+    }
+
+    /// Checks `file`'s recipes.
+    ///
+    /// # Errors
+    /// A recipe is invalid ([`ModelRecipes::check`]).
+    pub fn new(file: ModelsFile) -> Result<ModelRecipes, RecipeError> {
         let recipes = ModelRecipes { file };
         recipes.check()?;
         Ok(recipes)
+    }
+
+    /// The whole file: palette, pieces and recipes.
+    pub fn file(&self) -> &ModelsFile {
+        &self.file
     }
 
     /// Loads [`MODELS_FILE`] from `dir`.
@@ -591,6 +628,47 @@ mod tests {
             let share = team / ((hi.x - lo.x) * (hi.z - lo.z));
             assert!(share > 0.3, "{name}: {share}");
         }
+    }
+
+    fn shipped_text() -> String {
+        let dir = game_data::find_data_dir().expect("data dir");
+        std::fs::read_to_string(dir.join(MODELS_FILE)).expect("readable")
+    }
+
+    #[test]
+    fn the_shipped_file_is_written_back_unchanged() {
+        let text = shipped_text();
+        let file = parse_file(&text).expect("reads");
+        let out = game_data::ron_edit::patch(&text, &file).expect("patches");
+        assert_eq!(out, text);
+    }
+
+    #[test]
+    fn one_changed_value_changes_one_line() {
+        let text = shipped_text();
+        let mut file = parse_file(&text).expect("reads");
+        // The tank turret's skirt, lowered a little; and a shape mirrored.
+        file.models[0].parts[1].shapes[1].at[1] = -0.03;
+        let out = game_data::ron_edit::patch(&text, &file).expect("patches");
+        let changed: Vec<(&str, &str)> = (text.lines().zip(out.lines()))
+            .filter(|(a, b)| a != b)
+            .collect();
+        assert_eq!(text.lines().count(), out.lines().count());
+        assert_eq!(changed.len(), 1, "{changed:?}");
+        assert_eq!(
+            changed[0].1.trim(),
+            "at: (0.0, -0.03, 0.0), scale: (1.0, 1.0, 1.3), paint: \"team_dark\"),"
+        );
+        assert_eq!(parse_file(&out).expect("reads back"), file);
+
+        // A field left at its default is not written; set, it is added beside the others.
+        file.models[0].parts[1].shapes[1].mirror = true;
+        let out = game_data::ron_edit::patch(&text, &file).expect("patches");
+        assert!(
+            out.contains("paint: \"team_dark\", mirror: true),"),
+            "{out}"
+        );
+        assert_eq!(parse_file(&out).expect("reads back"), file);
     }
 
     #[test]

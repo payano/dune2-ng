@@ -2,7 +2,8 @@
 // `models::recipe`); the simulation never sees them. Buildings are still made in code.
 //
 // Models face -Z with +Y up; one unit is one tile; a model's origin is the ground point under
-// its centre. Numbers here are plain floats (only drawing uses them).
+// its centre. Numbers here are plain floats (only drawing uses them). The unit designer
+// (`game-editor --designer`) edits this file in place, keeping these comments.
 //
 //   colours: named colours for `paint`: Rgb(r, g, b) is a fixed colour (sRGB, 0 to 1),
 //            Team(shade) the owner's team colour darkened by `shade` (1.0 = the colour itself).
@@ -44,6 +45,7 @@
 //              Flat for the rest.
 //     mirror:  true also adds the shape mirrored left to right (across x = 0 of its frame).
 //     copies:  more positions for the same shape, each mirrored too if `mirror` is set.
+#![enable(implicit_some)]
 (
     colours: {
         "body": Rgb(0.66, 0.65, 0.60),

@@ -77,54 +77,6 @@ where
     Ok(patched)
 }
 
-/// The text with the entry named `from` in the root's list `list` renamed to `to`, changing
-/// only that name. For files whose types cannot be serialised (yet), such as `models.ron`.
-/// `None` if no entry is named `from`, or one is already named `to` (two entries would share a
-/// name).
-///
-/// # Errors
-/// `text` is not RON this module can read.
-pub fn rename_entry(
-    text: &str,
-    list: &str,
-    from: &str,
-    to: &str,
-) -> Result<Option<String>, PatchError> {
-    let doc = parse(text)?;
-    let quote = |s: &str| ron::to_string(s).map_err(|e| PatchError::Serialize(e.to_string()));
-    let (from, to) = (quote(from)?, quote(to)?);
-    let Kind::Group { items, .. } = &doc.root.kind else {
-        return Ok(None);
-    };
-    let Some(Kind::Group { items: entries, .. }) = items
-        .iter()
-        .find(|item| matches!(&item.key, Some(Key::Field(f)) if f == list))
-        .map(|item| &item.value.kind)
-    else {
-        return Ok(None);
-    };
-    let named = |name: &str| {
-        entries
-            .iter()
-            .find(|e| entry_name(text, &e.value).as_deref() == Some(name))
-    };
-    if named(&to).is_some() {
-        return Ok(None);
-    }
-    let Some(Kind::Group { items: fields, .. }) = named(&from).map(|e| &e.value.kind) else {
-        return Ok(None);
-    };
-    let Some(name) = fields
-        .iter()
-        .find(|f| matches!(&f.key, Some(Key::Field(k)) if k == "name"))
-    else {
-        return Ok(None);
-    };
-    let mut out = text.to_owned();
-    out.replace_range(name.value.start..name.value.end, &to);
-    Ok(Some(out))
-}
-
 /// A parsed file: its root value and whether it enables `implicit_some`.
 struct Doc {
     root: Node,
@@ -563,14 +515,24 @@ fn merge_items(
         }
     };
     let old_ids: Vec<String> = oi.iter().enumerate().map(|(n, i)| id(ot, i, n)).collect();
+    let mut found: Vec<Option<usize>> = Vec::with_capacity(ni.len());
+    for (n, item) in ni.iter().enumerate() {
+        let key = id(nt, item, n);
+        match old_ids.iter().position(|k| *k == key) {
+            Some(o) if found.contains(&Some(o)) => return false,
+            o => found.push(o),
+        }
+    }
+    if named {
+        pair_renamed(&mut found, oi.len());
+    }
     let mut matched = vec![false; oi.len()];
     // Inserts, grouped by the old entry they follow (`None`: before the first).
     let mut inserts: Vec<(Option<usize>, Vec<String>)> = Vec::new();
     let mut last: Option<usize> = None;
-    for (n, item) in ni.iter().enumerate() {
-        let key = id(nt, item, n);
-        match old_ids.iter().position(|k| *k == key) {
-            Some(o) if !matched[o] => {
+    for (item, found) in ni.iter().zip(found) {
+        match found {
+            Some(o) => {
                 // Fields and map entries may stand in any order; list entries keep theirs.
                 if !keyed && last.is_some_and(|l| o < l) {
                     return false;
@@ -579,7 +541,6 @@ fn merge_items(
                 last = Some(o);
                 merge(ot, &oi[o].value, nt, &item.value, edits);
             }
-            Some(_) => return false,
             None => {
                 let indent = item_indent(ot, old, oi, last);
                 let text = entry_text(nt, item, indent);
@@ -597,6 +558,36 @@ fn merge_items(
         edits.push(insertion(ot, oi, anchor, &texts));
     }
     true
+}
+
+/// Takes entries renamed in place for the same entry: where a run of new entries matching
+/// no old one stands between the same matched neighbours as as many old entries matching no
+/// new one, they are paired in order (`found` maps new entries to old ones).
+fn pair_renamed(found: &mut [Option<usize>], old_len: usize) {
+    let mut n = 0;
+    while n < found.len() {
+        if found[n].is_some() {
+            n += 1;
+            continue;
+        }
+        let run_end = (n..found.len())
+            .find(|&k| found[k].is_some())
+            .unwrap_or(found.len());
+        let before = found[..n].iter().rev().find_map(|f| *f);
+        let after = found.get(run_end).copied().flatten().unwrap_or(old_len);
+        let from = before.map_or(0, |b| b + 1);
+        if from <= after {
+            let free: Vec<usize> = (from..after)
+                .filter(|o| !found.contains(&Some(*o)))
+                .collect();
+            if free.len() == run_end - n {
+                for (slot, o) in found[n..run_end].iter_mut().zip(free) {
+                    *slot = Some(o);
+                }
+            }
+        }
+        n = run_end;
+    }
 }
 
 /// `key: value` (or the value) of a new entry, laid out at `indent`.
@@ -658,19 +649,25 @@ fn own_lines(ot: &str, oi: &[Item], i: usize) -> bool {
     starts_line(ot, item.start) && item.comma_end.is_some_and(|e| ends_line(ot, e))
 }
 
+/// Where the line holding `at` starts, or the comment lines right above it.
+fn noted_start(ot: &str, at: usize) -> usize {
+    let mut start = line_start(ot, at);
+    while start > 0 {
+        let above = line_start(ot, start - 1);
+        if ot[above..start].trim_start().starts_with("//") {
+            start = above;
+        } else {
+            break;
+        }
+    }
+    start
+}
+
 /// The edit removing entry `i`: its lines and the comment lines right above, or inline its
 /// text and one comma.
 fn removal(ot: &str, oi: &[Item], i: usize) -> Edit {
     if own_lines(ot, oi, i) {
-        let mut start = line_start(ot, oi[i].start);
-        while start > 0 {
-            let above = line_start(ot, start - 1);
-            if ot[above..start].trim_start().starts_with("//") {
-                start = above;
-            } else {
-                break;
-            }
-        }
+        let start = noted_start(ot, oi[i].start);
         let end = line_end(ot, item_end(&oi[i]));
         return Edit {
             start,
@@ -741,7 +738,8 @@ fn insertion(ot: &str, oi: &[Item], anchor: Option<usize>, texts: &[String]) -> 
             let first = &oi[0];
             if own_lines(ot, oi, 0) {
                 let indent = " ".repeat(indent_at(ot, first.start));
-                let at = line_start(ot, first.start);
+                // Above the first entry's notes, which belong to it (and may go with it).
+                let at = noted_start(ot, first.start);
                 let lines: String = texts.iter().map(|t| format!("{indent}{t},\n")).collect();
                 Edit {
                     start: at,
@@ -906,6 +904,39 @@ mod tests {
     }
 
     #[test]
+    fn a_renamed_entry_keeps_its_place_and_notes() {
+        let text = shipped(crate::WEAPONS_FILE);
+        let mut weapons: WeaponsFile = load(&text);
+        weapons.weapons[0].name = "long_gun".into();
+        weapons.weapons[0].damage += 1;
+        let last = weapons.weapons.len() - 1;
+        weapons.weapons[last].name = "turret_gun".into();
+        let out = patch(&text, &weapons).expect("patches");
+        let (old, new) = changed_lines(&text, &out);
+        // Only the names and the damage change, where they stand.
+        assert_eq!(old.len(), new.len(), "{old:?} {new:?}");
+        assert!(new.iter().any(|l| l.contains("\"long_gun\"")), "{new:?}");
+        assert!(out.contains("Gun turrets: outranges"), "{out}");
+        assert_eq!(load::<WeaponsFile>(&out), weapons);
+    }
+
+    #[test]
+    fn the_first_entry_replaced_by_a_new_one() {
+        let text = shipped(crate::WEAPONS_FILE);
+        let mut weapons: WeaponsFile = load(&text);
+        // One taken out at the front, two new ones put there: written out, not paired.
+        let mut first = weapons.weapons.remove(0);
+        first.name = "a".into();
+        let mut second = first.clone();
+        second.name = "b".into();
+        weapons.weapons.insert(0, second);
+        weapons.weapons.insert(0, first);
+        let out = patch(&text, &weapons).expect("patches");
+        assert_eq!(load::<WeaponsFile>(&out), weapons);
+        assert!(out.contains("projectile_speed: tiles per second"), "{out}");
+    }
+
+    #[test]
     fn a_removed_entry_takes_its_comment_with_it() {
         let text = shipped(crate::WEAPONS_FILE);
         let mut weapons: WeaponsFile = load(&text);
@@ -1022,23 +1053,5 @@ mod tests {
             patch("(units: [", &units),
             Err(PatchError::Syntax(..))
         ));
-    }
-
-    #[test]
-    fn an_entry_is_renamed_in_place() {
-        let models = shipped("models.ron");
-        let renamed = rename_entry(&models, "models", "tank", "battle_tank")
-            .expect("readable")
-            .expect("a tank model");
-        let (old, new) = changed_lines(&models, &renamed);
-        assert_eq!(old, ["            name: \"tank\","]);
-        assert_eq!(new, ["            name: \"battle_tank\","]);
-        // Nothing of that name, or the new name taken: unchanged.
-        assert_eq!(rename_entry(&models, "models", "ship", "boat"), Ok(None));
-        assert_eq!(
-            rename_entry(&models, "models", "tank", "harvester"),
-            Ok(None)
-        );
-        assert_eq!(rename_entry(&models, "parts", "tank", "x"), Ok(None));
     }
 }

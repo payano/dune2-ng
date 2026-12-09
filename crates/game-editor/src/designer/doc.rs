@@ -1,13 +1,15 @@
-//! The data files being designed (X-17): `units.ron`, `buildings.ron`, `weapons.ron` and
-//! `ai.ron` as their serde types, with add, duplicate and delete, a check through the same
-//! conversion the game loads them with, and saving that patches the files' text
-//! ([`game_data::ron_edit`]) so their comments stay. References stay whole (X-18): a rename
-//! carries through to everything naming the entry (and a unit's model in `models.ron`), and
-//! an entry still named cannot be deleted. No Bevy here.
+//! The data files being designed (X-17): `units.ron`, `buildings.ron`, `weapons.ron`,
+//! `ai.ron` and `models.ron` as their serde types, with add, duplicate and delete, a check
+//! through the same conversion the game loads them with, and saving that patches the files'
+//! text ([`game_data::ron_edit`]) so their comments stay. References stay whole (X-18): a
+//! rename carries through to everything naming the entry (a unit's model too), and an entry
+//! still named cannot be deleted. A unit's model (X-19) comes and goes with the unit: a new
+//! unit gets a copy of another's. No Bevy here.
 
 use std::path::{Path, PathBuf};
 
-use game_client::models::recipe::MODELS_FILE;
+use game_client::models::ModelRecipes;
+use game_client::models::recipe::{self, MODELS_FILE, ModelsFile, RecipeError};
 use game_core::Rules;
 use game_data::{
     AI_FILE, AiFile, BUILDINGS_FILE, BuildingDef, BuildingsFile, Decimal, UNITS_FILE, UnitDef,
@@ -61,7 +63,7 @@ impl Table {
     }
 }
 
-/// The rule files and `ai.ron`: as saved, as edited, and their text on disk.
+/// The rule files, `ai.ron` and `models.ron`: as saved, as edited, and their text on disk.
 #[derive(Debug)]
 pub struct DataDoc {
     dir: PathBuf,
@@ -70,12 +72,14 @@ pub struct DataDoc {
     pub weapons: WeaponsFile,
     /// Only its building names change here, through renames.
     pub ai: AiFile,
-    saved: (UnitsFile, BuildingsFile, WeaponsFile, AiFile),
+    /// The unit models, matched to units by name.
+    pub models: ModelsFile,
+    saved: Saved,
     /// The files' text as last read or written, which saving patches.
-    texts: [String; 4],
-    /// Units renamed since the last save, in order, to carry into `models.ron` on save.
-    unit_renames: Vec<(String, String)>,
+    texts: [String; 5],
 }
+
+type Saved = (UnitsFile, BuildingsFile, WeaponsFile, AiFile, ModelsFile);
 
 fn read(dir: &Path, name: &str) -> Result<String, String> {
     std::fs::read_to_string(dir.join(name)).map_err(|e| format!("{name}: {e}"))
@@ -92,11 +96,13 @@ impl DataDoc {
             read(dir, BUILDINGS_FILE)?,
             read(dir, WEAPONS_FILE)?,
             read(dir, AI_FILE)?,
+            read(dir, MODELS_FILE)?,
         ];
         let units = game_data::parse_units(&texts[0]).map_err(|e| e.to_string())?;
         let buildings = game_data::parse_buildings(&texts[1]).map_err(|e| e.to_string())?;
         let weapons = game_data::parse_weapons(&texts[2]).map_err(|e| e.to_string())?;
         let ai = game_data::parse_ai(&texts[3]).map_err(|e| e.to_string())?;
+        let models = recipe::parse_file(&texts[4]).map_err(|e| e.to_string())?;
         Ok(DataDoc {
             dir: dir.to_owned(),
             saved: (
@@ -104,24 +110,46 @@ impl DataDoc {
                 buildings.clone(),
                 weapons.clone(),
                 ai.clone(),
+                models.clone(),
             ),
             units,
             buildings,
             weapons,
             ai,
+            models,
             texts,
-            unit_renames: Vec::new(),
         })
+    }
+
+    fn current(&self) -> Saved {
+        (
+            self.units.clone(),
+            self.buildings.clone(),
+            self.weapons.clone(),
+            self.ai.clone(),
+            self.models.clone(),
+        )
     }
 
     /// Whether anything changed since the last save.
     pub fn dirty(&self) -> bool {
-        (&self.units, &self.buildings, &self.weapons, &self.ai)
-            != (&self.saved.0, &self.saved.1, &self.saved.2, &self.saved.3)
+        (
+            &self.units,
+            &self.buildings,
+            &self.weapons,
+            &self.ai,
+            &self.models,
+        ) != (
+            &self.saved.0,
+            &self.saved.1,
+            &self.saved.2,
+            &self.saved.3,
+            &self.saved.4,
+        )
     }
 
     /// Whether the files as edited would load in the game: the rules (as the game converts
-    /// them) and `ai.ron` against them.
+    /// them), `ai.ron` against them, and the models.
     ///
     /// # Errors
     /// What the game would refuse, naming the entry.
@@ -129,11 +157,42 @@ impl DataDoc {
         let rules = game_data::to_rules(&self.units, &self.buildings, &self.weapons)
             .map_err(|e| e.to_string())?;
         game_data::to_ai(&self.ai, &rules).map_err(|e| e.to_string())?;
+        self.recipes()?;
         Ok(rules)
     }
 
-    /// Writes the changed files, keeping their comments, and gives renamed units' models their
-    /// new names. Refused while [`DataDoc::check`] fails.
+    /// The models as edited, checked as the game checks them.
+    ///
+    /// # Errors
+    /// What is wrong, naming the model in backticks (as the other checks name entries).
+    pub fn recipes(&self) -> Result<ModelRecipes, String> {
+        ModelRecipes::new(self.models.clone()).map_err(|e| match e {
+            RecipeError::Invalid { model, problem } => {
+                format!("{MODELS_FILE}: model `{model}`: {problem}")
+            }
+            e => e.to_string(),
+        })
+    }
+
+    /// The index in [`DataDoc::models`] of the model drawn for the unit type `unit`.
+    pub fn model_of(&self, unit: &str) -> Option<usize> {
+        self.models.models.iter().position(|m| m.name == unit)
+    }
+
+    /// Gives the unit type `unit` a copy of model `from` (if it has none yet). Returns the
+    /// new model's index.
+    pub fn copy_model(&mut self, unit: &str, from: usize) -> Option<usize> {
+        if self.model_of(unit).is_some() {
+            return None;
+        }
+        let mut model = self.models.models.get(from)?.clone();
+        model.name = unit.to_owned();
+        self.models.models.push(model);
+        Some(self.models.models.len() - 1)
+    }
+
+    /// Writes the changed files, keeping their comments. Refused while [`DataDoc::check`]
+    /// fails.
     ///
     /// # Errors
     /// Why not: the check, or a file that cannot be patched or written.
@@ -144,57 +203,34 @@ impl DataDoc {
             patch_if(&self.texts[1], &self.saved.1, &self.buildings)?,
             patch_if(&self.texts[2], &self.saved.2, &self.weapons)?,
             patch_if(&self.texts[3], &self.saved.3, &self.ai)?,
+            patch_if(&self.texts[4], &self.saved.4, &self.models)?,
         ];
-        let models = self.renamed_models()?;
-        for ((name, text), slot) in [UNITS_FILE, BUILDINGS_FILE, WEAPONS_FILE, AI_FILE]
-            .into_iter()
-            .zip(patched)
-            .zip(&mut self.texts)
-        {
+        let names = [
+            UNITS_FILE,
+            BUILDINGS_FILE,
+            WEAPONS_FILE,
+            AI_FILE,
+            MODELS_FILE,
+        ];
+        for ((name, text), slot) in names.into_iter().zip(patched).zip(&mut self.texts) {
             if let Some(text) = text {
                 std::fs::write(self.dir.join(name), &text).map_err(|e| format!("{name}: {e}"))?;
                 *slot = text;
             }
         }
-        if let Some(text) = models {
-            std::fs::write(self.dir.join(MODELS_FILE), text)
-                .map_err(|e| format!("{MODELS_FILE}: {e}"))?;
-        }
-        self.saved = (
-            self.units.clone(),
-            self.buildings.clone(),
-            self.weapons.clone(),
-            self.ai.clone(),
-        );
-        self.unit_renames.clear();
+        self.saved = self.current();
         Ok(())
-    }
-
-    /// `models.ron` with the units renamed since the last save renamed; `None` if there is no
-    /// such file or nothing in it changes. A model whose new name another model already has
-    /// keeps its old name (the unit is then drawn with that other model).
-    fn renamed_models(&self) -> Result<Option<String>, String> {
-        if self.unit_renames.is_empty() {
-            return Ok(None);
-        }
-        let Ok(old) = std::fs::read_to_string(self.dir.join(MODELS_FILE)) else {
-            return Ok(None);
-        };
-        let mut text = old.clone();
-        for (from, to) in &self.unit_renames {
-            if let Some(renamed) = game_data::ron_edit::rename_entry(&text, "models", from, to)
-                .map_err(|e| format!("{MODELS_FILE}: {e}"))?
-            {
-                text = renamed;
-            }
-        }
-        Ok((text != old).then_some(text))
     }
 
     /// Back to the last save.
     pub fn revert(&mut self) {
-        (self.units, self.buildings, self.weapons, self.ai) = self.saved.clone();
-        self.unit_renames.clear();
+        (
+            self.units,
+            self.buildings,
+            self.weapons,
+            self.ai,
+            self.models,
+        ) = self.saved.clone();
     }
 
     /// The entries' names in `table`, in file order.
@@ -233,7 +269,8 @@ impl DataDoc {
     }
 
     /// Adds an entry to the end of `table`: a copy of entry `copy_of` under a new name, or a
-    /// blank one. Returns its index.
+    /// blank one. Returns its index. A new unit also gets a copy of the model of the unit it
+    /// copies (a blank one: of the first model, which it would be drawn with anyway).
     pub fn add(&mut self, table: Table, copy_of: Option<usize>) -> usize {
         let base = copy_of
             .and_then(|i| self.names(table).get(i).cloned())
@@ -245,6 +282,8 @@ impl DataDoc {
                 let mut unit = copy_of
                     .and_then(|i| self.units.units.get(i).cloned())
                     .unwrap_or_else(|| blank_unit(armour));
+                let model = self.model_of(&unit.name).unwrap_or(0);
+                self.copy_model(&name, model);
                 unit.name = name;
                 self.units.units.push(unit);
                 self.units.units.len() - 1
@@ -273,7 +312,7 @@ impl DataDoc {
     }
 
     /// Removes entry `i` of `table` (nothing if there is none). An armour takes its entries in
-    /// the weapons' `versus` with it.
+    /// the weapons' `versus` with it, a unit its model.
     ///
     /// # Errors
     /// The entry is still named somewhere ([`DataDoc::uses`]): where.
@@ -289,7 +328,14 @@ impl DataDoc {
             ));
         }
         match table {
-            Table::Units => drop(self.units.units.remove(i)),
+            Table::Units => {
+                self.units.units.remove(i);
+                if let Some(m) = self.model_of(&name)
+                    && self.models.models.len() > 1
+                {
+                    self.models.models.remove(m);
+                }
+            }
             Table::Buildings => drop(self.buildings.buildings.remove(i)),
             Table::Weapons => drop(self.weapons.weapons.remove(i)),
             Table::Armours => {
@@ -340,8 +386,9 @@ impl DataDoc {
     }
 
     /// Renames entry `i` of `table` to `to`, and everything that names it: units' and
-    /// buildings' armour, weapon and made-at, weapons' `versus`, the AI's build order, and
-    /// (on save) a unit's model.
+    /// buildings' armour, weapon and made-at, weapons' `versus`, the AI's build order, and a
+    /// unit's model (unless another model already has the new name: the unit is then drawn
+    /// with that one).
     ///
     /// # Errors
     /// `to` is empty or already names another entry of `table`.
@@ -369,7 +416,11 @@ impl DataDoc {
         match table {
             Table::Units => {
                 self.units.units[i].name.clone_from(&to);
-                self.unit_renames.push((from, to));
+                if self.model_of(&to).is_none()
+                    && let Some(m) = self.model_of(&from)
+                {
+                    self.models.models[m].name = to;
+                }
             }
             Table::Buildings => {
                 self.buildings.buildings[i].name.clone_from(&to);
@@ -663,6 +714,72 @@ mod tests {
         let models = std::fs::read_to_string(dir.join(MODELS_FILE)).expect("readable");
         assert!(models.contains("name: \"battle_tank\""));
         assert!(!models.contains("name: \"tank\""));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_new_unit_gets_a_copy_of_a_model_and_a_deleted_one_takes_it_along() {
+        let dir = copy("model");
+        let mut doc = DataDoc::load(&dir).expect("loads");
+        let harvester = doc
+            .names(Table::Units)
+            .iter()
+            .position(|n| n == "harvester");
+        let i = doc.add(Table::Units, harvester);
+        let copied = doc.model_of("harvester_2").expect("a model of its own");
+        let original = doc.model_of("harvester").expect("shipped");
+        assert_eq!(
+            doc.models.models[copied].parts,
+            doc.models.models[original].parts
+        );
+        // A blank unit starts from the first model.
+        let blank = doc.add(Table::Units, None);
+        let m = doc.model_of("new_unit").expect("a model");
+        assert_eq!(doc.models.models[m].parts, doc.models.models[0].parts);
+        doc.remove(Table::Units, blank).expect("unused");
+        assert_eq!(doc.model_of("new_unit"), None);
+
+        doc.models.models[copied].ring = 0.9;
+        doc.check().expect("valid");
+        doc.save().expect("saves");
+        let again = DataDoc::load(&dir).expect("loads again");
+        assert_eq!(again.models, doc.models);
+        assert_eq!(again.units.units[i].name, "harvester_2");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_model_value_changed_and_saved_changes_one_line() {
+        let dir = copy("slider");
+        let before = std::fs::read_to_string(dir.join(MODELS_FILE)).expect("readable");
+        let mut doc = DataDoc::load(&dir).expect("loads");
+        let tank = doc.model_of("tank").expect("shipped");
+        // The barrel, made longer, as its slider would.
+        let barrel = &mut doc.models.models[tank].parts[1].shapes[5];
+        let recipe::Form::Cylinder { height, .. } = &mut barrel.form else {
+            panic!("the barrel is a cylinder: {barrel:?}");
+        };
+        *height = 0.52;
+        assert!(doc.dirty());
+        doc.save().expect("saves");
+        let after = std::fs::read_to_string(dir.join(MODELS_FILE)).expect("readable");
+        let changed: Vec<_> = (before.lines().zip(after.lines()))
+            .filter(|(a, b)| a != b)
+            .collect();
+        assert_eq!(before.lines().count(), after.lines().count());
+        assert_eq!(changed.len(), 1, "{changed:?}");
+        assert_eq!(
+            changed[0].1.replace("0.52", "0.46"),
+            changed[0].0,
+            "{changed:?}"
+        );
+        // The other files are untouched.
+        assert!(!doc.dirty());
+
+        // An invalid model fails the check, naming it.
+        doc.models.models[tank].ring = 0.0;
+        let why = doc.check().expect_err("no ring");
+        assert!(why.contains("model `tank`"), "{why}");
         std::fs::remove_dir_all(dir).ok();
     }
 

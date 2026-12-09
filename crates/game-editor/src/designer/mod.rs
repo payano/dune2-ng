@@ -3,12 +3,15 @@
 //! their comments kept ([`doc`]). A running game picks saved changes up by itself (hot reload,
 //! M4-02); new, renamed or removed types need a new game. A name typed into a form renames
 //! the entry when the field is left (Enter, or a click elsewhere), and with it everything that
-//! names it (X-18).
+//! names it (X-18). The Units tab also shows the selected unit's model on a turntable, with a
+//! form for its recipe in `models.ron` (X-19, [`model_form`], [`preview`]).
 //!
 //! It is a view of `game-editor` beside the map editor ([`EditorView`]): its panels cover the
 //! window while it is shown.
 
 pub mod doc;
+mod model_form;
+mod preview;
 
 use std::collections::BTreeMap;
 
@@ -17,6 +20,10 @@ use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use game_data::{BuildDef, BuildingDef, Decimal, HarvesterDef, UnitDef, WeaponDef};
 
 use doc::{DataDoc, Table};
+use preview::Preview;
+
+/// A message for the status line: its text and whether it is good news.
+type Status = Option<(String, bool)>;
 
 /// Which view of the editor program shows.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -35,7 +42,7 @@ pub struct Designer {
     /// The selected entry of each table.
     selected: [usize; Table::ALL.len()],
     /// The last save's outcome.
-    status: Option<(String, bool)>,
+    status: Status,
 }
 
 impl Designer {
@@ -60,10 +67,13 @@ impl Plugin for DesignerPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<EditorView>()
             .insert_resource(Designer::load())
+            .add_systems(Startup, preview::setup)
+            .add_systems(Update, (preview::rebuild, preview::turn).chain())
             .add_systems(
                 EguiPrimaryContextPass,
                 (
                     view_bar,
+                    preview::register,
                     panel.run_if(resource_equals(EditorView::Designer)),
                 )
                     .chain(),
@@ -93,7 +103,11 @@ pub fn view_bar(mut contexts: EguiContexts, mut view: ResMut<EditorView>) -> Res
     Ok(())
 }
 
-fn panel(mut contexts: EguiContexts, mut designer: ResMut<Designer>) -> Result {
+fn panel(
+    mut contexts: EguiContexts,
+    mut designer: ResMut<Designer>,
+    mut preview: ResMut<Preview>,
+) -> Result {
     let ctx = contexts.ctx_mut()?;
     let mut root = egui::Ui::new(
         ctx.clone(),
@@ -216,6 +230,22 @@ fn panel(mut contexts: EguiContexts, mut designer: ResMut<Designer>) -> Result {
                 }
             });
         });
+
+    if *table == Table::Units
+        && let Some(unit) = doc.units.units.get(selected[*table as usize])
+    {
+        let unit = unit.name.clone();
+        egui::Panel::right("designer model")
+            .resizable(false)
+            .exact_size(430.0)
+            .show(root, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("model scroll")
+                    .show(ui, |ui| {
+                        model_form::model_panel(ui, doc, &unit, &mut preview, status);
+                    });
+            });
+    }
 
     egui::CentralPanel::default().show(root, |ui| {
         egui::ScrollArea::vertical().show(ui, |ui| {

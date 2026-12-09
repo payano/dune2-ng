@@ -37,7 +37,7 @@ pub use recipe::ModelRecipes;
 
 use bevy::prelude::*;
 use game_core::BuildingKind;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use kit::PartMeshes;
 
@@ -97,7 +97,7 @@ impl TeamColor {
 }
 
 /// The parts a model can have. Every model has a [`PartName::Body`].
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PartName {
     /// The hull or chassis; the root's placement moves it.
     Body,

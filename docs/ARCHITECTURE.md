@@ -211,7 +211,8 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   `recipe.rs` (X-01) loads the unit models from `assets/data/models.ron` (client-only data, plain floats; the file
   documents its fields): a palette (`Rgb` or `Team(shade)`), shared pieces, and per unit type (matched by name) a
   selection ring radius, parts (`Body` first) made of kit shapes with `mirror` and `copies`, named mount points,
-  and extras (shapes on a mount, shown only when asked for: later upgrades). `ModelRecipes` checks the file at
+  and extras (shapes on a mount, shown only when asked for: later upgrades). The types also serialise, leaving
+  defaults out, so the designer saves the file with `ron_edit::patch` (X-19). `ModelRecipes` checks the file at
   load (unknown colours, pieces or mounts, bad sizes, unknown fields) and builds a `Blueprint` per recipe;
   `ModelKind` is a recipe's index. `structures.rs` the building models, still in code (parts `Foundation`, `Body`,
   `Scaffold`, and `Turret` for the gun turret, which goes on last while it is built; `spawn_building`,
@@ -327,7 +328,15 @@ help); the game refuses `--editor`. `cargo build --release` builds both into `ta
   own conversion (`to_rules`, then `ai.ron` against it), `save` patches the changed files (`ron_edit::patch`)
   and is refused while the check fails. `mod.rs`: egui lists per table (units, buildings, weapons, armours), a
   form per entry, the global values, Save/Revert and the check's message. A running game takes saved values
-  through hot reload (M4-02).
+  through hot reload (M4-02). `DataDoc` also holds `ai.ron` (X-18: renames carry into its build order) and
+  `models.ron` (X-19: a unit's model is renamed, copied and deleted with it; the check includes the recipes).
+  `preview.rs`: the Units tab's turntable, a camera of its own on render layer 7 rendering the selected unit's
+  model (built with the kit from the recipe as edited, on a plate with its selection ring) into an image egui
+  shows; rebuilt when the recipe, palette, team colour or shown extras change, kept while the recipe is invalid;
+  the camera is spawned on the first frame (egui takes the first camera it sees) and is off while hidden.
+  `model_form.rs`: the form beside it (ring, parts, mounts, each shape's form, place, turn, size, paint,
+  shading, mirror and copies; add, duplicate and remove shapes; extras; the shared palette), numbers rounded to
+  thousandths.
 
 ## Game loop (client)
 ```
@@ -565,7 +574,8 @@ the field docs (comments) and hand layout survive a save from a tool (the design
 text and the serialised value into small syntax trees with byte spans and rewrites only what differs: changed
 scalars in place (`1` and `1.0` count as equal), added fields or entries in their neighbours' style, removed
 ones with the comment lines right above. Fields and map entries match by key in any order; list entries by
-their `name` field if all have one, else by position, in order; anything whose shape changed is written out
+their `name` field if all have one, else by position, in order (renamed entries, as many new as old between the
+same matched neighbours, are paired in order and so keep their place and notes); anything whose shape changed is written out
 whole (one line up to 100 columns, else one entry per line). The result must deserialise to the value, or the
 save fails. `implicit_some` is honoured when the old file enables it.
 
