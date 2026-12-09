@@ -158,7 +158,7 @@ throughout: clippy clean, `cargo test --workspace --release` passes, and in `gam
 passes **with its frozen values unchanged** (these items change structure, not rules).
 
 **Work order:** Q-01 (so the scores count only our code) → Q-02 → Q-03 → Q-04, Q-05 → Q-06 → Q-07 → Q-08 →
-Q-09 → Q-10, Q-11 → Q-12 → Q-13 → Q-14.
+Q-09 → Q-10, Q-11 → Q-12, Q-15 → Q-13 → Q-14.
 
 | ID | Item | Done when | Status |
 |---|---|---|---|
@@ -176,6 +176,7 @@ Q-09 → Q-10, Q-11 → Q-12 → Q-13 → Q-14.
 | Q-12 | The rest of game-client. Large files: `models/structures.rs`, `models/mod.rs`, `models/recipe.rs` (complexity 73), `input/orders.rs` (68), `hud/build_panel.rs` (63), `input/placement.rs`, `view/wrecks.rs`, `view/buildings.rs`, `hud/minimap.rs`, `app/reload.rs`, `args/mod.rs` (mostly tests), `camera/rig.rs` and `terrain/*` (pure maths with long tests: likely wontfix). Also the two signature notes (`load`, `check`) | No open structural issues in game-client, or wontfix with a reason | todo |
 | Q-13 | Check the performance gain from the HUD text fix (`set_text` used to mark every text changed every frame, so they all laid out again) | The owner runs `--bench` and pastes the table; compare with the last bench | todo |
 | Q-14 | Fresh design review: the subjective scores (75% of strict) are from before the cleanup. Run the review (`desloppify review --run-batches`, then import), fix what it finds, rescan | Strict score at or above 85 | todo |
+| Q-15 | Bring existing code up to the CLAUDE.md code-quality rules (written 2026-12-09) where the scan does not check: the 19 `#[expect(clippy::too_many_arguments)]` systems get `SystemParam` groups; the 2 `unwrap()` calls outside tests (`terrain/surface.rs`) become invariant `expect`s or go; unnamed numbers in logic become documented constants | No `too_many_arguments` expects and no `unwrap()` outside tests (grep); a review of each crate finds no unnamed numbers | todo |
 
 ## Later milestones (to be broken down)
 - **M5 Audio, effects & feel:** kira music manager (calm/battle crossfade), 3D-positioned sound effects with voice
