@@ -20,6 +20,13 @@ pub const DEFAULT_SCREENSHOT_FRAMES: u32 = 10;
 pub enum Command {
     /// Boxed: a [`View`] is much larger than nothing at all.
     Run(Box<Mode>),
+    /// Write the map the game would start on (from `--map`, or generated from `--seed`) to
+    /// `path` and exit.
+    SaveMap {
+        path: PathBuf,
+        map: Option<PathBuf>,
+        seed: Option<u64>,
+    },
     Help,
 }
 
@@ -36,6 +43,17 @@ pub enum Mode {
         frames: u32,
         view: View,
     },
+}
+
+impl Mode {
+    /// The options every mode shares.
+    pub fn view(&self) -> &View {
+        match self {
+            Mode::Play { view, .. } | Mode::Bench { view, .. } | Mode::Screenshot { view, .. } => {
+                view
+            }
+        }
+    }
 }
 
 /// What the camera starts showing. `None` means the default: [`DEFAULT_DISTANCE`] from the map
@@ -91,6 +109,10 @@ pub struct View {
     pub no_fog: bool,
     /// Play mode only: no computer opponent (player 1 stays idle).
     pub no_ai: bool,
+    /// A map file to play instead of a generated map.
+    pub map: Option<PathBuf>,
+    /// The seed of the first map (unless `map` is given) and of the simulation.
+    pub seed: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,6 +151,8 @@ pub enum ArgError {
     RallyWithoutScreenshot,
     InvalidPing(String),
     PingWithoutScreenshot,
+    InvalidSeed(String),
+    SaveMapWithMode,
 }
 
 impl fmt::Display for ArgError {
@@ -229,6 +253,17 @@ impl fmt::Display for ArgError {
                 write!(f, "--ping must be two integers like 40,12, got '{value}'")
             }
             Self::PingWithoutScreenshot => write!(f, "--ping only applies to --screenshot"),
+            Self::InvalidSeed(value) => write!(
+                f,
+                "--seed must be a whole number from 0 to 2^64 - 1, in decimal or in hex like \
+                 0x1f, got '{value}'"
+            ),
+            Self::SaveMapWithMode => {
+                write!(
+                    f,
+                    "--save-map cannot be combined with --screenshot or --bench"
+                )
+            }
         }
     }
 }
@@ -258,6 +293,11 @@ Options:
                         of choosing by distance
   --no-fog              Start with the fog of war off: the whole map shows (F2 switches it)
   --no-ai               No computer opponent: the other player's base stands idle
+  --map <PATH>          Play the map file PATH (see assets/maps) instead of a generated map
+  --seed <N>            Seed of the generated map and the simulation (default 0; the F3
+                        overlay shows the current one); decimal or hex like 0x1f
+  --save-map <PATH>     Write the map the game would start on (generated from --seed, or
+                        --map) to the map file PATH and exit, to keep or edit it
   --pick <X,Y>          With --screenshot: pick at pixel X,Y as if the cursor were there,
                         mark the terrain point (yellow) or unit (magenta) hit and log it
   --select <X0,Y0,X1,Y1>
@@ -348,6 +388,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
     let mut bench = false;
     let mut screenshot: Option<PathBuf> = None;
     let mut frames: Option<u32> = None;
+    let mut save_map: Option<PathBuf> = None;
     let mut view = View::default();
 
     while let Some(arg) = args.next() {
@@ -361,6 +402,21 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
                 const FLAG: &str = "--screenshot";
                 let path = PathBuf::from(value(&mut args, FLAG)?);
                 set_once(&mut screenshot, path, FLAG)?;
+            }
+            Some("--map") => {
+                const FLAG: &str = "--map";
+                let path = PathBuf::from(value(&mut args, FLAG)?);
+                set_once(&mut view.map, path, FLAG)?;
+            }
+            Some("--save-map") => {
+                const FLAG: &str = "--save-map";
+                let path = PathBuf::from(value(&mut args, FLAG)?);
+                set_once(&mut save_map, path, FLAG)?;
+            }
+            Some("--seed") => {
+                const FLAG: &str = "--seed";
+                let seed = parse_seed(value(&mut args, FLAG)?)?;
+                set_once(&mut view.seed, seed, FLAG)?;
             }
             Some("--frames") => {
                 const FLAG: &str = "--frames";
@@ -484,6 +540,16 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
     if bench && screenshot.is_some() {
         return Err(ArgError::BenchWithScreenshot);
     }
+    if let Some(path) = save_map {
+        if bench || screenshot.is_some() {
+            return Err(ArgError::SaveMapWithMode);
+        }
+        return Ok(Command::SaveMap {
+            path,
+            map: view.map,
+            seed: view.seed,
+        });
+    }
     if view.pick.is_some() && screenshot.is_none() {
         return Err(ArgError::PickWithoutScreenshot);
     }
@@ -564,6 +630,17 @@ fn parse_frames(value: OsString) -> Result<u32, ArgError> {
         .and_then(|s| s.parse::<u32>().ok())
         .filter(|&n| n > 0)
         .ok_or_else(|| ArgError::InvalidFrames(value.to_string_lossy().into_owned()))
+}
+
+/// Parses a seed in decimal, or in hex after `0x`.
+fn parse_seed(value: OsString) -> Result<u64, ArgError> {
+    value
+        .to_str()
+        .and_then(|s| match s.strip_prefix("0x") {
+            Some(hex) => u64::from_str_radix(hex, 16).ok(),
+            None => s.parse().ok(),
+        })
+        .ok_or_else(|| ArgError::InvalidSeed(value.to_string_lossy().into_owned()))
 }
 
 fn parse_zoom(value: OsString) -> Result<f32, ArgError> {
@@ -905,6 +982,8 @@ mod tests {
             orders: Vec::new(),
             no_fog: false,
             no_ai: false,
+            map: None,
+            seed: None,
         };
         assert_eq!(
             run(&["--zoom", "12.5", "--center", "40,-3"]),
@@ -1321,6 +1400,57 @@ mod tests {
                 "101"
             ]),
             Err(ArgError::InvalidConstruct("101".into()))
+        );
+    }
+
+    #[test]
+    fn map_and_seed_apply_to_any_mode() {
+        let Mode::Play { view, .. } = run(&["--map", "maps/a.ron", "--seed", "0x1F"]) else {
+            panic!("play");
+        };
+        assert_eq!(view.map, Some(PathBuf::from("maps/a.ron")));
+        assert_eq!(view.seed, Some(31));
+        let Mode::Screenshot { view, .. } = run(&["--screenshot", "a.png", "--seed", "42"]) else {
+            panic!("screenshot");
+        };
+        assert_eq!(view.seed, Some(42));
+        for bad in ["-1", "0x", "x1", "18446744073709551616"] {
+            assert_eq!(
+                parse_strs(&["--seed", bad]),
+                Err(ArgError::InvalidSeed(bad.into()))
+            );
+        }
+        assert_eq!(
+            parse_strs(&["--map", "a", "--map", "b"]),
+            Err(ArgError::Repeated("--map"))
+        );
+    }
+
+    #[test]
+    fn save_map_writes_instead_of_playing() {
+        assert_eq!(
+            parse_strs(&["--seed", "7", "--save-map", "out.ron"]),
+            Ok(Command::SaveMap {
+                path: PathBuf::from("out.ron"),
+                map: None,
+                seed: Some(7),
+            })
+        );
+        assert_eq!(
+            parse_strs(&["--save-map", "out.ron", "--map", "in.ron"]),
+            Ok(Command::SaveMap {
+                path: PathBuf::from("out.ron"),
+                map: Some(PathBuf::from("in.ron")),
+                seed: None,
+            })
+        );
+        assert_eq!(
+            parse_strs(&["--save-map", "out.ron", "--screenshot", "a.png"]),
+            Err(ArgError::SaveMapWithMode)
+        );
+        assert_eq!(
+            parse_strs(&["--save-map", "out.ron", "--bench"]),
+            Err(ArgError::SaveMapWithMode)
         );
     }
 }

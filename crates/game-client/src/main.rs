@@ -46,6 +46,7 @@ const EXIT_DATA: u8 = 65;
 fn main() -> ExitCode {
     let mode = match args::parse(std::env::args_os().skip(1)) {
         Ok(args::Command::Run(mode)) => *mode,
+        Ok(args::Command::SaveMap { path, map, seed }) => return save_map(&path, map, seed),
         Ok(args::Command::Help) => {
             print!("{}", args::usage());
             return ExitCode::SUCCESS;
@@ -103,7 +104,22 @@ fn main() -> ExitCode {
             return ExitCode::from(EXIT_DATA);
         }
     };
-    let mut app = match app::build(mode, rules, &ai, recipes) {
+    let view = mode.view();
+    let seed = view.seed.unwrap_or(scenario::START_SEED);
+    let world = match &view.map {
+        Some(path) => match load_map(path) {
+            Ok(data) => match scenario::start_on_map(&data, seed, rules) {
+                Ok(world) => world,
+                Err(err) => {
+                    eprintln!("error: {}: {err}", path.display());
+                    return ExitCode::from(EXIT_DATA);
+                }
+            },
+            Err(code) => return code,
+        },
+        None => scenario::start(seed, rules),
+    };
+    let mut app = match app::build(mode, world, seed, &ai, recipes) {
         Ok(app) => app,
         Err(err) => {
             eprintln!("error: {err}");
@@ -113,5 +129,59 @@ fn main() -> ExitCode {
     match app.run() {
         AppExit::Success => ExitCode::SUCCESS,
         AppExit::Error(code) => ExitCode::from(code.get()),
+    }
+}
+
+/// Loads the map file at `path`, or prints why not and gives the exit code.
+fn load_map(path: &std::path::Path) -> Result<game_data::MapData, ExitCode> {
+    game_data::load_map(path).map_err(|err| {
+        eprintln!("error: cannot load the map: {err}");
+        ExitCode::from(EXIT_DATA)
+    })
+}
+
+/// `--save-map`: writes the map the game would start on to `path`: the map file `map` as it
+/// loads, or the map generated from `seed` with its starts ([`scenario::start_map`]).
+fn save_map(
+    path: &std::path::Path,
+    map: Option<std::path::PathBuf>,
+    seed: Option<u64>,
+) -> ExitCode {
+    let data = match &map {
+        Some(from) => match load_map(from) {
+            Ok(data) => data,
+            Err(code) => return code,
+        },
+        None => {
+            let rules = match game_data::load_shipped_rules() {
+                Ok(rules) => rules,
+                Err(err) => {
+                    eprintln!("error: cannot load the game data: {err}");
+                    return ExitCode::from(EXIT_DATA);
+                }
+            };
+            match scenario::start_map(seed.unwrap_or(scenario::START_SEED), rules) {
+                Ok(data) => data,
+                Err(err) => {
+                    eprintln!("error: {err}");
+                    return ExitCode::from(EXIT_DATA);
+                }
+            }
+        }
+    };
+    match game_data::save_map(path, &data) {
+        Ok(()) => {
+            let (w, h) = (data.map.width(), data.map.height());
+            println!(
+                "saved a {w}x{h} map with {} starts to {}",
+                data.starts.len(),
+                path.display()
+            );
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("error: cannot save the map: {err}");
+            ExitCode::from(EXIT_DATA)
+        }
     }
 }

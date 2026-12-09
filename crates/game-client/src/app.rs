@@ -32,27 +32,27 @@ use crate::speed::SpeedPlugin;
 use crate::terrain;
 use crate::units::UnitsPlugin;
 
-/// Seed of the first map and simulation; R moves on to the next ([`scenario::next_seed`]).
-const START_SEED: u64 = 0;
-
 /// Sky colour behind the map until M1-23 brings a real sky.
 const SKY: Color = Color::srgb(0.72, 0.62, 0.50);
 
-/// The app for `mode`, with a world made from `rules` (the loaded data files) and, in play
+/// The app for `mode`, starting on `world` (set up by `main`: [`scenario::start`] or
+/// [`scenario::start_on_map`]) whose simulation was seeded with `seed`, and, in play
 /// mode, computer opponents playing by `ai` (unless `--no-ai`).
 ///
 /// # Errors
 /// `--produce` names something the local player cannot produce at the start.
 ///
 /// # Panics
-/// If `--ghost` names a building type `rules` lack (`main` checks that first).
+/// If `--ghost` names a building type the rules lack (`main` checks that first).
 pub fn build(
     mode: Mode,
-    rules: game_core::Rules,
+    world: game_core::World,
+    seed: u64,
     ai: &game_core::AiConfig,
     recipes: ModelRecipes,
 ) -> Result<App, String> {
     let mut app = App::new();
+    let rules = world.rules().clone();
     let view = match mode {
         Mode::Play { fullscreen, view } => {
             app.add_plugins(DefaultPlugins.set(display::window_plugin(fullscreen)))
@@ -127,7 +127,7 @@ pub fn build(
     let roster = Roster::new(&rules, &recipes);
     // Before the models plugin, which otherwise loads the shipped recipes itself.
     app.insert_resource(recipes);
-    let mut world = scenario::start(START_SEED, rules);
+    let mut world = world;
     let mut placed = Vec::new();
     for (name, origin) in &view.place {
         let kind = world
@@ -223,7 +223,7 @@ pub fn build(
         crate::wrecks::WrecksPlugin,
     ))
     .insert_resource(crate::wrecks::StartEvents(start_events))
-    .insert_resource(Sim::new(world, START_SEED))
+    .insert_resource(Sim::new(world, seed))
     .insert_resource(roster)
     .insert_resource(StartView(view))
     .insert_resource(ClearColor(SKY))

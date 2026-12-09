@@ -15,6 +15,7 @@ use game_core::{
     Ai, AiConfig, BuildingId, BuildingKind, Command, FxVec, Item, Map, PlaceError, PlayerId, Rules,
     Terrain, UnitKind, World,
 };
+use game_data::MapData;
 
 use crate::models::{ModelKind, ModelRecipes, TeamColor};
 use crate::sim::{PendingCommands, Sim};
@@ -24,6 +25,10 @@ pub const NEW_MAP_KEY: KeyCode = KeyCode::KeyR;
 
 /// The player at this computer: the only one whose units can be selected and ordered.
 pub const LOCAL_PLAYER: PlayerId = PlayerId(0);
+
+/// Seed of the first map and simulation unless `--seed` gives another; R moves on to the
+/// next ([`next_seed`]).
+pub const START_SEED: u64 = 0;
 
 /// Players in the starting setup.
 pub const PLAYERS: u8 = 2;
@@ -114,6 +119,115 @@ pub fn start(seed: u64, rules: Rules) -> World {
         set_up_players(&mut world);
     }
     world
+}
+
+/// The map [`start`] sets up on for `seed` (paved where bases were cramped), without its
+/// buildings, with every player's start: the tile its yard is centred on. What `--save-map`
+/// writes, so a generated map can be kept, edited and played again with [`start_on_map`].
+///
+/// # Errors
+/// A player got no construction yard on this map.
+pub fn start_map(seed: u64, rules: Rules) -> Result<MapData, String> {
+    let world = start(seed, rules);
+    let yard = world.rules().building_kind(START_BUILDING);
+    let starts = (0..PLAYERS)
+        .map(|player| {
+            world
+                .buildings()
+                .iter()
+                .find(|b| b.owner == PlayerId(player) && Some(b.kind) == yard)
+                .map(|b| (b.origin.0 + b.size.0 / 2, b.origin.1 + b.size.1 / 2))
+                .ok_or_else(|| {
+                    format!("seed {seed:#x} has no site for player {player}'s {START_BUILDING}")
+                })
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(MapData {
+        map: world_map_bare(&world),
+        starts,
+    })
+}
+
+/// Builds the starting world on a loaded map (`--map`), with the simulation seeded by `seed`:
+/// every player's construction yard centred on its start (the first [`PLAYERS`] of
+/// `data.starts`), then a refinery beside each toward its own ore (ore nearer its start than
+/// any other, as [`place_refinery`] places it at a generated start), then starting credits and
+/// units as on a generated map. Nothing is moved or paved: the map is as its maker left it.
+///
+/// # Errors
+/// Too few starts, a yard that does not fit on its start, or no site for a refinery, each
+/// naming the player and start.
+pub fn start_on_map(data: &MapData, seed: u64, rules: Rules) -> Result<World, String> {
+    let players = usize::from(PLAYERS);
+    if data.starts.len() < players {
+        return Err(format!(
+            "the map has {} start positions; this game needs {players}",
+            data.starts.len()
+        ));
+    }
+    if data.starts.len() > players {
+        info!(
+            "the map has {} start positions; the first {players} are played",
+            data.starts.len()
+        );
+    }
+    let starts = &data.starts[..players];
+    let yard = rules
+        .building_kind(START_BUILDING)
+        .ok_or_else(|| format!("no building type '{START_BUILDING}' in the rules"))?;
+    let refinery = rules.building_kind(START_REFINERY);
+    let mut world = World::new(rules, data.map.clone(), seed);
+    let (w, h) = footprint(&world, yard).expect("a building type");
+    let mut yards = Vec::new();
+    for (player, &(x, y)) in (0..PLAYERS).zip(starts) {
+        let origin = (x - w / 2, y - h / 2);
+        let owner = PlayerId(player);
+        // A first building has no base to be near.
+        match world.can_place(owner, yard, origin) {
+            Ok(()) | Err(PlaceError::TooFar) => {}
+            Err(error) => {
+                return Err(format!(
+                    "player {player}'s start ({x}, {y}): the {START_BUILDING} does not fit there ({error})"
+                ));
+            }
+        }
+        world
+            .spawn_building(owner, yard, origin)
+            .map_err(|error| format!("player {player}'s start ({x}, {y}): {error}"))?;
+        yards.push(origin);
+    }
+    // The building each base's units gather by: the refinery, or else the yard.
+    let mut lasts = Vec::new();
+    for (player, &start) in (0..PLAYERS).zip(starts) {
+        let owner = PlayerId(player);
+        let mut last = (yards[usize::from(player)], (w, h));
+        if let Some(kind) = refinery {
+            let nearest = |tile: (i32, i32)| {
+                let own = distance_sq(tile, start);
+                starts
+                    .iter()
+                    .filter(|&&other| other != start)
+                    .all(|&other| own < distance_sq(tile, other))
+            };
+            let id = place_refinery(&mut world, owner, kind, last.0, &|x, y| nearest((x, y)))
+                .ok_or_else(|| {
+                    format!(
+                        "player {player}'s start {start:?}: no site for the {START_REFINERY} beside the {START_BUILDING}"
+                    )
+                })?;
+            let b = world.building(id).expect("just built");
+            last = (b.origin, b.size);
+        }
+        lasts.push(last);
+    }
+    // Units last, so none stands where a refinery would go.
+    for ((player, &start), (origin, size)) in (0..PLAYERS).zip(starts).zip(lasts) {
+        let owner = PlayerId(player);
+        world.set_credits(owner, START_CREDITS);
+        let region = home_region(world.map(), origin, size);
+        spawn_group(&mut world, owner, start, region);
+    }
+    Ok(world)
 }
 
 /// How many times [`start`] paves cramped bases and seeks the bases again at most.
@@ -247,7 +361,7 @@ fn set_up_in_order(world: &mut World, order: &[u8]) {
         // At least HALF_MARGIN tiles into its own half of the map.
         let own_half = |x: i32| side * (x - centre.0) >= HALF_MARGIN;
         // Ore on its own side of the centre line (a column on it holds none).
-        let own_ore = |x: i32| side * (2 * x + 1 - width) > 0;
+        let own_ore = |x: i32, _| side * (2 * x + 1 - width) > 0;
         let base = yard
             .and_then(|kind| place_base(world, owner, kind, refinery, home, own_half, &own_ore));
         match base {
@@ -298,7 +412,7 @@ const ROOM_COPIES: usize = 4;
 /// Places `owner`'s yard (`kind`) and refinery (`refinery`, if the rules have one) near `home`
 /// where its own ore is close by path.
 ///
-/// Its own ore is the ore whose column passes `own_ore` (all ore, if none does): ore on the
+/// Its own ore is the ore on tiles passing `own_ore` (all ore, if none does): ore on the
 /// far side of the map, even when a short drive away, is the enemy's to take, and harvesters
 /// sent there drive into its guns. Every valid yard site whose centre column passes `own_half`
 /// (or every valid site, if none does) is scored by its drive to own ore ([`drive_to_ore`])
@@ -322,7 +436,7 @@ fn place_base(
     refinery: Option<BuildingKind>,
     home: (i32, i32),
     own_half: impl Fn(i32) -> bool,
-    own_ore: &dyn Fn(i32) -> bool,
+    own_ore: &dyn Fn(i32, i32) -> bool,
 ) -> Option<(i32, i32)> {
     let (w, h) = footprint(world, kind)?;
     let centre_of = |(x, y): (i32, i32)| (x + w / 2, y + h / 2);
@@ -509,13 +623,13 @@ fn reaches_ore(world: &World, owner: PlayerId) -> bool {
 }
 
 /// Places `owner`'s refinery where the rules allow, preferring the site with the shortest drive
-/// to its own ore (in a column passing `own_ore`, see [`to_ore`]; [`drive_to_ore`]), then the one nearest the yard at `yard_site`.
+/// to its own ore (on a tile passing `own_ore`, see [`to_ore`]; [`drive_to_ore`]), then the one nearest the yard at `yard_site`.
 fn place_refinery(
     world: &mut World,
     owner: PlayerId,
     kind: BuildingKind,
     yard_site: (i32, i32),
-    own_ore: &dyn Fn(i32) -> bool,
+    own_ore: &dyn Fn(i32, i32) -> bool,
 ) -> Option<BuildingId> {
     let size = footprint(world, kind)?;
     let candidates: Vec<(i32, i32)> = sites_by_distance(world, size, yard_site)
@@ -527,12 +641,12 @@ fn place_refinery(
     world.spawn_building(owner, kind, site).ok()
 }
 
-/// For every tile, the cost of the cheapest drive from it to ore in a column passing `own`, or
+/// For every tile, the cost of the cheapest drive from it to ore on a tile passing `own`, or
 /// to any ore if no ore tile does ([`ore::drive_costs`]).
-fn to_ore(map: &Map, own: &dyn Fn(i32) -> bool) -> Vec<u32> {
+fn to_ore(map: &Map, own: &dyn Fn(i32, i32) -> bool) -> Vec<u32> {
     let ore = |x, y| map.get(x, y).is_some_and(|t| t.ore > 0);
-    let any_own = (0..map.height()).any(|y| (0..map.width()).any(|x| own(x) && ore(x, y)));
-    ore::drive_costs(map, |x, y| ore(x, y) && (own(x) || !any_own))
+    let any_own = (0..map.height()).any(|y| (0..map.width()).any(|x| own(x, y) && ore(x, y)));
+    ore::drive_costs(map, |x, y| ore(x, y) && (own(x, y) || !any_own))
 }
 
 /// The ore fields of `map`: its 8-connected groups of ore tiles, each as row-major tile
@@ -709,7 +823,7 @@ fn best_site(
 /// ore. `None` if nothing passable touches it.
 fn home_region(map: &Map, site: (i32, i32), size: (i32, i32)) -> Option<u32> {
     let pathfinder = Pathfinder::new(map);
-    let to_ore = to_ore(map, &|_| true);
+    let to_ore = to_ore(map, &|_, _| true);
     let passable: Vec<(i32, i32)> = ring(map, site, size)
         .filter(|&(x, y)| map.is_passable(x, y))
         .collect();
@@ -1072,6 +1186,110 @@ mod tests {
             }
         }
         assert!(without_own_ore(world).is_empty(), "seed {seed}");
+    }
+
+    #[test]
+    fn a_saved_map_plays_with_the_same_bases() {
+        // M4-05: a generated start saved as a map file and played from it puts every yard on
+        // the same tiles, and the bases pass the start checks: room to grow and ore of their own.
+        let mut seeds: Vec<u64> = (0..6).collect();
+        seeds.extend(std::iter::successors(Some(next_seed(0)), |&s| Some(next_seed(s))).take(6));
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let rules = rules();
+        std::thread::scope(|scope| {
+            for chunk in seeds.chunks(seeds.len().div_ceil(threads)) {
+                let rules = &rules;
+                scope.spawn(move || {
+                    for &seed in chunk {
+                        let data = start_map(seed, rules.clone()).unwrap();
+                        let text = data.to_text().unwrap();
+                        let loaded = game_data::map_file::map_from_str(&text).unwrap();
+                        assert!(loaded == data, "seed {seed:#x}: the file changed the map");
+                        let world = start_on_map(&loaded, seed, rules.clone()).unwrap();
+                        let generated = start(seed, rules.clone());
+                        check_loaded_start(&world, &format!("seed {seed:#x}"));
+                        let yards = |w: &World| {
+                            let mut yards: Vec<_> = (w.buildings().iter())
+                                .filter(|b| b.kind == BuildingKind(0))
+                                .map(|b| (b.owner, b.origin))
+                                .collect();
+                            yards.sort_unstable();
+                            yards
+                        };
+                        assert_eq!(yards(&world), yards(&generated), "seed {seed:#x}");
+                    }
+                });
+            }
+        });
+    }
+
+    /// Panics unless every player of `world`, started on a loaded map, has a yard, a
+    /// refinery, its credits and group, room to grow and ore of its own.
+    fn check_loaded_start(world: &World, what: &str) {
+        let yard = world.rules().building_kind(START_BUILDING).unwrap();
+        let refinery = world.rules().building_kind(START_REFINERY).unwrap();
+        for player in 0..PLAYERS {
+            let owner = PlayerId(player);
+            let kinds: Vec<BuildingKind> = (world.buildings().iter())
+                .filter(|b| b.owner == owner)
+                .map(|b| b.kind)
+                .collect();
+            assert_eq!(kinds, [yard, refinery], "{what}, player {player}");
+            assert_eq!(world.credits(owner), START_CREDITS);
+            let units = world.units().iter().filter(|u| u.owner == owner).count();
+            assert_eq!(units, GROUP.len(), "{what}, player {player}");
+        }
+        for (player, room, full) in bases_room(world, 0) {
+            assert!(
+                room >= full,
+                "{what}, player {player}: room for {room} of {full}"
+            );
+        }
+        check_own_ore(world, 0);
+    }
+
+    #[test]
+    fn the_shipped_maps_play() {
+        let dir = game_data::find_data_dir().unwrap().join("../maps");
+        let mut paths: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|e| e == "ron"))
+            .collect();
+        paths.sort();
+        assert!(!paths.is_empty(), "no maps in {}", dir.display());
+        for path in paths {
+            let data = game_data::load_map(&path).unwrap_or_else(|e| panic!("{e}"));
+            let world = start_on_map(&data, 0, rules()).unwrap_or_else(|e| panic!("{e}"));
+            check_loaded_start(&world, &path.display().to_string());
+        }
+    }
+
+    #[test]
+    fn a_loaded_map_names_the_start_that_does_not_work() {
+        let data = |starts| MapData {
+            map: rock_map(40, 20),
+            starts,
+        };
+        let world = start_on_map(&data(vec![(10, 10), (30, 10)]), 0, rules()).unwrap();
+        let yards: Vec<_> = (world.buildings().iter())
+            .filter(|b| b.kind == BuildingKind(0))
+            .map(|b| {
+                (
+                    b.owner,
+                    b.origin.0 + b.size.0 / 2,
+                    b.origin.1 + b.size.1 / 2,
+                )
+            })
+            .collect();
+        assert_eq!(yards, [(PlayerId(0), 10, 10), (PlayerId(1), 30, 10)]);
+        let error = start_on_map(&data(vec![(10, 10), (39, 10)]), 0, rules()).unwrap_err();
+        assert!(error.contains("player 1's start (39, 10)"), "{error}");
+        assert!(error.contains("off the map"), "{error}");
+        let error = start_on_map(&data(vec![(10, 10), (11, 10)]), 0, rules()).unwrap_err();
+        assert!(error.contains("player 1's start (11, 10)"), "{error}");
+        let error = start_on_map(&data(vec![(10, 10)]), 0, rules()).unwrap_err();
+        assert!(error.contains("1 start positions"), "{error}");
     }
 
     #[test]

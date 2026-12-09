@@ -17,12 +17,15 @@
 //! - `ai.ron` ([`AiFile`]): how computer players play ([`AiConfig`]); names building types,
 //!   so it is converted against the rules ([`to_ai`]).
 //!
+//! - Map files in `assets/maps` ([`map_file`]): terrain, heights, ore and start positions.
+//!
 //! Units and buildings name their armour type and units their weapon, so all three files
 //! are loaded together.
 //!
 //! The order of the entries is the kind id: the first unit is `UnitKind(0)`.
 
 pub mod decimal;
+pub mod map_file;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -35,6 +38,7 @@ use game_core::{
 use serde::{Deserialize, Serialize};
 
 pub use decimal::Decimal;
+pub use map_file::{MapData, MapError, load_map, save_map};
 
 /// File name of the unit types in the data directory.
 pub const UNITS_FILE: &str = "units.ron";
@@ -234,6 +238,8 @@ pub enum DataError {
     Value { file: String, message: String },
     /// The tables break a rule of the simulation.
     Rules { error: RulesError },
+    /// A map file is refused (see [`map_file`]).
+    Map { file: String, error: MapError },
 }
 
 impl fmt::Display for DataError {
@@ -248,6 +254,7 @@ impl fmt::Display for DataError {
             DataError::Parse { file, error } => write!(f, "{file}: {error}"),
             DataError::Value { file, message } => write!(f, "{file}: {message}"),
             DataError::Rules { error } => write!(f, "invalid rules: {error}"),
+            DataError::Map { file, error } => write!(f, "{file}: {error}"),
         }
     }
 }

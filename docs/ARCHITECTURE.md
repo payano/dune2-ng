@@ -107,6 +107,11 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   and the setup runs again on that map (up to 3 rounds); about a third of starts are paved. Setup takes about
   0.6 to 2 s. `LOCAL_PLAYER` is player 0. The `Roster` resource maps unit kinds to models (by name) and players to team
   colours. R (`new_map_on_key`) replaces the world with the next seed of a fixed SplitMix64 sequence.
+  `--seed` picks the first seed (`START_SEED`, 0, by default). On a map file (`--map`, `start_on_map`) none of
+  the site search runs: every yard is centred on its start, then each refinery placed beside it toward its own
+  ore (ore nearer its start than any other start), then credits and units; a yard or refinery that does not fit
+  is an error naming the player and start. `start_map` is what `--save-map` writes: the map a seed sets up on
+  (paved, without buildings) with each yard's centre as the start, so the same bases come back when it is played.
 - `units.rs`: `UnitsPlugin` (M1-12): one model per sim unit (`UnitView { id, yaw }` on the model root), spawned,
   placed and despawned by unit id each frame. Drawn at `lerp(prev_pos, pos, Time<Fixed>::overstep_fraction)`, so
   motion is linear in time at any refresh rate (one tick behind the sim); height from the sim's ground, tilted with
@@ -460,6 +465,16 @@ Later:
 - Units move on the 2D grid (`FxVec`); their height comes from the map. Only projectiles and aircraft carry a
   fixed-point height of their own.
 - Line of sight (fog of war, direct fire) samples terrain height along the line with integer maths.
+
+## Map files (`game-data`, M4-05)
+`game_data::map_file`: RON files in `assets/maps/` holding a format version, the size, start positions (the
+tile each player's yard is centred on, 2 to 4), terrain as one string of letters per row, corner heights as one
+string of base-36 digits per corner row (0 to 35 steps), and ore as runs `(x, y, [amounts])` eastward. Rows keep
+the files readable and their diffs small. Loading (`load_map` → `MapData { map, starts }`) refuses a file of
+another version, a wrong size or row length, a bad character, ore off the map, on rock or mountain, zero or given
+twice, and starts that are too few or many, off the map, shared or not on flat rock, each with a `MapError`
+naming what and where. Writing (`save_map`, `MapData::to_text`) is the exact inverse. The client builds the world
+from a loaded map (`scenario::start_on_map`); map contents reach the checksum through the world's map, as before.
 
 ## Rendering (3D, Bevy)
 - **Terrain:** the height layer becomes a mesh in chunks (32×32 tiles), each at a level of detail chosen by its
