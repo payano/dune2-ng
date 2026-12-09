@@ -412,6 +412,7 @@ Options:
   --zoom <DIST>         Start with the camera DIST tiles from the point it looks at
   --center <X,Y>        Start looking at tile X,Y (default: the map centre)
   --pick <X,Y>          With --screenshot: the cursor is at pixel X,Y (shows the brush)
+  --designer            Start in the unit designer (the bar at the top switches views)
   -h, --help            Show this help
 
 Keys:

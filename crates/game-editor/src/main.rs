@@ -5,6 +5,7 @@
 // Bevy system parameters are written without their lifetimes, as in the client.
 #![allow(elided_lifetimes_in_paths)]
 
+mod designer;
 mod editor;
 
 use std::ffi::OsString;
@@ -21,6 +22,7 @@ use game_client::scenario::{self, Roster};
 use game_client::sim::Sim;
 use game_client::units::UnitsPlugin;
 
+use designer::{DesignerPlugin, EditorView};
 use editor::{Editor, EditorPlugin, EditorStart};
 
 /// Exit code for invalid command-line arguments (BSD `EX_USAGE`).
@@ -31,7 +33,17 @@ const EXIT_DATA: u8 = 65;
 /// The arguments are the game's `--editor` ones: a map file, `--seed`, `--windowed` and the
 /// screenshot options.
 fn main() -> ExitCode {
-    let given = std::iter::once(OsString::from("--editor")).chain(std::env::args_os().skip(1));
+    // `--designer` is this program's own: start in the unit designer.
+    let mut designer = false;
+    let rest: Vec<OsString> = std::env::args_os()
+        .skip(1)
+        .filter(|a| {
+            let it = a == "--designer";
+            designer |= it;
+            !it
+        })
+        .collect();
+    let given = std::iter::once(OsString::from("--editor")).chain(rest);
     let mode = match args::parse(given) {
         Ok(args::Command::Run(mode)) => *mode,
         Ok(args::Command::Help) => {
@@ -54,11 +66,16 @@ fn main() -> ExitCode {
             return ExitCode::from(EXIT_DATA);
         }
     };
-    run_editor(mode, rules)
+    let view = if designer {
+        EditorView::Designer
+    } else {
+        EditorView::Map
+    };
+    run_editor(mode, rules, view)
 }
 
 /// The map editor on the map file given, or on the map generated from `--seed`.
-fn run_editor(mode: Mode, rules: game_core::Rules) -> ExitCode {
+fn run_editor(mode: Mode, rules: game_core::Rules, start_view: EditorView) -> ExitCode {
     let view = mode.view();
     let seed = view.seed.unwrap_or(scenario::START_SEED);
     let data = match &view.map {
@@ -93,7 +110,9 @@ fn run_editor(mode: Mode, rules: game_core::Rules) -> ExitCode {
             }
         ),
     };
-    exit_code(build_editor(mode, start, rules, recipes).run())
+    let mut app = build_editor(mode, start, rules, recipes);
+    app.insert_resource(start_view);
+    exit_code(app.run())
 }
 
 fn exit_code(exit: AppExit) -> ExitCode {
@@ -134,7 +153,7 @@ fn build_editor(
         .insert_resource(editor)
         // The whole map shows: there is no player to see it.
         .insert_resource(game_client::fog::Fog { enabled: false })
-        .add_plugins(EditorPlugin);
+        .add_plugins((EditorPlugin, DesignerPlugin));
     scene(&mut app, sim, view);
     app
 }

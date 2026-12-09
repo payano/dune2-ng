@@ -321,6 +321,14 @@ help); the game refuses `--editor`. `cargo build --release` builds both into `ta
   numbers them afresh). The checks report each placed piece the game would refuse as a problem of its player's
   start. The side panel scrolls.
 
+- `designer/` (X-17): the unit designer, the program's second view (`EditorView`: a switch at the top right,
+  `--designer` starts in it; the map editor's input and panel systems run only in the Map view). `doc.rs` (no
+  Bevy): `DataDoc`, the three rule files as their `game_data` serde types plus their text; `check` is the game's
+  own conversion (`to_rules`, then `ai.ron` against it), `save` patches the changed files (`ron_edit::patch`)
+  and is refused while the check fails. `mod.rs`: egui lists per table (units, buildings, weapons, armours), a
+  form per entry, the global values, Save/Revert and the check's message. A running game takes saved values
+  through hot reload (M4-02).
+
 ## Game loop (client)
 ```
 every frame:

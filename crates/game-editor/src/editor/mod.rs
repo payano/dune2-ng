@@ -33,6 +33,7 @@ use game_core::mapgen::MapGenParams;
 use game_core::{Rules, World};
 use game_data::MapData;
 
+use crate::designer::{EditorView, view_bar};
 use edit::{Doc, NEW_MAX_SIDE, NEW_MIN_SIDE, Op};
 use game_client::camera::MapView;
 use game_client::hud::HudHover;
@@ -215,30 +216,38 @@ impl Plugin for EditorPlugin {
             .add_systems(
                 Update,
                 (
-                    keys,
+                    keys.run_if(map_view),
                     perform,
                     show_doc.before(game_client::camera::apply),
                     watch_game,
-                    draw_starts,
+                    draw_starts.run_if(map_view),
                 )
                     .chain(),
             )
             .add_systems(
                 Update,
                 (
-                    tools::tool_keys,
-                    tools::paint,
+                    tools::tool_keys.run_if(map_view),
+                    tools::paint.run_if(map_view),
                     generator::run_generator,
                     checks::run_checks,
-                    tools::draw_brush,
-                    checks::draw_checks,
+                    tools::draw_brush.run_if(map_view),
+                    checks::draw_checks.run_if(map_view),
                 )
                     .chain()
                     .after(perform)
                     .after(PickingSet),
             )
-            .add_systems(EguiPrimaryContextPass, panel);
+            .add_systems(
+                EguiPrimaryContextPass,
+                panel.after(view_bar).run_if(map_view),
+            );
     }
+}
+
+/// Whether the map editor shows (not the designer); always, in an app without views.
+fn map_view(view: Option<Res<EditorView>>) -> bool {
+    view.is_none_or(|v| *v == EditorView::Map)
 }
 
 /// Ctrl+Z undo, Ctrl+Y or Ctrl+Shift+Z redo, Ctrl+S save. egui takes the keys while a text
