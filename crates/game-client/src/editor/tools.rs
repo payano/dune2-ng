@@ -11,17 +11,23 @@
 //! per stroke; with Shift the drag flattens them to the level where it began. The Ramp tool
 //! puts a ramp down the cliff clicked ([`ramp_at`]) and a right click takes away the ramp
 //! under the cursor.
+//!
+//! The Start tool (M4-10) places a start position with a click where a construction yard
+//! fits ([`start_fits`]), up to [`MAX_STARTS`]; a drag that begins on a start moves it, a
+//! right click takes it away.
 
 use std::collections::BTreeSet;
 
 use bevy::prelude::*;
 use game_core::relief::{DOWNHILL, MAX_LEVEL, RampProblem};
-use game_core::{Ramp, Relief, Terrain};
+use game_core::{PlayerId, Ramp, Relief, Terrain, World};
+use game_data::map_file::MAX_STARTS;
 
 use super::edit::Op;
 use super::{Editor, Status};
 use crate::hud::HudHover;
 use crate::picking::Pointer;
+use crate::scenario::START_BUILDING;
 use crate::sim::{self, Sim};
 use crate::terrain::STEP_HEIGHT;
 
@@ -38,10 +44,12 @@ pub enum Tool {
     Height,
     /// Places a ramp down a cliff (left click) or takes one away (right click).
     Ramp,
+    /// Places (left click), moves (left drag) or takes away (right click) a start position.
+    Start,
 }
 
-/// The toolbox, in the order shown; the number keys 1 to 8 pick them.
-pub const TOOLS: [Tool; 8] = [
+/// The toolbox, in the order shown; the number keys 1 to 9 pick them.
+pub const TOOLS: [Tool; 9] = [
     Tool::Terrain(Terrain::Sand),
     Tool::Terrain(Terrain::Dunes),
     Tool::Terrain(Terrain::Rock),
@@ -50,6 +58,7 @@ pub const TOOLS: [Tool; 8] = [
     Tool::ClearOre,
     Tool::Height,
     Tool::Ramp,
+    Tool::Start,
 ];
 
 /// The keys that pick the [`TOOLS`], in the same order.
@@ -62,6 +71,7 @@ pub const TOOL_KEYS: [KeyCode; TOOLS.len()] = [
     KeyCode::Digit6,
     KeyCode::Digit7,
     KeyCode::Digit8,
+    KeyCode::Digit9,
 ];
 
 impl Tool {
@@ -75,6 +85,7 @@ impl Tool {
             Tool::ClearOre => "Clear ore",
             Tool::Height => "Height",
             Tool::Ramp => "Ramp",
+            Tool::Start => "Start",
         }
     }
 
@@ -89,6 +100,7 @@ impl Tool {
             Tool::ClearOre => [220, 80, 70],
             Tool::Height => [175, 150, 225],
             Tool::Ramp => [120, 195, 95],
+            Tool::Start => [235, 235, 235],
         }
     }
 
@@ -97,13 +109,26 @@ impl Tool {
         match self {
             Tool::Height => "Left drag raises a level, right drag lowers, Shift+drag flattens",
             Tool::Ramp => "Click a cliff edge: a ramp down it · right click removes one",
+            Tool::Start => {
+                "Click: a new start (up to 4) · drag a start to move it · right click removes one"
+            }
             _ => "Left drag paints",
         }
     }
 
     /// Whether the tool paints with the brush (and so shows its outline).
     fn brushes(self) -> bool {
-        self != Tool::Ramp
+        !matches!(self, Tool::Ramp | Tool::Start)
+    }
+
+    /// Whether the right button works the tool too.
+    fn uses_right(self) -> bool {
+        matches!(self, Tool::Height | Tool::Ramp | Tool::Start)
+    }
+
+    /// Whether the tool acts once per click rather than painting along a drag.
+    fn clicks(self) -> bool {
+        self == Tool::Ramp
     }
 }
 
@@ -167,7 +192,7 @@ impl Brush {
                 amount: self.ore,
             }),
             Tool::ClearOre => Some(Op::Ore { tiles, amount: 0 }),
-            Tool::Height | Tool::Ramp => None,
+            Tool::Height | Tool::Ramp | Tool::Start => None,
         }
     }
 
@@ -199,9 +224,12 @@ pub fn line(a: (i32, i32), b: (i32, i32)) -> Vec<(i32, i32)> {
     out
 }
 
+/// A tile side, as its two corners (corner `(x, y)` is the top left of tile `(x, y)`).
+pub type Edge = ((i32, i32), (i32, i32));
+
 /// The border of a set of tiles: the tile sides with a tile of the set on one side only, as
 /// pairs of corners (corner `(x, y)` is the top left of tile `(x, y)`).
-pub fn outline(tiles: &BTreeSet<(i32, i32)>) -> Vec<((i32, i32), (i32, i32))> {
+pub fn outline(tiles: &BTreeSet<(i32, i32)>) -> Vec<Edge> {
     let mut edges = Vec::new();
     for &(x, y) in tiles {
         let sides = [
@@ -255,18 +283,21 @@ impl Height {
 }
 
 /// A stroke being painted: from the press until the button is let go.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Stroke {
     /// The tile it last painted at.
     last: (i32, i32),
     /// For the Height tool: what it does, and the tiles it has changed already.
     height: Option<(Height, BTreeSet<(i32, i32)>)>,
+    /// For the Start tool: the start being moved.
+    start: Option<usize>,
 }
 
 /// Works the tool in hand for one frame: a press on the map starts a stroke and paints there,
 /// moving while held paints along the way, letting go ends it (one undo step). A press that
 /// started over the panel never paints. The painting tools use the left button only, the
-/// Height tool both, the Ramp tool acts once per click.
+/// Height tool both, the Ramp tool acts once per click, the Start tool places or takes away a
+/// start with a click and moves the one a drag began on.
 pub fn stroke(editor: &mut Editor, press: Press) {
     if !press.held {
         if editor.stroke.take().is_some() {
@@ -278,7 +309,7 @@ pub fn stroke(editor: &mut Editor, press: Press) {
         return;
     };
     let tool = editor.brush.tool;
-    if press.right && tool != Tool::Height && tool != Tool::Ramp {
+    if press.right && !tool.uses_right() {
         return;
     }
     let tiles = match &editor.stroke {
@@ -293,14 +324,29 @@ pub fn stroke(editor: &mut Editor, press: Press) {
                 };
                 (how, BTreeSet::new())
             });
-            editor.stroke = Some(Stroke { last: tile, height });
-            if tool == Tool::Ramp {
-                click_ramp(editor, tile, press.right);
+            editor.stroke = Some(Stroke {
+                last: tile,
+                height,
+                start: None,
+            });
+            match tool {
+                Tool::Ramp => click_ramp(editor, tile, press.right),
+                Tool::Start => click_start(editor, tile, press.right),
+                _ => {}
+            }
+            if !tool.brushes() {
                 return;
             }
             editor.brush.tiles(tile)
         }
-        Some(s) if s.last != tile && tool != Tool::Ramp => editor.brush.swept(s.last, tile),
+        Some(s) if s.last != tile && tool == Tool::Start => {
+            if let Some(start) = s.start {
+                move_start(editor, start, tile);
+            }
+            editor.stroke.as_mut().expect("a stroke is open").last = tile;
+            return;
+        }
+        Some(s) if s.last != tile && !tool.clicks() => editor.brush.swept(s.last, tile),
         _ => return,
     };
     let stroke = editor.stroke.as_mut().expect("a stroke is open");
@@ -350,6 +396,106 @@ fn click_ramp(editor: &mut Editor, tile: (i32, i32), right: bool) {
         Err(problem) => {
             editor.status = Status::error(format!("no ramp fits here: {}", why(problem)));
         }
+    }
+}
+
+/// A click of the Start tool at `tile`: the left button picks up the start there for the drag
+/// to move, or else places a new one if a yard fits ([`start_fits`]); the right button takes
+/// away the start there.
+fn click_start(editor: &mut Editor, tile: (i32, i32), right: bool) {
+    let mut starts = editor.data().starts.clone();
+    let under = start_under(&starts, tile);
+    if right {
+        match under {
+            Some(i) => {
+                starts.remove(i);
+                editor.doc.apply(Op::Starts(starts));
+            }
+            None => editor.status = Status::error("no start here to remove"),
+        }
+        return;
+    }
+    if let Some(i) = under {
+        editor.stroke.as_mut().expect("a stroke is open").start = Some(i);
+        return;
+    }
+    if starts.len() >= MAX_STARTS {
+        editor.status = Status::error(format!("a map has at most {MAX_STARTS} starts"));
+        return;
+    }
+    let fits = start_fits(placer(editor), &starts, None, tile);
+    match fits {
+        Ok(()) => {
+            starts.push(tile);
+            editor.stroke.as_mut().expect("a stroke is open").start = Some(starts.len() - 1);
+            editor.doc.apply(Op::Starts(starts));
+        }
+        Err(why) => editor.status = Status::error(format!("no start here: {why}")),
+    }
+}
+
+/// Moves start `i` to `tile` if a yard fits there ([`start_fits`]); otherwise it stays.
+fn move_start(editor: &mut Editor, i: usize, tile: (i32, i32)) {
+    let mut starts = editor.data().starts.clone();
+    if i >= starts.len() || start_fits(placer(editor), &starts, Some(i), tile).is_err() {
+        return;
+    }
+    starts[i] = tile;
+    editor.doc.apply(Op::Starts(starts));
+}
+
+/// A world on the edited map for [`start_fits`], made again only when the map has changed.
+fn placer(editor: &mut Editor) -> &World {
+    let stale = (editor.placer.as_ref()).is_none_or(|world| *world.map() != editor.data().map);
+    if stale {
+        editor.placer = Some(editor.world());
+    }
+    editor.placer.as_ref().expect("just made")
+}
+
+/// The start whose yard would cover `tile` (the nearest, if two would), if any.
+pub fn start_under(starts: &[(i32, i32)], tile: (i32, i32)) -> Option<usize> {
+    (0..starts.len())
+        .filter(|&i| (starts[i].0 - tile.0).abs() <= 1 && (starts[i].1 - tile.1).abs() <= 1)
+        .min_by_key(|&i| (starts[i].0 - tile.0).pow(2) + (starts[i].1 - tile.1).pow(2))
+}
+
+/// The footprint (origin, size) of the construction yard centred on start `at`, as a game puts
+/// it; `None` if the rules have no yard.
+pub fn yard_at(world: &World, at: (i32, i32)) -> Option<((i32, i32), (i32, i32))> {
+    let kind = world.rules().building_kind(START_BUILDING)?;
+    let ty = world.rules().building(kind)?;
+    let (w, h) = (ty.width, ty.height);
+    Some(((at.0 - w / 2, at.1 - h / 2), (w, h)))
+}
+
+/// Whether a start can go on `tile` (start `moving` of `starts` moved there, or a new one): the
+/// construction yard centred on it fits on `world`'s map and keeps clear of the other starts'
+/// yards. The reason if not.
+///
+/// # Errors
+/// Why the start cannot go there, for the status line.
+pub fn start_fits(
+    world: &World,
+    starts: &[(i32, i32)],
+    moving: Option<usize>,
+    tile: (i32, i32),
+) -> Result<(), String> {
+    let Some((origin, (w, h))) = yard_at(world, tile) else {
+        return Err(format!("no building type '{START_BUILDING}' in the rules"));
+    };
+    let others = (0..starts.len()).filter(|&i| Some(i) != moving);
+    for i in others {
+        let (x, y) = starts[i];
+        if (x - tile.0).abs() < w && (y - tile.1).abs() < h {
+            return Err(format!("too close to player {}'s start", i + 1));
+        }
+    }
+    let kind = world.rules().building_kind(START_BUILDING).expect("a yard");
+    match world.can_place(PlayerId(0), kind, origin) {
+        // A first building has no base to be near.
+        Ok(()) | Err(game_core::PlaceError::TooFar) => Ok(()),
+        Err(error) => Err(format!("the {START_BUILDING} does not fit ({error})")),
     }
 }
 
@@ -488,10 +634,67 @@ const OUTLINE_LIFT: f32 = 0.06;
 /// Pieces per tile side, so the outline follows slopes.
 const OUTLINE_PIECES: usize = 4;
 
+/// The start ghost where a click places a start, and where it cannot.
+const START_FITS: Color = Color::srgb(0.45, 1.0, 0.4);
+const START_REFUSED: Color = Color::srgb(1.0, 0.25, 0.2);
+/// The start a drag would move or a right click take away.
+const START_PICKED: Color = Color::srgb(1.0, 0.6, 0.15);
+
+/// Draws the border of `tiles` (on `world`'s map) on the ground, following its slopes.
+pub fn draw_outline<G: GizmoConfigGroup>(
+    gizmos: &mut Gizmos<G>,
+    world: &World,
+    tiles: &BTreeSet<(i32, i32)>,
+    color: Color,
+) {
+    draw_edges(gizmos, world, &outline(tiles), color);
+}
+
+/// Draws tile sides (pairs of corners, as [`outline`] gives them) on the ground of `world`.
+pub fn draw_edges<G: GizmoConfigGroup>(
+    gizmos: &mut Gizmos<G>,
+    world: &World,
+    edges: &[Edge],
+    color: Color,
+) {
+    for &(a, b) in edges {
+        let (a, b) = (
+            Vec2::new(a.0 as f32, a.1 as f32),
+            Vec2::new(b.0 as f32, b.1 as f32),
+        );
+        let points = (0..=OUTLINE_PIECES).map(|i| {
+            let p = a.lerp(b, i as f32 / OUTLINE_PIECES as f32);
+            on_ground(world, p)
+        });
+        gizmos.linestrip(points, color);
+    }
+}
+
+/// The point on the ground of `world` at `p` (tile units), lifted a little.
+pub fn on_ground(world: &World, p: Vec2) -> Vec3 {
+    Vec3::new(
+        p.x,
+        sim::ground_steps(world, p.x, p.y) * STEP_HEIGHT + OUTLINE_LIFT,
+        p.y,
+    )
+}
+
+/// The tiles of the footprint `(origin, size)` that lie on `world`'s map.
+pub fn footprint_tiles(
+    world: &World,
+    ((x, y), (w, h)): ((i32, i32), (i32, i32)),
+) -> BTreeSet<(i32, i32)> {
+    (y..y + h)
+        .flat_map(|ty| (x..x + w).map(move |tx| (tx, ty)))
+        .filter(|&(tx, ty)| world.map().in_bounds(tx, ty))
+        .collect()
+}
+
 /// The brush's outline on the ground under the cursor: the border of the tiles it would
 /// paint on the map. For the Ramp tool, the ramp a click would place (green where it fits, red
 /// where not, with a line down its middle lane) and the ramp under the cursor, which a right
-/// click would take away.
+/// click would take away. For the Start tool, the yard of the start a click would place (green
+/// or red), or of the start under the cursor, which a drag would move.
 pub fn draw_brush(
     editor: Res<Editor>,
     pointer: Res<Pointer>,
@@ -504,41 +707,42 @@ pub fn draw_brush(
     };
     let world = sim.world();
     let map = world.map();
-    let ground = |x: f32, y: f32| {
-        Vec3::new(
-            x,
-            sim::ground_steps(world, x, y) * STEP_HEIGHT + OUTLINE_LIFT,
-            y,
-        )
-    };
-    let mut draw = |tiles: BTreeSet<(i32, i32)>, color: Color| {
-        for (a, b) in outline(&tiles) {
-            let (a, b) = (
-                Vec2::new(a.0 as f32, a.1 as f32),
-                Vec2::new(b.0 as f32, b.1 as f32),
-            );
-            let points = (0..=OUTLINE_PIECES).map(|i| {
-                let p = a.lerp(b, i as f32 / OUTLINE_PIECES as f32);
-                ground(p.x, p.y)
-            });
-            gizmos.linestrip(points, color);
-        }
-    };
     let on_map = |tiles: &mut dyn Iterator<Item = (i32, i32)>| -> BTreeSet<(i32, i32)> {
         tiles.filter(|&(x, y)| map.in_bounds(x, y)).collect()
     };
-    if editor.brush.tool.brushes() {
-        let color = if editor.stroke.is_some() {
-            OUTLINE_PAINTING
-        } else {
-            OUTLINE
-        };
-        draw(on_map(&mut editor.brush.tiles(at).into_iter()), color);
-        return;
+    match editor.brush.tool {
+        Tool::Start => {
+            let starts = &editor.data().starts;
+            let moving = editor.stroke.as_ref().and_then(|s| s.start);
+            let (centre, color) = match (moving, start_under(starts, at)) {
+                (Some(i), _) | (None, Some(i)) => (starts.get(i).copied(), START_PICKED),
+                (None, None) => {
+                    let fits =
+                        starts.len() < MAX_STARTS && start_fits(world, starts, None, at).is_ok();
+                    (Some(at), if fits { START_FITS } else { START_REFUSED })
+                }
+            };
+            if let Some(yard) = centre.and_then(|c| yard_at(world, c)) {
+                draw_outline(&mut gizmos, world, &footprint_tiles(world, yard), color);
+            }
+            return;
+        }
+        tool if tool.brushes() => {
+            let color = if editor.stroke.is_some() {
+                OUTLINE_PAINTING
+            } else {
+                OUTLINE
+            };
+            let tiles = on_map(&mut editor.brush.tiles(at).into_iter());
+            draw_outline(&mut gizmos, world, &tiles, color);
+            return;
+        }
+        _ => {}
     }
     let relief = &editor.data().relief;
     if let Some(i) = ramp_under(relief, at) {
-        draw(on_map(&mut relief.ramps()[i].lanes()), RAMP_REMOVE);
+        let tiles = on_map(&mut relief.ramps()[i].lanes());
+        draw_outline(&mut gizmos, world, &tiles, RAMP_REMOVE);
     }
     let Some((ramp, fits)) = ramp_at(relief, at) else {
         return;
@@ -548,7 +752,7 @@ pub fn draw_brush(
     } else {
         RAMP_REFUSED
     };
-    draw(on_map(&mut ramp.lanes()), color);
+    draw_outline(&mut gizmos, world, &on_map(&mut ramp.lanes()), color);
     // Down the middle lane, from the approach to the foot.
     let centre = |(x, y): (i32, i32)| Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
     let (from, to) = (
@@ -558,7 +762,7 @@ pub fn draw_brush(
     if map.in_bounds(from.0, from.1) && map.in_bounds(to.0, to.1) {
         let points = (0..=12).map(|i| {
             let p = centre(from).lerp(centre(to), i as f32 / 12.0);
-            ground(p.x, p.y)
+            on_ground(world, p)
         });
         gizmos.linestrip(points, color);
     }
@@ -1060,5 +1264,97 @@ mod tests {
         press(&mut app, KeyCode::BracketLeft);
         press(&mut app, KeyCode::BracketLeft);
         assert_eq!(app.world().resource::<Editor>().brush.radius, radius - 1);
+    }
+
+    fn released() -> Press {
+        Press::default()
+    }
+
+    fn right(press: Press) -> Press {
+        Press {
+            right: true,
+            ..press
+        }
+    }
+
+    #[test]
+    fn the_start_tool_places_moves_and_removes_starts() {
+        let mut ed = editor();
+        ed.brush.tool = Tool::Start;
+        let first = ed.data().starts.clone();
+        assert_eq!(first, [(16, 16), (47, 47)]);
+
+        // Right click where there is no start.
+        stroke(&mut ed, right(pressed((30, 10))));
+        stroke(&mut ed, released());
+        assert!(ed.status.text.contains("no start here"), "{:?}", ed.status);
+        // A click on sand, where no yard fits, and one beside a start.
+        stroke(&mut ed, pressed((40, 5)));
+        stroke(&mut ed, released());
+        assert!(ed.status.text.contains("does not fit"), "{:?}", ed.status);
+        stroke(&mut ed, pressed((18, 16)));
+        stroke(&mut ed, released());
+        assert!(
+            ed.status.text.contains("too close to player 1"),
+            "{:?}",
+            ed.status
+        );
+        assert_eq!(ed.data().starts, first);
+        assert_eq!(ed.doc.undo_count(), 0);
+
+        // A click on player 1's pad, clear of its yard: a third start.
+        stroke(&mut ed, pressed((21, 16)));
+        stroke(&mut ed, released());
+        assert_eq!(ed.data().starts, [(16, 16), (47, 47), (21, 16)]);
+
+        // A drag that begins on it moves it; over sand it stays where it last fitted.
+        stroke(&mut ed, pressed((22, 17)));
+        stroke(&mut ed, held((22, 20)));
+        stroke(&mut ed, held((22, 22)));
+        stroke(&mut ed, held((40, 5)));
+        stroke(&mut ed, released());
+        assert_eq!(ed.data().starts[2], (22, 22));
+        // The whole drag is one undo step.
+        ed.doc.undo();
+        assert_eq!(ed.data().starts[2], (21, 16));
+        ed.doc.undo();
+        assert_eq!(ed.data().starts, first);
+        ed.doc.redo();
+        ed.doc.redo();
+        assert_eq!(ed.data().starts[2], (22, 22));
+
+        // A right click on a start takes it away; the others move up.
+        stroke(&mut ed, right(pressed((16, 17))));
+        stroke(&mut ed, released());
+        assert_eq!(ed.data().starts, [(47, 47), (22, 22)]);
+
+        // Four at most.
+        for at in [(10, 10), (45, 41)] {
+            stroke(&mut ed, pressed(at));
+            stroke(&mut ed, released());
+        }
+        assert_eq!(ed.data().starts.len(), 4, "{:?}", ed.status);
+        stroke(&mut ed, pressed((20, 10)));
+        stroke(&mut ed, released());
+        assert!(ed.status.text.contains("at most 4"), "{:?}", ed.status);
+        assert_eq!(ed.data().starts.len(), 4);
+    }
+
+    #[test]
+    fn a_start_fits_where_its_yard_does() {
+        let ed = editor();
+        let world = ed.world();
+        let starts = &ed.data().starts;
+        assert_eq!(start_fits(&world, starts, None, (21, 16)), Ok(()));
+        // Its own place, when moved.
+        assert_eq!(start_fits(&world, starts, Some(0), (17, 16)), Ok(()));
+        assert!(start_fits(&world, starts, None, (17, 16)).is_err());
+        // Off the map's edge and on sand.
+        assert!(start_fits(&world, starts, None, (0, 0)).is_err());
+        assert!(start_fits(&world, starts, None, (40, 5)).is_err());
+        // The yard is centred on the start.
+        assert_eq!(yard_at(&world, (10, 10)), Some(((9, 9), (3, 3))));
+        assert_eq!(start_under(starts, (17, 15)), Some(0));
+        assert_eq!(start_under(starts, (18, 16)), None);
     }
 }

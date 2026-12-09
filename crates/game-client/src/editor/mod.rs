@@ -10,11 +10,14 @@
 //! The side panel (egui) starts with the toolbox ([`tools`]): terrain, ore and clear-ore
 //! brushes painted with the left mouse button, a Height tool that raises and lowers plateau
 //! levels, a Ramp tool that puts ramps down cliffs, a brush outline (or ramp ghost) under the
-//! cursor. Below it, the map's file, New (size), Open, Generate (seed), Save, Undo,
+//! cursor, and a Start tool that places, moves and takes away start positions. Below it, the
+//! live checks ([`checks`]): what would keep the map from playing, or play badly, listed per
+//! start and shown on the map. Then the map's file, New (size), Open, Generate (seed), Save, Undo,
 //! Redo and "Play this map", which saves the map to a scratch file and starts the game on it
 //! in a process of its own, so the editor stays open behind it. Buttons and keys queue an
 //! [`Action`]; [`perform`] carries them out in `Update`.
 
+pub mod checks;
 pub mod edit;
 pub mod tools;
 
@@ -83,6 +86,10 @@ pub struct Editor {
     brush: Brush,
     /// The stroke being painted, while a button is held.
     stroke: Option<tools::Stroke>,
+    /// The live checks on the map.
+    checks: checks::Checks,
+    /// A world on the map, for the Start tool to ask where a yard fits.
+    placer: Option<World>,
 }
 
 /// The last thing worth telling: what an action did, or why it could not.
@@ -119,6 +126,7 @@ impl Editor {
             |p| p.display().to_string(),
         );
         let (w, h) = (start.data.map.width(), start.data.map.height());
+        let checks = checks::Checks::new(&start.data, 0, start.seed, &rules);
         Editor {
             doc: Doc::new(start.data),
             rules,
@@ -137,6 +145,8 @@ impl Editor {
             shown: 0,
             brush: Brush::default(),
             stroke: None,
+            checks,
+            placer: None,
         }
     }
 
@@ -198,7 +208,13 @@ impl Plugin for EditorPlugin {
             )
             .add_systems(
                 Update,
-                (tools::tool_keys, tools::paint, tools::draw_brush)
+                (
+                    tools::tool_keys,
+                    tools::paint,
+                    checks::run_checks,
+                    tools::draw_brush,
+                    checks::draw_checks,
+                )
                     .chain()
                     .after(perform)
                     .after(PickingSet),
@@ -521,20 +537,7 @@ fn panel_contents(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<Acti
     });
     ui.separator();
 
-    egui::CollapsingHeader::new("Starts")
-        .default_open(true)
-        .show(ui, |ui| {
-            for (player, &(x, y)) in ed.data().starts.iter().enumerate() {
-                let [r, g, b, _] = TeamColor::ALL[player % TeamColor::ALL.len()]
-                    .color()
-                    .to_srgba()
-                    .to_u8_array();
-                ui.horizontal(|ui| {
-                    ui.colored_label(egui::Color32::from_rgb(r, g, b), "⏺");
-                    ui.label(format!("Player {}: ({x}, {y})", player + 1));
-                });
-            }
-        });
+    checks::checks_ui(ui, ed);
     ui.separator();
 
     let playing = ed.game.is_some();
@@ -843,5 +846,52 @@ mod tests {
             .push(Action::Undo);
         app.update();
         assert_eq!(sim_state(&app), (2, 1, 64, game_core::Terrain::Dunes));
+    }
+
+    #[test]
+    fn a_map_made_from_scratch_plays() {
+        use game_core::{Relief, Terrain};
+        use tools::{Press, Tool, stroke};
+        let mut ed = editor();
+        // A blank sand map: no rock, no ore, no starts.
+        let blank = MapData::new(
+            game_core::Map::new(64, 64),
+            Relief::flat(64, 64),
+            Vec::new(),
+        );
+        ed.doc.apply(Op::Replace(Box::new(blank)));
+        let click = |ed: &mut Editor, tool: Tool, at: (i32, i32)| {
+            ed.brush.tool = tool;
+            let press = Press {
+                started: true,
+                held: true,
+                tile: Some(at),
+                ..Press::default()
+            };
+            stroke(ed, press);
+            stroke(ed, Press::default());
+        };
+        // Two rock pads, an ore field beside each, a start on each pad.
+        ed.brush.radius = 10;
+        click(&mut ed, Tool::Terrain(Terrain::Rock), (14, 46));
+        click(&mut ed, Tool::Terrain(Terrain::Rock), (49, 17));
+        ed.brush.radius = 3;
+        click(&mut ed, Tool::Ore, (14, 30));
+        click(&mut ed, Tool::Ore, (49, 33));
+        click(&mut ed, Tool::Start, (14, 46));
+        click(&mut ed, Tool::Start, (49, 17));
+        assert_eq!(ed.data().starts, [(14, 46), (49, 17)], "{:?}", ed.status);
+
+        let found = scenario::check::check(ed.data(), ed.seed, &ed.rules);
+        assert!(found.clean(), "{found:#?}");
+        // It saves, opens again unchanged, and a game starts on it.
+        let path = scratch("from_scratch.ron");
+        ed.file = path.display().to_string();
+        run(&mut ed, Action::Save);
+        assert!(!ed.status.error, "{:?}", ed.status);
+        let loaded = game_data::load_map(&path).expect("loads");
+        assert_eq!(&loaded, ed.data());
+        let world = scenario::start_on_map(&loaded, ed.seed, ed.rules.clone()).expect("plays");
+        assert_eq!(world.buildings().len(), 4);
     }
 }

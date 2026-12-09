@@ -20,6 +20,8 @@ use game_data::MapData;
 use crate::models::{ModelKind, ModelRecipes, TeamColor};
 use crate::sim::{PendingCommands, Sim};
 
+pub mod check;
+
 /// Key that starts over on a new random map.
 pub const NEW_MAP_KEY: KeyCode = KeyCode::KeyR;
 
@@ -187,48 +189,13 @@ pub fn start_on_map(data: &MapData, seed: u64, rules: Rules) -> Result<World, St
         .ok_or_else(|| format!("no building type '{START_BUILDING}' in the rules"))?;
     let refinery = rules.building_kind(START_REFINERY);
     let mut world = World::new(rules, data.map.clone(), seed);
-    let (w, h) = footprint(&world, yard).expect("a building type");
-    let mut yards = Vec::new();
-    for (player, &(x, y)) in (0..PLAYERS).zip(starts) {
-        let origin = (x - w / 2, y - h / 2);
-        let owner = PlayerId(player);
-        // A first building has no base to be near.
-        match world.can_place(owner, yard, origin) {
-            Ok(()) | Err(PlaceError::TooFar) => {}
-            Err(error) => {
-                return Err(format!(
-                    "player {player}'s start ({x}, {y}): the {START_BUILDING} does not fit there ({error})"
-                ));
-            }
-        }
-        world
-            .spawn_building(owner, yard, origin)
-            .map_err(|error| format!("player {player}'s start ({x}, {y}): {error}"))?;
-        yards.push(origin);
-    }
+    let bases = build_start_bases(&mut world, starts, yard, refinery);
     // The building each base's units gather by: the refinery, or else the yard.
     let mut lasts = Vec::new();
-    for (player, &start) in (0..PLAYERS).zip(starts) {
-        let owner = PlayerId(player);
-        let mut last = (yards[usize::from(player)], (w, h));
-        if let Some(kind) = refinery {
-            let nearest = |tile: (i32, i32)| {
-                let own = distance_sq(tile, start);
-                starts
-                    .iter()
-                    .filter(|&&other| other != start)
-                    .all(|&other| own < distance_sq(tile, other))
-            };
-            let id = place_refinery(&mut world, owner, kind, last.0, &|x, y| nearest((x, y)))
-                .ok_or_else(|| {
-                    format!(
-                        "player {player}'s start {start:?}: no site for the {START_REFINERY} beside the {START_BUILDING}"
-                    )
-                })?;
-            let b = world.building(id).expect("just built");
-            last = (b.origin, b.size);
-        }
-        lasts.push(last);
+    for (player, (base, &(x, y))) in bases.into_iter().zip(starts).enumerate() {
+        let base =
+            base.map_err(|problem| format!("player {player}'s start ({x}, {y}): {problem}"))?;
+        lasts.push(base.refinery.unwrap_or(base.yard));
     }
     // Units last, so none stands where a refinery would go.
     for ((player, &start), (origin, size)) in (0..PLAYERS).zip(starts).zip(lasts) {
@@ -238,6 +205,99 @@ pub fn start_on_map(data: &MapData, seed: u64, rules: Rules) -> Result<World, St
         spawn_group(&mut world, owner, start, region);
     }
     Ok(world)
+}
+
+/// Where a base set up on a start of a map file stands ([`build_start_bases`]): each building
+/// as its origin and size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StartBase {
+    pub yard: ((i32, i32), (i32, i32)),
+    /// `None` if the rules have no refinery.
+    pub refinery: Option<((i32, i32), (i32, i32))>,
+}
+
+/// Why a start of a map file gets no base ([`build_start_bases`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BaseProblem {
+    /// The construction yard does not fit centred on the start.
+    Yard(PlaceError),
+    /// No site for the refinery beside the yard.
+    Refinery,
+}
+
+impl std::fmt::Display for BaseProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            BaseProblem::Yard(error) => {
+                write!(f, "the {START_BUILDING} does not fit there ({error})")
+            }
+            BaseProblem::Refinery => {
+                write!(
+                    f,
+                    "no site for the {START_REFINERY} beside the {START_BUILDING}"
+                )
+            }
+        }
+    }
+}
+
+/// Builds the bases on a map file's `starts`, player `i` on `starts[i]`: every yard (`yard`)
+/// centred on its start first, then a refinery (`refinery`, if the rules have one) beside each
+/// toward its own ore: ore nearer its start than any other, as [`place_refinery`] places it at
+/// a generated start. A start whose yard does not fit gets no refinery either. Nothing is moved
+/// or paved: the map is as its maker left it. Shared by [`start_on_map`] and the editor's
+/// checks ([`check`]).
+fn build_start_bases(
+    world: &mut World,
+    starts: &[(i32, i32)],
+    yard: BuildingKind,
+    refinery: Option<BuildingKind>,
+) -> Vec<Result<StartBase, BaseProblem>> {
+    let size = footprint(world, yard).expect("a building type");
+    let (w, h) = size;
+    let mut bases: Vec<Result<StartBase, BaseProblem>> = Vec::new();
+    for (player, &(x, y)) in (0..).zip(starts) {
+        let origin = (x - w / 2, y - h / 2);
+        let owner = PlayerId(player);
+        // A first building has no base to be near.
+        let placed = match world.can_place(owner, yard, origin) {
+            Ok(()) | Err(PlaceError::TooFar) => world.spawn_building(owner, yard, origin),
+            Err(error) => Err(error),
+        };
+        bases.push(
+            placed
+                .map(|_| StartBase {
+                    yard: (origin, size),
+                    refinery: None,
+                })
+                .map_err(BaseProblem::Yard),
+        );
+    }
+    let Some(kind) = refinery else {
+        return bases;
+    };
+    for ((player, &start), base) in (0..).zip(starts).zip(&mut bases) {
+        let Ok(at) = base else {
+            continue;
+        };
+        let nearest = |tile: (i32, i32)| {
+            let own = distance_sq(tile, start);
+            starts
+                .iter()
+                .filter(|&&other| other != start)
+                .all(|&other| own < distance_sq(tile, other))
+        };
+        match place_refinery(world, PlayerId(player), kind, at.yard.0, &|x, y| {
+            nearest((x, y))
+        }) {
+            Some(id) => {
+                let b = world.building(id).expect("just built");
+                at.refinery = Some((b.origin, b.size));
+            }
+            None => *base = Err(BaseProblem::Refinery),
+        }
+    }
+    bases
 }
 
 /// How many times [`start`] paves cramped bases and seeks the bases again at most.

@@ -270,6 +270,16 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   removes the ramp under the cursor). Heights are edited as `Op::Levels` and `Op::Ramps` on the document's
   `Relief`; after every change the document derives the corners the change can reach
   (`Relief::write_corners_at`), and a level edit that breaks a ramp takes the ramp away in the same undo step.
+  M4-10 adds Start (key 9: a click places a start where the yard fits, `start_fits`, up to 4; a drag that
+  begins on a start moves it, one undo step; a right click removes it). `checks.rs`: the live checks, run
+  again on a background task (`AsyncComputeTaskPool`) once the map has changed and no stroke is open (a
+  512-tile map takes ~0.3 s), listed under Checks in the panel per start, and drawn on the map: closed areas
+  outlined red, each start's yard and refinery where a game builds them, a ring around a start with a problem
+  (red: stops play, orange: a warning).
+- `scenario/check.rs` (M4-10): the map checks, on the start setup's own code: `build_start_bases` (shared with
+  `start_on_map`) builds every start's yard and refinery, then per start `room` against `full_room`, own ore
+  (`field_drives`, `without_own_ore`), and whether it stands on the main ground (the largest `Pathfinder`
+  region; every other region is reported closed). `MapCheck::plays` says whether a game can start on the map.
 - `bench.rs`: `--bench` runs the game in a window with vsync off, steps through the same settings on its own, records frame times and per-pass GPU times (Bevy's `RenderDiagnosticsPlugin`, timestamp
   queries), prints one table and exits.
 - `noise.rs`: float value noise and fBm (optionally tileable) for client visuals only.
