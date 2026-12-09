@@ -197,16 +197,26 @@ pub fn build(
 }
 
 /// The map editor's app for `mode` (play: a window; screenshot: offscreen), on `start`.
-pub fn build_editor(mode: Mode, start: EditorStart, rules: game_core::Rules) -> App {
+pub fn build_editor(
+    mode: Mode,
+    start: EditorStart,
+    rules: game_core::Rules,
+    recipes: ModelRecipes,
+) -> App {
     let mut app = App::new();
     let view = base(&mut app, mode);
     if let Some((x, y)) = view.pick {
         // Where the brush outline shows in a screenshot.
         app.insert_resource(ScreenPick(Vec2::new(x, y)));
     }
+    let roster = Roster::new(&rules, &recipes);
     let editor = Editor::new(start, rules);
     let sim = Sim::new(editor.world(), editor.seed());
-    app.insert_resource(editor)
+    // The start yards and placed buildings and units, drawn as in a game.
+    app.add_plugins((UnitsPlugin, BuildingsPlugin))
+        .insert_resource(recipes)
+        .insert_resource(roster)
+        .insert_resource(editor)
         // The whole map shows: there is no player to see it.
         .insert_resource(crate::fog::Fog { enabled: false })
         .add_plugins(EditorPlugin);

@@ -114,14 +114,16 @@ fn sync_units(
     fixed: Res<Time<Fixed>>,
     time: Res<Time<Virtual>>,
     mut views: Query<(Entity, &mut UnitView, &mut Transform, &mut TurretYaw)>,
-    mut generation: Local<Option<u32>>,
+    mut generation: Local<Option<(u32, u32)>>,
 ) {
     let Some(library) = library else {
         return;
     };
     let world = sim.world();
-    let fresh = *generation != Some(sim.generation());
-    *generation = Some(sim.generation());
+    // A new world, or units changed in the editor: all drawn again.
+    let key = (sim.generation(), sim.pieces());
+    let fresh = *generation != Some(key);
+    *generation = Some(key);
     let alpha = fixed.overstep_fraction();
     let max_turn = TURN_RATE * time.delta_secs();
 

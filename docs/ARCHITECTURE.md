@@ -284,6 +284,15 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   time on the `AsyncComputeTaskPool`; a newer job replaces a waiting one and a running full setup. Every map
   of one drag joins one `Doc` stroke, where repeated `Op::Replace`s merge into one step (first map to last).
   Any other action or a paint stroke cancels the generator; the checks wait while it is busy.
+  M4-11 adds Place (key 0: the building or unit type and player picked in the panel; a click puts a building
+  centred on the cursor or a unit on the tile where it fits, `piece_fits` on the game's own placement rules; a drag
+  that begins on a placed piece moves it; a right click removes it; `Op::Buildings`, `Op::Units`, and
+  `Op::RemoveStart` takes a start's pieces with it and renumbers the later players). The editor's world is
+  `scenario::editor_world`: a yard on every start and every placed piece that fits, drawn by the game's
+  `BuildingsPlugin` and `UnitsPlugin` (added to the editor app with the `Roster`); `Sim::show_edit` bumps
+  `Sim::pieces` when the buildings or units differ, and those views draw everything again then (an edited world
+  numbers them afresh). The checks report each placed piece the game would refuse as a problem of its player's
+  start. The side panel scrolls.
 - `scenario/check.rs` (M4-10): the map checks, on the start setup's own code: `build_start_bases` (shared with
   `start_on_map`) builds every start's yard and refinery, then per start `room` against `full_room`, own ore
   (`field_drives`, `without_own_ore`), and whether it stands on the main ground (the largest `Pathfinder`
@@ -519,8 +528,8 @@ Later:
   fixed-point height of their own.
 - Line of sight (fog of war, direct fire) samples terrain height along the line with integer maths.
 
-## Map files (`game-data`, M4-05, format v2 in M4-09)
-`game_data::map_file`: RON files in `assets/maps/` holding a format version (2), the size, start positions (the
+## Map files (`game-data`, M4-05, format v2 in M4-09, v3 in M4-11)
+`game_data::map_file`: RON files in `assets/maps/` holding a format version (3), the size, start positions (the
 tile each player's yard is centred on, 2 to 4), terrain as one string of letters per row, the relief as one
 string of level digits per row (`levels`, 0 to 8) and a list of ramps (`ramps: [(x, y, East)]`: the top tile of
 the first lane, on the cliff ring, and the way down; 3 lanes by 4 tiles; the level taken from the tile above),
@@ -531,11 +540,18 @@ corners written from the relief) refuses a file of another version, a wrong size
 character, a ramp off the map, not climbing exactly one level or overlapping another, ore off the map, on rock or
 mountain, zero or given twice, and starts that are too few or many, off the map, shared or not on flat rock, each
 with a `MapError` naming what and where. Writing (`save_map`, `MapData::to_text`) is the exact inverse and always
-writes version 2. Version 1 files (corner heights as base-36 digits) still load: `Relief::recover` gives levels
+writes version 3. Version 3 (M4-11) adds `buildings` and `units` placed before the game starts, each
+`(player, "type", x, y)` (a building by its north-west tile; types by name, so files survive changes to the data
+files); the loader checks the player has a start and the tile is on the map, the game the rest. Version 2 files
+load with none. Version 1 files (corner heights as base-36 digits) still load: `Relief::recover` gives levels
 (a tile's highest corner ÷ 4) and ramps (the generator's exact wedge), and the file is refused (`NotLevels`) if
 they do not give the stored corners back. `scenario::start_map` (`--save-map`; `start_map_with` for the editor's generator) carries the
-generator's own levels and ramps. The client builds the world from a loaded map (`scenario::start_on_map`); map
-contents reach the checksum through the world's map, as before.
+generator's own levels and ramps. The client builds the world from a loaded map (`scenario::start_on_map`): a
+yard centred on each played start, then the placed buildings of played players, then a refinery for each player
+not given one; then the placed units of a player, or the starting group if it was given none. A placed piece of
+an unknown type or that does not fit stops the game with the reason (`PieceProblem`); pieces of starts not played
+are left out. Map contents reach the checksum through the world's map and its initial buildings and units, as
+before.
 
 ## Rendering (3D, Bevy)
 - **Terrain:** the height layer becomes a mesh in chunks (32×32 tiles), each at a level of detail chosen by its

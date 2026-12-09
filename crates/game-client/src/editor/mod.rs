@@ -166,8 +166,15 @@ impl Editor {
         self.seed
     }
 
-    /// A world on the edited map, as the views show it: nothing on it, never stepped.
+    /// A world on the edited map, as the views show it: never stepped, with a construction
+    /// yard on every start and the buildings and units the map places
+    /// ([`scenario::editor_world`]).
     pub fn world(&self) -> World {
+        scenario::editor_world(self.data(), self.seed, &self.rules)
+    }
+
+    /// A world on the edited map with nothing on it.
+    pub fn bare_world(&self) -> World {
         World::new(self.rules.clone(), self.data().map.clone(), self.seed)
     }
 }
@@ -463,7 +470,10 @@ fn panel(
         .resizable(false)
         .exact_size(PANEL_WIDTH)
         .show(&mut root, |ui| {
-            panel_contents(ui, &mut editor, &mut actions.0)
+            // A long list of checks would run off the screen.
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| panel_contents(ui, &mut editor, &mut actions.0));
         });
     // Also while a drag that began on the panel (a slider) goes on over the map.
     hover.set_if_neq(HudHover(
@@ -484,6 +494,9 @@ fn panel_contents(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<Acti
     ));
     ui.separator();
     toolbox(ui, &mut ed.brush);
+    if ed.brush.tool == tools::Tool::Place {
+        place_ui(ui, &mut ed.brush, &ed.rules, ed.doc.data().starts.len());
+    }
     ui.separator();
 
     ui.label("File");
@@ -578,7 +591,8 @@ fn panel_contents(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<Acti
     }
 }
 
-/// The toolbox: a button per tool (number keys 1 to 8), the brush size and the ore amount.
+/// The toolbox: a button per tool (number keys 1 to 9 and 0), the brush size and the ore
+/// amount.
 fn toolbox(ui: &mut egui::Ui, brush: &mut Brush) {
     ui.strong("Toolbox");
     egui::Grid::new("toolbox")
@@ -587,7 +601,7 @@ fn toolbox(ui: &mut egui::Ui, brush: &mut Brush) {
         .show(ui, |ui| {
             for (i, (tool, key)) in TOOLS.into_iter().zip(TOOL_KEYS).enumerate() {
                 let [r, g, b] = tool.swatch();
-                let text = egui::RichText::new(format!("{}  {}", i + 1, tool.label()));
+                let text = egui::RichText::new(format!("{}  {}", (i + 1) % 10, tool.label()));
                 let swatch = egui::RichText::new("■").color(egui::Color32::from_rgb(r, g, b));
                 ui.horizontal(|ui| {
                     ui.label(swatch);
@@ -625,6 +639,42 @@ fn toolbox(ui: &mut egui::Ui, brush: &mut Brush) {
         "{} · middle drag moves the view",
         brush.tool.hint()
     ));
+}
+
+/// The Place tool's choices: the player it places for and the building or unit type.
+fn place_ui(ui: &mut egui::Ui, brush: &mut Brush, rules: &Rules, starts: usize) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label("For");
+        if starts == 0 {
+            ui.weak("no starts yet");
+        }
+        for player in 0..u8::try_from(starts).unwrap_or(u8::MAX) {
+            let [r, g, b, _] = TeamColor::ALL[usize::from(player) % TeamColor::ALL.len()]
+                .color()
+                .to_srgba()
+                .to_u8_array();
+            let text = egui::RichText::new(format!("Player {}", player + 1))
+                .color(egui::Color32::from_rgb(r, g, b));
+            if ui.selectable_label(brush.owner == player, text).clicked() {
+                brush.owner = player;
+            }
+        }
+    });
+    let current = brush.piece.name(rules).unwrap_or("?").to_owned();
+    egui::ComboBox::from_id_salt("place_piece")
+        .selected_text(current)
+        .width(PANEL_WIDTH - 24.0)
+        .show_ui(ui, |ui| {
+            ui.weak("Buildings");
+            for (i, b) in rules.buildings.iter().enumerate() {
+                ui.selectable_value(&mut brush.piece, tools::Piece::Building(i), &b.name);
+            }
+            ui.separator();
+            ui.weak("Units");
+            for (i, u) in rules.units.iter().enumerate() {
+                ui.selectable_value(&mut brush.piece, tools::Piece::Unit(i), &u.name);
+            }
+        });
 }
 
 /// The file name of `path`, for labels.
@@ -906,5 +956,79 @@ mod tests {
         assert_eq!(&loaded, ed.data());
         let world = scenario::start_on_map(&loaded, ed.seed, ed.rules.clone()).expect("plays");
         assert_eq!(world.buildings().len(), 4);
+    }
+
+    #[test]
+    fn a_pre_placed_base_saves_loads_and_plays() {
+        use game_data::map_file::Placed;
+        use tools::{Piece, Press, Tool, stroke};
+        let mut ed = editor();
+        let rules = ed.rules.clone();
+        let building = |name: &str| {
+            Piece::Building(rules.buildings.iter().position(|b| b.name == name).unwrap())
+        };
+        let unit =
+            |name: &str| Piece::Unit(rules.units.iter().position(|u| u.name == name).unwrap());
+        ed.brush.tool = Tool::Place;
+        let place = |ed: &mut Editor, owner: u8, piece: Piece, at: (i32, i32)| {
+            ed.brush.owner = owner;
+            ed.brush.piece = piece;
+            let press = Press {
+                started: true,
+                held: true,
+                tile: Some(at),
+                ..Press::default()
+            };
+            stroke(ed, press);
+            stroke(ed, Press::default());
+            assert!(!ed.status.error, "{at:?}: {:?}", ed.status);
+        };
+        place(&mut ed, 0, building("power_plant"), (21, 13));
+        place(&mut ed, 0, building("refinery"), (16, 21));
+        place(&mut ed, 0, building("gun_turret"), (11, 19));
+        place(&mut ed, 0, unit("tank"), (22, 17));
+        place(&mut ed, 0, unit("tank"), (23, 17));
+        place(&mut ed, 1, building("gun_turret"), (43, 43));
+        assert_eq!(ed.data().buildings.len(), 4);
+
+        let found = scenario::check::check(ed.data(), ed.seed, &ed.rules);
+        assert!(found.plays(), "{found:#?}");
+        let path = scratch("pre_placed.ron");
+        ed.file = path.display().to_string();
+        run(&mut ed, Action::Save);
+        assert!(!ed.status.error, "{:?}", ed.status);
+        let loaded = game_data::load_map(&path).expect("loads");
+        assert_eq!(&loaded, ed.data());
+        assert_eq!(loaded.units[1], Placed::new(0, "tank", (23, 17)));
+
+        let world = scenario::start_on_map(&loaded, ed.seed, ed.rules.clone()).expect("plays");
+        let owned = |p: u8| world.buildings().iter().filter(|b| b.owner.0 == p).count();
+        // Player 1: yard and its 3 placed; player 2: yard, turret and its own refinery.
+        assert_eq!((owned(0), owned(1)), (4, 3));
+        let units = |p: u8| world.units().iter().filter(|u| u.owner.0 == p).count();
+        assert_eq!((units(0), units(1)), (2, scenario::GROUP.len()));
+        // And the game runs on it.
+        let mut world = world;
+        for _ in 0..40 {
+            world.step(&[]);
+        }
+    }
+
+    #[test]
+    fn the_sim_draws_pieces_again_only_when_they_change() {
+        use game_data::map_file::Placed;
+        let mut ed = editor();
+        let mut sim = Sim::new(ed.world(), ed.seed());
+        ed.doc.apply(Op::Terrain {
+            tiles: vec![(0, 0)],
+            terrain: game_core::Terrain::Dunes,
+        });
+        sim.show_edit(ed.world());
+        assert_eq!((sim.revision(), sim.pieces()), (1, 0));
+        ed.doc
+            .apply(Op::Units(vec![Placed::new(0, "tank", (22, 17))]));
+        sim.show_edit(ed.world());
+        assert_eq!((sim.revision(), sim.pieces()), (2, 1));
+        assert_eq!(sim.world().units().len(), 1);
     }
 }

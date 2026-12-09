@@ -16,6 +16,7 @@ pub struct Sim {
     seed: u64,
     generation: u32,
     revision: u32,
+    pieces: u32,
 }
 
 impl Sim {
@@ -26,6 +27,7 @@ impl Sim {
             seed,
             generation: 0,
             revision: 0,
+            pieces: 0,
         }
     }
 
@@ -56,15 +58,25 @@ impl Sim {
         self.revision
     }
 
+    /// Counts [`Sim::show_edit`] calls that changed the buildings or units: their views draw
+    /// them all again (an edited world numbers them afresh, so ids do not follow them).
+    pub fn pieces(&self) -> u32 {
+        self.pieces
+    }
+
     /// The map editor only, which never steps the world: shows `world`, a fresh world on the
     /// edited map of the same size. Views keep what they drew and redraw only what differs
-    /// (the terrain re-meshes the chunks an edit reaches), unlike [`Sim::replace`].
+    /// (the terrain re-meshes the chunks an edit reaches; buildings and units are drawn again
+    /// if any of them changed: [`Sim::pieces`]), unlike [`Sim::replace`].
     pub fn show_edit(&mut self, world: World) {
         debug_assert_eq!(
             (world.map().width(), world.map().height()),
             (self.world.map().width(), self.world.map().height()),
             "an edit keeps the map's size; a new size is a new world"
         );
+        if world.buildings() != self.world.buildings() || world.units() != self.world.units() {
+            self.pieces += 1;
+        }
         self.world = world;
         self.revision += 1;
     }

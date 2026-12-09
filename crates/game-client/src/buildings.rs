@@ -105,6 +105,9 @@ pub fn footprint_placement(world: &World, origin: (i32, i32), size: (i32, i32)) 
     Transform::from_xyz(c.x, sim::ground_steps(world, c.x, c.y) * STEP_HEIGHT, c.y)
 }
 
+/// What the drawn buildings were drawn for: the [`Sim::generation`] and [`Sim::pieces`].
+type ViewKey = (u32, u32);
+
 /// Keeps one model per building the local player knows of ([`fog::known_buildings`]: their
 /// own, and enemy buildings as last seen): spawns the new, despawns the forgotten.
 fn sync_buildings(
@@ -114,14 +117,16 @@ fn sync_buildings(
     screen: Option<Res<ScreenConstruct>>,
     fog: Option<Res<Fog>>,
     views: Query<(Entity, &BuildingView)>,
-    mut last: Local<(Option<u32>, Option<BuildingId>)>,
+    mut last: Local<(Option<ViewKey>, Option<BuildingId>)>,
 ) {
     let Some(library) = library else {
         return;
     };
     let world = sim.world();
     let (generation, newest) = &mut *last;
-    let fresh = generation.replace(sim.generation()) != Some(sim.generation());
+    // A new world, or buildings changed in the editor: all drawn again.
+    let key = (sim.generation(), sim.pieces());
+    let fresh = generation.replace(key) != Some(key);
     if fresh {
         *newest = None;
     }

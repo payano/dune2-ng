@@ -18,6 +18,7 @@ use std::collections::BTreeSet;
 use game_core::relief::MAX_LEVEL;
 use game_core::{Map, Ramp, Relief, Terrain};
 use game_data::MapData;
+use game_data::map_file::Placed;
 
 /// An edit to the map, as the editor's tools ask for it. Tiles or corners off the map are
 /// skipped, so a brush may hang over the edge.
@@ -39,6 +40,13 @@ pub enum Op {
     Ramps(Vec<Ramp>),
     /// Sets the start positions, player 0 first.
     Starts(Vec<(i32, i32)>),
+    /// Takes away start `i` with the buildings and units placed for its player; the players
+    /// after it move up one, theirs with them.
+    RemoveStart(usize),
+    /// Sets the buildings placed before the game starts.
+    Buildings(Vec<Placed>),
+    /// Sets the units placed before the game starts.
+    Units(Vec<Placed>),
     /// Replaces the whole map (New, Open, Generate), so that too can be undone.
     Replace(Box<MapData>),
 }
@@ -69,6 +77,14 @@ enum Step {
         from: Vec<(i32, i32)>,
         to: Vec<(i32, i32)>,
     },
+    Buildings {
+        from: Vec<Placed>,
+        to: Vec<Placed>,
+    },
+    Units {
+        from: Vec<Placed>,
+        to: Vec<Placed>,
+    },
     Replace {
         from: Box<MapData>,
         to: Box<MapData>,
@@ -92,6 +108,8 @@ impl Step {
             }
             Step::Ramps { from, to } => data.relief.set_ramps(pick(forward, from, to).clone()),
             Step::Starts { from, to } => data.starts.clone_from(pick(forward, from, to)),
+            Step::Buildings { from, to } => data.buildings.clone_from(pick(forward, from, to)),
+            Step::Units { from, to } => data.units.clone_from(pick(forward, from, to)),
             Step::Replace { from, to } => *data = (**pick(forward, from, to)).clone(),
         }
     }
@@ -112,6 +130,8 @@ impl Step {
             Step::Terrain { .. }
             | Step::Ore { .. }
             | Step::Starts { .. }
+            | Step::Buildings { .. }
+            | Step::Units { .. }
             | Step::Replace { .. } => {}
         }
     }
@@ -359,6 +379,41 @@ fn steps_of(data: &MapData, op: Op) -> Vec<Step> {
                 steps.push(Step::Starts {
                     from: data.starts.clone(),
                     to: starts,
+                });
+            }
+        }
+        Op::RemoveStart(i) => {
+            if i < data.starts.len() {
+                let mut starts = data.starts.clone();
+                starts.remove(i);
+                steps.extend(steps_of(data, Op::Starts(starts)));
+                let player = u8::try_from(i).unwrap_or(u8::MAX);
+                let renumber = |list: &[Placed]| -> Vec<Placed> {
+                    (list.iter())
+                        .filter(|p| p.player != player)
+                        .map(|p| Placed {
+                            player: p.player - u8::from(p.player > player),
+                            ..p.clone()
+                        })
+                        .collect()
+                };
+                steps.extend(steps_of(data, Op::Buildings(renumber(&data.buildings))));
+                steps.extend(steps_of(data, Op::Units(renumber(&data.units))));
+            }
+        }
+        Op::Buildings(buildings) => {
+            if buildings != data.buildings {
+                steps.push(Step::Buildings {
+                    from: data.buildings.clone(),
+                    to: buildings,
+                });
+            }
+        }
+        Op::Units(units) => {
+            if units != data.units {
+                steps.push(Step::Units {
+                    from: data.units.clone(),
+                    to: units,
                 });
             }
         }
@@ -620,6 +675,42 @@ mod tests {
         assert_eq!(doc.data(), &start);
         doc.redo();
         assert_eq!(doc.data().map.width(), 70);
+    }
+
+    #[test]
+    fn removing_a_start_takes_its_pieces_and_moves_the_later_players_up() {
+        let mut d = data();
+        d.starts.push((40, 40));
+        d.buildings = vec![
+            Placed::new(0, "wall", (1, 1)),
+            Placed::new(1, "wall", (2, 2)),
+            Placed::new(2, "wall", (3, 3)),
+        ];
+        d.units = vec![
+            Placed::new(2, "tank", (4, 4)),
+            Placed::new(1, "tank", (5, 5)),
+        ];
+        let mut doc = Doc::new(d.clone());
+        assert!(doc.apply(Op::RemoveStart(1)));
+        assert_eq!(doc.data().starts, [d.starts[0], (40, 40)]);
+        assert_eq!(
+            doc.data().buildings,
+            [
+                Placed::new(0, "wall", (1, 1)),
+                Placed::new(1, "wall", (3, 3))
+            ]
+        );
+        assert_eq!(doc.data().units, [Placed::new(1, "tank", (4, 4))]);
+        assert_eq!(doc.undo_count(), 1);
+        doc.undo();
+        assert_eq!(doc.data(), &d);
+        assert!(!doc.apply(Op::RemoveStart(7)));
+        // Placing and taking away pieces undo too.
+        doc.apply(Op::Units(Vec::new()));
+        doc.apply(Op::Buildings(Vec::new()));
+        doc.undo();
+        doc.undo();
+        assert_eq!(doc.data(), &d);
     }
 
     #[test]

@@ -6,7 +6,7 @@
 //!
 //! ```ron
 //! (
-//!     version: 2,
+//!     version: 3,
 //!     width: 4,
 //!     height: 2,
 //!     starts: [(1, 0), (0, 1)],
@@ -14,6 +14,8 @@
 //!     levels: ["0000", "0001"],      // one plateau level per tile, 0 to 8
 //!     ramps: [],                     // (x, y, East): a ramp's top tile and its way down
 //!     ore: [(2, 0, [300, 450])],     // (x, y, amounts): ore tiles from (x, y) eastward
+//!     buildings: [(0, "wall", 3, 0)],  // (player, type, x, y): x, y the north-west tile
+//!     units: [(1, "tank", 2, 1)],      // (player, type, x, y)
 //! )
 //! ```
 //!
@@ -28,6 +30,12 @@
 //! A start position is the tile a player's construction yard is centred on, player 0 first.
 //! The game places the rest of a base around it; this module only checks that the tile can
 //! carry a building (flat rock).
+//!
+//! Buildings and units may be placed for a player before the game starts ([`Placed`]): a
+//! building by its north-west tile, a unit by its tile, each by its type's name in the data
+//! files. This module checks only that the player has a start and the tile is on the map; the
+//! game checks the names against its rules and that each fits where it stands. Version 2 files
+//! (before these lists) still load, with none.
 //!
 //! Loading checks everything a [`Map`] would panic on or the game could not use: the format
 //! version, the size, every row's length, the characters, ramps (on the map, climbing exactly
@@ -51,7 +59,7 @@ use crate::DataError;
 
 /// The format version this game reads and writes. Raised whenever the format changes in a way
 /// older games could misread; a file of any other version is refused.
-pub const MAP_FORMAT_VERSION: u32 = 2;
+pub const MAP_FORMAT_VERSION: u32 = 3;
 
 /// The oldest format version this game still reads (upgrading it on loading).
 pub const OLDEST_MAP_FORMAT_VERSION: u32 = 1;
@@ -72,10 +80,36 @@ pub struct MapData {
     pub relief: Relief,
     /// Per player, player 0 first: the tile its construction yard is centred on.
     pub starts: Vec<(i32, i32)>,
+    /// Buildings placed before the game starts, `at` their north-west tile.
+    pub buildings: Vec<Placed>,
+    /// Units placed before the game starts.
+    pub units: Vec<Placed>,
+}
+
+/// A building or unit a map places for a player before the game starts.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Placed {
+    /// The player (an index into the starts) it belongs to.
+    pub player: u8,
+    /// Its type's name in the data files.
+    pub kind: String,
+    /// A building's north-west tile, a unit's tile.
+    pub at: (i32, i32),
+}
+
+impl Placed {
+    pub fn new(player: u8, kind: impl Into<String>, at: (i32, i32)) -> Placed {
+        Placed {
+            player,
+            kind: kind.into(),
+            at,
+        }
+    }
 }
 
 impl MapData {
-    /// `map` (whose corner heights are replaced) with `relief` and `starts`.
+    /// `map` (whose corner heights are replaced) with `relief` and `starts`, and nothing
+    /// placed.
     ///
     /// # Panics
     /// If `map` and `relief` differ in size, or a ramp leaves the map.
@@ -86,6 +120,8 @@ impl MapData {
             map,
             relief,
             starts,
+            buildings: Vec::new(),
+            units: Vec::new(),
         }
     }
 
@@ -113,7 +149,17 @@ pub struct MapFile {
     pub ramps: Vec<RampEntry>,
     /// Runs of ore tiles.
     pub ore: Vec<OreRun>,
+    /// Buildings placed before the game starts (none in version 2).
+    #[serde(default)]
+    pub buildings: Vec<PlacedEntry>,
+    /// Units placed before the game starts (none in version 2).
+    #[serde(default)]
+    pub units: Vec<PlacedEntry>,
 }
+
+/// A placed building or unit: `(player, "type", x, y)`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlacedEntry(pub u8, pub String, pub i32, pub i32);
 
 /// A version 1 map file: corner heights instead of levels and ramps.
 #[derive(Deserialize)]
@@ -259,6 +305,24 @@ pub enum MapError {
         player: usize,
         at: (i32, i32),
     },
+    /// A placed building or unit (`what`: "building" or "unit", number `index` from 0) belongs
+    /// to a player without a start.
+    PlacedPlayer {
+        what: &'static str,
+        index: usize,
+        player: u8,
+    },
+    /// A placed building or unit lies off the map.
+    PlacedOffMap {
+        what: &'static str,
+        index: usize,
+        at: (i32, i32),
+    },
+    /// A placed building or unit has no type name.
+    PlacedNoKind {
+        what: &'static str,
+        index: usize,
+    },
 }
 
 impl fmt::Display for MapError {
@@ -346,6 +410,18 @@ impl fmt::Display for MapError {
                 f,
                 "player {player}'s start {at:?} is not on flat rock, where a construction yard can stand"
             ),
+            Self::PlacedPlayer {
+                what,
+                index,
+                player,
+            } => write!(
+                f,
+                "{what} {index} belongs to player {player}, who has no start position"
+            ),
+            Self::PlacedOffMap { what, index, at } => {
+                write!(f, "{what} {index} at {at:?} lies off the map")
+            }
+            Self::PlacedNoKind { what, index } => write!(f, "{what} {index} has no type"),
         }
     }
 }
@@ -391,6 +467,12 @@ pub fn parse_map(text: &str) -> Result<MapFile, MapError> {
     let syntax = |error: ron::error::SpannedError| MapError::Syntax(error.to_string());
     match ron::from_str::<VersionOnly>(text).map_err(syntax)?.version {
         MAP_FORMAT_VERSION => ron::from_str(text).map_err(syntax),
+        // The same fields, without buildings and units (which default to none).
+        2 => {
+            let mut file: MapFile = ron::from_str(text).map_err(syntax)?;
+            file.version = MAP_FORMAT_VERSION;
+            Ok(file)
+        }
         1 => ron::from_str::<MapFileV1>(text).map_err(syntax)?.upgrade(),
         version => Err(MapError::Version(version)),
     }
@@ -448,6 +530,8 @@ impl MapFileV1 {
             levels: level_rows(&relief),
             ramps: ramp_entries(&relief),
             ore: self.ore,
+            buildings: Vec::new(),
+            units: Vec::new(),
         })
     }
 }
@@ -554,9 +638,37 @@ impl MapFile {
                 return Err(MapError::StartNotRock { player, at });
             }
         }
+        let placed = |what: &'static str, entries: &[PlacedEntry]| {
+            (entries.iter().enumerate())
+                .map(|(index, PlacedEntry(player, kind, x, y))| {
+                    if usize::from(*player) >= self.starts.len() {
+                        return Err(MapError::PlacedPlayer {
+                            what,
+                            index,
+                            player: *player,
+                        });
+                    }
+                    if !map.in_bounds(*x, *y) {
+                        return Err(MapError::PlacedOffMap {
+                            what,
+                            index,
+                            at: (*x, *y),
+                        });
+                    }
+                    if kind.trim().is_empty() {
+                        return Err(MapError::PlacedNoKind { what, index });
+                    }
+                    Ok(Placed::new(*player, kind.clone(), (*x, *y)))
+                })
+                .collect::<Result<Vec<_>, _>>()
+        };
+        let buildings = placed("building", &self.buildings)?;
+        let units = placed("unit", &self.units)?;
         Ok(MapData {
             map,
             relief,
+            buildings,
+            units,
             starts: self.starts.clone(),
         })
     }
@@ -648,6 +760,8 @@ impl MapData {
             levels: level_rows(relief),
             ramps: ramp_entries(relief),
             ore,
+            buildings: entries(&self.buildings),
+            units: entries(&self.units),
         })
     }
 
@@ -658,6 +772,13 @@ impl MapData {
     pub fn to_text(&self) -> Result<String, MapError> {
         Ok(file_text(&self.to_file()?))
     }
+}
+
+/// `placed` as file entries.
+fn entries(placed: &[Placed]) -> Vec<PlacedEntry> {
+    (placed.iter())
+        .map(|p| PlacedEntry(p.player, p.kind.clone(), p.at.0, p.at.1))
+        .collect()
 }
 
 /// `file` as map file text: one row per line, so a diff shows the rows that changed.
@@ -689,6 +810,13 @@ pub fn file_text(file: &MapFile) -> String {
             format!("        ({x}, {y}, [{}]),\n", amounts.join(", "))
         })
         .collect();
+    let placed = |entries: &[PlacedEntry]| -> String {
+        (entries.iter())
+            .map(|PlacedEntry(player, kind, x, y)| {
+                format!("        ({player}, {kind:?}, {x}, {y}),\n")
+            })
+            .collect()
+    };
     let _ = write!(
         out,
         "\
@@ -712,6 +840,12 @@ pub fn file_text(file: &MapFile) -> String {
     // Ore: (x, y, [amounts]) gives the tiles from (x, y) eastward their ore, in ore units.
     ore: [
 {ore}    ],
+    // Buildings placed before the game starts: (player, type, x, y), (x, y) the north-west tile.
+    buildings: [
+{buildings}    ],
+    // Units placed before the game starts: (player, type, x, y).
+    units: [
+{units}    ],
 )
 ",
         version = file.version,
@@ -720,6 +854,8 @@ pub fn file_text(file: &MapFile) -> String {
         starts = starts.join(", "),
         terrain = quoted(&file.terrain),
         levels = quoted(&file.levels),
+        buildings = placed(&file.buildings),
+        units = placed(&file.units),
     );
     out
 }
@@ -763,6 +899,20 @@ mod tests {
 
     /// The example from the module docs.
     const SMALL: &str = r#"(
+        version: 3,
+        width: 4,
+        height: 2,
+        starts: [(1, 0), (0, 1)],
+        terrain: ["rrsd", "rrsm"],
+        levels: ["0000", "0001"],
+        ramps: [],
+        ore: [(2, 0, [300, 450])],
+        buildings: [(0, "wall", 3, 0)],
+        units: [(1, "tank", 2, 1)],
+    )"#;
+
+    /// [`SMALL`] as a version 2 file: no buildings or units.
+    const SMALL_V2: &str = r#"(
         version: 2,
         width: 4,
         height: 2,
@@ -837,10 +987,26 @@ mod tests {
     }
 
     #[test]
+    fn placed_buildings_and_units_load_and_round_trip() {
+        let data = map_from_str(SMALL).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(data.buildings, [Placed::new(0, "wall", (3, 0))]);
+        assert_eq!(data.units, [Placed::new(1, "tank", (2, 1))]);
+        let text = data.to_text().unwrap();
+        assert!(text.contains("(0, \"wall\", 3, 0),"), "{text}");
+        assert_eq!(map_from_str(&text).unwrap(), data);
+        // A version 2 file has none, and is otherwise the same map.
+        let v2 = map_from_str(SMALL_V2).unwrap_or_else(|e| panic!("{e}"));
+        assert!(v2.buildings.is_empty() && v2.units.is_empty());
+        assert_eq!(v2.map, data.map);
+        assert_eq!(v2.starts, data.starts);
+        assert!(v2.to_text().unwrap().contains("version: 3,"));
+    }
+
+    #[test]
     fn a_version_1_file_loads_as_levels_and_ramps() {
         let v1 = map_from_str(SMALL_V1).unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(v1, map_from_str(SMALL).unwrap());
-        assert!(v1.to_text().unwrap().contains("version: 2,"));
+        assert_eq!(v1, map_from_str(SMALL_V2).unwrap());
+        assert!(v1.to_text().unwrap().contains("version: 3,"));
     }
 
     #[test]
@@ -984,8 +1150,31 @@ mod tests {
     fn bad_files_are_refused_with_the_reason() {
         use MapError as E;
         let cases = [
-            (("version: 2", "version: 3"), E::Version(3)),
-            (("version: 2", "version: 0"), E::Version(0)),
+            (("version: 3", "version: 4"), E::Version(4)),
+            (("version: 3", "version: 0"), E::Version(0)),
+            (
+                ("(0, \"wall\", 3, 0)", "(2, \"wall\", 3, 0)"),
+                E::PlacedPlayer {
+                    what: "building",
+                    index: 0,
+                    player: 2,
+                },
+            ),
+            (
+                ("(1, \"tank\", 2, 1)", "(1, \"tank\", 2, 2)"),
+                E::PlacedOffMap {
+                    what: "unit",
+                    index: 0,
+                    at: (2, 2),
+                },
+            ),
+            (
+                ("(1, \"tank\", 2, 1)", "(1, \" \", 2, 1)"),
+                E::PlacedNoKind {
+                    what: "unit",
+                    index: 0,
+                },
+            ),
             (
                 ("ore:", "orez: [], ore:"),
                 E::Syntax(String::new()), // any syntax error
@@ -1105,9 +1294,9 @@ mod tests {
 
     #[test]
     fn messages_say_what_is_wrong() {
-        let message = error_with("version: 2", "version: 3").to_string();
+        let message = error_with("version: 3", "version: 4").to_string();
         assert!(
-            message.contains("version 3") && message.contains("versions 1 to 2"),
+            message.contains("version 4") && message.contains("versions 1 to 3"),
             "{message}"
         );
         let message = error_with("\"0001\"", "\"000x\"").to_string();
@@ -1146,7 +1335,7 @@ mod tests {
         let data = map_from_str(SMALL).unwrap();
         save_map(&path, &data).unwrap();
         assert_eq!(load_map(&path).unwrap(), data);
-        std::fs::write(&path, SMALL.replace("version: 2", "version: 9")).unwrap();
+        std::fs::write(&path, SMALL.replace("version: 3", "version: 9")).unwrap();
         let error = load_map(&path).unwrap_err().to_string();
         assert!(
             error.contains("small.ron") && error.contains("version 9"),

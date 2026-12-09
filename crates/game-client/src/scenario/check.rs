@@ -9,13 +9,14 @@
 //! start: its yard fits and its refinery has a site; its base has room to grow ([`room`], as
 //! the generated starts are paved to have); its harvesters reach ore, and the nearest field
 //! they reach is nearer this base than any other ([`without_own_ore`]); it stands on the main
-//! ground.
+//! ground; every building and unit the map places for its player has a known type and fits
+//! where it stands.
 
 use std::collections::BTreeMap;
 
 use super::{
-    BaseProblem, PLAYERS, START_BUILDING, START_REFINERY, StartBase, build_start_bases,
-    field_drives, full_room, room, without_own_ore,
+    BaseProblem, PLAYERS, PieceProblem, START_BUILDING, START_REFINERY, StartBase,
+    build_start_bases, field_drives, full_room, placed_unit, room, without_own_ore,
 };
 use game_core::path::Pathfinder;
 use game_core::{PlayerId, Rules, World};
@@ -40,6 +41,18 @@ pub enum Problem {
     OreNotOwn,
     /// The start is not on the main ground.
     CutOff,
+    /// A building the map places for this start's player is left out of a game.
+    Building {
+        kind: String,
+        at: (i32, i32),
+        why: PieceProblem,
+    },
+    /// A unit the map places for this start's player is left out of a game.
+    Unit {
+        kind: String,
+        at: (i32, i32),
+        why: PieceProblem,
+    },
 }
 
 impl Problem {
@@ -48,7 +61,11 @@ impl Problem {
     pub fn stops_play(&self) -> bool {
         matches!(
             self,
-            Problem::TooFewStarts { .. } | Problem::File(_) | Problem::Base(_)
+            Problem::TooFewStarts { .. }
+                | Problem::File(_)
+                | Problem::Base(_)
+                | Problem::Building { .. }
+                | Problem::Unit { .. }
         )
     }
 }
@@ -69,6 +86,9 @@ impl std::fmt::Display for Problem {
             Problem::NoOre => f.write_str("its harvesters reach no ore"),
             Problem::OreNotOwn => f.write_str("its nearest ore is as near another base"),
             Problem::CutOff => f.write_str("cut off from the main ground: no ramp leads there"),
+            Problem::Building { kind, at, why } | Problem::Unit { kind, at, why } => {
+                write!(f, "{kind} at {at:?}: {why}")
+            }
         }
     }
 }
@@ -153,7 +173,8 @@ pub fn check(data: &MapData, seed: u64, rules: &Rules) -> MapCheck {
     };
     let refinery = rules.building_kind(START_REFINERY);
     let mut world = World::new(rules.clone(), map.clone(), seed);
-    let bases = build_start_bases(&mut world, &data.starts, yard, refinery);
+    let setup = build_start_bases(&mut world, &data.starts, &data.buildings, yard, refinery);
+    let bases = setup.bases;
     let full = full_room(&world, yard);
     let short = without_own_ore(&world);
     let drives = field_drives(&world);
@@ -182,6 +203,25 @@ pub fn check(data: &MapData, seed: u64, rules: &Rules) -> MapCheck {
         let region = pathfinder.region(x, y);
         if region.is_some() && region != main {
             problems.push(Problem::CutOff);
+        }
+        for (i, why) in &setup.buildings {
+            let b = &data.buildings[*i];
+            if b.player == player {
+                problems.push(Problem::Building {
+                    kind: b.kind.clone(),
+                    at: b.at,
+                    why: why.clone(),
+                });
+            }
+        }
+        for unit in data.units.iter().filter(|u| u.player == player) {
+            if let Err(why) = placed_unit(&world, unit) {
+                problems.push(Problem::Unit {
+                    kind: unit.kind.clone(),
+                    at: unit.at,
+                    why,
+                });
+            }
         }
         out.starts.push(StartCheck {
             base,
@@ -394,5 +434,46 @@ mod tests {
             let found = check(&data, 0, &rules);
             assert!(found.clean(), "{w}x{h}: {found:#?}");
         }
+    }
+
+    #[test]
+    fn placed_pieces_that_would_be_left_out_are_problems_of_their_start() {
+        use game_data::map_file::Placed;
+        let mut data = crate::editor::edit::new_map(64, 64);
+        data.starts.push((16, 47));
+        data.buildings = vec![
+            Placed::new(0, "power_plant", (19, 11)),
+            Placed::new(1, "factory", (30, 30)),
+            Placed::new(2, "castle", (16, 40)),
+        ];
+        data.units = vec![Placed::new(0, "tank", (16, 16))];
+        let found = check(&data, 1, &rules());
+        let names = |i: usize| -> Vec<String> {
+            found.starts[i]
+                .problems
+                .iter()
+                .map(ToString::to_string)
+                .collect()
+        };
+        assert_eq!(names(0), ["tank at (16, 16): not on open ground"]);
+        assert!(
+            names(1)
+                .iter()
+                .any(|p| p.starts_with("factory at (30, 30): does not fit")),
+            "{:?}",
+            names(1)
+        );
+        assert!(
+            names(2).iter().any(|p| p.contains("castle")),
+            "{:?}",
+            names(2)
+        );
+        assert!(!found.plays());
+        // Without the third start (not on rock) and what does not fit: it plays.
+        data.starts.pop();
+        data.buildings.truncate(1);
+        data.units.clear();
+        let found = check(&data, 1, &rules());
+        assert!(found.plays(), "{found:#?}");
     }
 }

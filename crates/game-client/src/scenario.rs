@@ -16,6 +16,7 @@ use game_core::{
     Terrain, UnitKind, World,
 };
 use game_data::MapData;
+use game_data::map_file::Placed;
 
 use crate::models::{ModelKind, ModelRecipes, TeamColor};
 use crate::sim::{PendingCommands, Sim};
@@ -186,13 +187,17 @@ pub fn start_map_with(params: &MapGenParams, rules: Rules) -> Result<MapData, St
 
 /// Builds the starting world on a loaded map (`--map`), with the simulation seeded by `seed`:
 /// every player's construction yard centred on its start (the first [`PLAYERS`] of
-/// `data.starts`), then a refinery beside each toward its own ore (ore nearer its start than
-/// any other, as [`place_refinery`] places it at a generated start), then starting credits and
-/// units as on a generated map. Nothing is moved or paved: the map is as its maker left it.
+/// `data.starts`), then the buildings the map places for those players, then a refinery
+/// beside each yard toward its own ore (ore nearer its start than any other, as
+/// [`place_refinery`] places it at a generated start) for every player the map gives none,
+/// then starting credits and units: the units the map places for a player, or the starting
+/// group as on a generated map if it places none. Nothing is moved or paved: the map is as its
+/// maker left it. Buildings and units placed for starts not played are left out.
 ///
 /// # Errors
-/// Too few starts, a yard that does not fit on its start, or no site for a refinery, each
-/// naming the player and start.
+/// Too few starts, a yard that does not fit on its start, no site for a refinery, or a placed
+/// building or unit of an unknown type or that does not fit, each naming the player and
+/// where.
 pub fn start_on_map(data: &MapData, seed: u64, rules: Rules) -> Result<World, String> {
     let players = usize::from(PLAYERS);
     if data.starts.len() < players {
@@ -212,11 +217,20 @@ pub fn start_on_map(data: &MapData, seed: u64, rules: Rules) -> Result<World, St
         .building_kind(START_BUILDING)
         .ok_or_else(|| format!("no building type '{START_BUILDING}' in the rules"))?;
     let refinery = rules.building_kind(START_REFINERY);
+    let played = |p: &&Placed| p.player < PLAYERS;
+    let buildings: Vec<Placed> = data.buildings.iter().filter(played).cloned().collect();
     let mut world = World::new(rules, data.map.clone(), seed);
-    let bases = build_start_bases(&mut world, starts, yard, refinery);
+    let setup = build_start_bases(&mut world, starts, &buildings, yard, refinery);
+    if let Some((i, problem)) = setup.buildings.first() {
+        let b = &buildings[*i];
+        return Err(format!(
+            "player {}'s {} at {:?}: {problem}",
+            b.player, b.kind, b.at
+        ));
+    }
     // The building each base's units gather by: the refinery, or else the yard.
     let mut lasts = Vec::new();
-    for (player, (base, &(x, y))) in bases.into_iter().zip(starts).enumerate() {
+    for (player, (base, &(x, y))) in setup.bases.into_iter().zip(starts).enumerate() {
         let base =
             base.map_err(|problem| format!("player {player}'s start ({x}, {y}): {problem}"))?;
         lasts.push(base.refinery.unwrap_or(base.yard));
@@ -225,10 +239,111 @@ pub fn start_on_map(data: &MapData, seed: u64, rules: Rules) -> Result<World, St
     for ((player, &start), (origin, size)) in (0..PLAYERS).zip(starts).zip(lasts) {
         let owner = PlayerId(player);
         world.set_credits(owner, START_CREDITS);
-        let region = home_region(world.map(), origin, size);
-        spawn_group(&mut world, owner, start, region);
+        let placed: Vec<&Placed> = data.units.iter().filter(|u| u.player == player).collect();
+        if placed.is_empty() {
+            let region = home_region(world.map(), origin, size);
+            spawn_group(&mut world, owner, start, region);
+        }
+        for unit in placed {
+            let kind = placed_unit(&world, unit).map_err(|problem| {
+                format!(
+                    "player {player}'s {} at {:?}: {problem}",
+                    unit.kind, unit.at
+                )
+            })?;
+            world.spawn_unit(owner, kind, FxVec::tile_center(unit.at.0, unit.at.1));
+        }
     }
     Ok(world)
+}
+
+/// Why a building or unit a map places is left out of a game.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PieceProblem {
+    /// The rules have no building or unit type of this name.
+    Unknown,
+    /// The building does not fit where it is placed.
+    DoesNotFit(PlaceError),
+    /// The unit's tile is not open ground: impassable, or under a building.
+    NotOpen,
+}
+
+impl std::fmt::Display for PieceProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PieceProblem::Unknown => f.write_str("no such type in the data files"),
+            PieceProblem::DoesNotFit(error) => write!(f, "does not fit there ({error})"),
+            PieceProblem::NotOpen => f.write_str("not on open ground"),
+        }
+    }
+}
+
+/// The type of a unit a map places, if it can stand where it is placed in `world`.
+///
+/// # Errors
+/// An unknown type, or a tile that is not open ground.
+pub fn placed_unit(world: &World, unit: &Placed) -> Result<UnitKind, PieceProblem> {
+    let kind = world
+        .rules()
+        .unit_kind(&unit.kind)
+        .ok_or(PieceProblem::Unknown)?;
+    let (x, y) = unit.at;
+    if !world.map().is_passable(x, y) || world.map().is_blocked(x, y) {
+        return Err(PieceProblem::NotOpen);
+    }
+    Ok(kind)
+}
+
+/// The type of a building a map places, if it fits where it is placed in `world`. Like a
+/// first building, it needs no base nearby.
+///
+/// # Errors
+/// An unknown type, or it does not fit.
+pub fn placed_building(world: &World, building: &Placed) -> Result<BuildingKind, PieceProblem> {
+    let kind = world
+        .rules()
+        .building_kind(&building.kind)
+        .ok_or(PieceProblem::Unknown)?;
+    match world.can_place(PlayerId(building.player), kind, building.at) {
+        Ok(()) | Err(PlaceError::TooFar) => Ok(kind),
+        Err(error) => Err(PieceProblem::DoesNotFit(error)),
+    }
+}
+
+/// Spawns a building a map places, unless its type is unknown or it does not fit.
+fn place_placed(world: &mut World, building: &Placed) -> Result<BuildingId, PieceProblem> {
+    let kind = placed_building(world, building)?;
+    world
+        .spawn_building(PlayerId(building.player), kind, building.at)
+        .map_err(PieceProblem::DoesNotFit)
+}
+
+/// The map editor's world on `data`: never stepped, with what the map itself puts on it so the
+/// editor draws it: a construction yard on every start that has room for one, every placed
+/// building that fits (all players' starts, played or not) and every placed unit on open
+/// ground. Not the refineries or starting groups a game adds.
+pub fn editor_world(data: &MapData, seed: u64, rules: &Rules) -> World {
+    let mut world = World::new(rules.clone(), data.map.clone(), seed);
+    if let Some(yard) = rules.building_kind(START_BUILDING) {
+        build_start_bases(&mut world, &data.starts, &data.buildings, yard, None);
+    }
+    for unit in &data.units {
+        if usize::from(unit.player) < data.starts.len()
+            && let Ok(kind) = placed_unit(&world, unit)
+        {
+            let at = FxVec::tile_center(unit.at.0, unit.at.1);
+            world.spawn_unit(PlayerId(unit.player), kind, at);
+        }
+    }
+    world
+}
+
+/// What [`build_start_bases`] built.
+pub struct StartSetup {
+    /// Per start, its base or why it got none.
+    pub bases: Vec<Result<StartBase, BaseProblem>>,
+    /// The placed buildings left out: their index in the list given, and why.
+    pub buildings: Vec<(usize, PieceProblem)>,
 }
 
 /// Where a base set up on a start of a map file stands ([`build_start_bases`]): each building
@@ -266,17 +381,19 @@ impl std::fmt::Display for BaseProblem {
 }
 
 /// Builds the bases on a map file's `starts`, player `i` on `starts[i]`: every yard (`yard`)
-/// centred on its start first, then a refinery (`refinery`, if the rules have one) beside each
-/// toward its own ore: ore nearer its start than any other, as [`place_refinery`] places it at
-/// a generated start. A start whose yard does not fit gets no refinery either. Nothing is moved
-/// or paved: the map is as its maker left it. Shared by [`start_on_map`] and the editor's
-/// checks ([`check`]).
+/// centred on its start first, then the `placed` buildings (of players with a start), then a
+/// refinery (`refinery`, if the rules have one) beside each yard toward its own ore (ore
+/// nearer its start than any other, as [`place_refinery`] places it at a generated start),
+/// unless that player was placed a refinery. A start whose yard does not fit gets no refinery
+/// either. Nothing is moved or paved: the map is as its maker left it. Shared by
+/// [`start_on_map`] and the editor's checks ([`check`]).
 fn build_start_bases(
     world: &mut World,
     starts: &[(i32, i32)],
+    placed: &[Placed],
     yard: BuildingKind,
     refinery: Option<BuildingKind>,
-) -> Vec<Result<StartBase, BaseProblem>> {
+) -> StartSetup {
     let size = footprint(world, yard).expect("a building type");
     let (w, h) = size;
     let mut bases: Vec<Result<StartBase, BaseProblem>> = Vec::new();
@@ -297,13 +414,40 @@ fn build_start_bases(
                 .map_err(BaseProblem::Yard),
         );
     }
+    let mut left_out = Vec::new();
+    let mut has_refinery = vec![false; starts.len()];
+    for (i, building) in placed.iter().enumerate() {
+        let player = usize::from(building.player);
+        if player >= starts.len() {
+            continue;
+        }
+        match place_placed(world, building) {
+            Ok(id) => {
+                let kind = world.building(id).map(|b| b.kind);
+                if kind.is_some() && kind == refinery {
+                    has_refinery[player] = true;
+                    if let Ok(base) = &mut bases[player] {
+                        let b = world.building(id).expect("just built");
+                        base.refinery = Some((b.origin, b.size));
+                    }
+                }
+            }
+            Err(problem) => left_out.push((i, problem)),
+        }
+    }
     let Some(kind) = refinery else {
-        return bases;
+        return StartSetup {
+            bases,
+            buildings: left_out,
+        };
     };
     for ((player, &start), base) in (0..).zip(starts).zip(&mut bases) {
         let Ok(at) = base else {
             continue;
         };
+        if has_refinery[usize::from(player)] {
+            continue;
+        }
         let nearest = |tile: (i32, i32)| {
             let own = distance_sq(tile, start);
             starts
@@ -321,7 +465,10 @@ fn build_start_bases(
             None => *base = Err(BaseProblem::Refinery),
         }
     }
-    bases
+    StartSetup {
+        bases,
+        buildings: left_out,
+    }
 }
 
 /// How many times [`start`] paves cramped bases and seeks the bases again at most.
@@ -1492,5 +1639,135 @@ mod tests {
             start(next_seed(0), rules()).checksum()
         );
         assert!(app.world().resource::<PendingCommands>().0.is_empty());
+    }
+
+    /// A new 64×64 editor map: starts (16, 16) and (47, 47) on rock pads of radius 10.
+    fn pads() -> MapData {
+        crate::editor::edit::new_map(64, 64)
+    }
+
+    fn kinds(world: &World, owner: u8) -> (Vec<String>, Vec<String>) {
+        let rules = world.rules();
+        let buildings = (world.buildings().iter())
+            .filter(|b| b.owner == PlayerId(owner))
+            .map(|b| rules.building(b.kind).unwrap().name.clone())
+            .collect();
+        let units = (world.units().iter())
+            .filter(|u| u.owner == PlayerId(owner))
+            .map(|u| rules.unit(u.kind).unwrap().name.clone())
+            .collect();
+        (buildings, units)
+    }
+
+    #[test]
+    fn placed_buildings_and_units_start_the_game() {
+        let mut data = pads();
+        data.buildings = vec![
+            Placed::new(0, "power_plant", (19, 12)),
+            Placed::new(0, "refinery", (12, 19)),
+            Placed::new(0, "gun_turret", (20, 20)),
+            Placed::new(1, "factory", (50, 44)),
+        ];
+        data.units = vec![
+            Placed::new(0, "tank", (22, 16)),
+            Placed::new(0, "harvester", (16, 22)),
+        ];
+        let world = start_on_map(&data, 1, rules()).expect("plays");
+        let (b0, u0) = kinds(&world, 0);
+        // The yard on the start, then the placed buildings; the placed refinery is the only one.
+        assert_eq!(
+            b0,
+            ["construction_yard", "power_plant", "refinery", "gun_turret"]
+        );
+        let refinery =
+            (world.buildings().iter()).find(|b| b.owner == PlayerId(0) && b.origin == (12, 19));
+        assert!(refinery.is_some());
+        // Its placed units instead of the starting group.
+        assert_eq!(u0, ["tank", "harvester"]);
+        let tank = world
+            .units()
+            .iter()
+            .find(|u| u.owner == PlayerId(0))
+            .unwrap();
+        assert_eq!(tank.pos, FxVec::tile_center(22, 16));
+        // Player 1: the yard, its factory and a refinery of its own; the usual group.
+        let (b1, u1) = kinds(&world, 1);
+        assert_eq!(b1, ["construction_yard", "factory", "refinery"]);
+        assert_eq!(u1, GROUP);
+    }
+
+    #[test]
+    fn a_map_without_placed_pieces_starts_as_before() {
+        let data = pads();
+        let world = start_on_map(&data, 1, rules()).expect("plays");
+        for player in 0..PLAYERS {
+            let (b, u) = kinds(&world, player);
+            assert_eq!(b, ["construction_yard", "refinery"]);
+            assert_eq!(u, GROUP);
+        }
+    }
+
+    #[test]
+    fn placed_pieces_that_do_not_fit_or_are_unknown_stop_the_game() {
+        let refused = |buildings: Vec<Placed>, units: Vec<Placed>| {
+            let mut data = pads();
+            data.buildings = buildings;
+            data.units = units;
+            start_on_map(&data, 1, rules()).unwrap_err()
+        };
+        // On the yard.
+        let error = refused(vec![Placed::new(0, "power_plant", (16, 16))], vec![]);
+        assert!(
+            error.contains("player 0's power_plant at (16, 16): does not fit"),
+            "{error}"
+        );
+        // Off the rock pad.
+        let error = refused(vec![Placed::new(1, "factory", (30, 30))], vec![]);
+        assert!(error.contains("needs flat rock"), "{error}");
+        let error = refused(vec![Placed::new(0, "castle", (20, 20))], vec![]);
+        assert!(
+            error.contains("castle") && error.contains("no such type"),
+            "{error}"
+        );
+        let error = refused(vec![], vec![Placed::new(1, "tank", (47, 47))]);
+        assert!(
+            error.contains("player 1's tank at (47, 47): not on open ground"),
+            "{error}"
+        );
+        let error = refused(vec![], vec![Placed::new(1, "walker", (40, 40))]);
+        assert!(error.contains("no such type"), "{error}");
+    }
+
+    #[test]
+    fn pieces_of_starts_not_played_are_left_out() {
+        let mut data = pads();
+        data.starts.push((16, 47));
+        data.buildings = vec![Placed::new(2, "castle", (0, 0))];
+        data.units = vec![Placed::new(2, "tank", (16, 40))];
+        let world = start_on_map(&data, 1, rules()).expect("plays");
+        assert!(world.buildings().iter().all(|b| b.owner.0 < PLAYERS));
+        assert!(world.units().iter().all(|u| u.owner.0 < PLAYERS));
+    }
+
+    #[test]
+    fn the_editor_world_holds_the_yards_and_what_is_placed() {
+        let mut data = pads();
+        data.buildings = vec![
+            Placed::new(0, "power_plant", (19, 12)),
+            // Does not fit: left out of the drawing, the checks say why.
+            Placed::new(1, "factory", (30, 30)),
+        ];
+        data.units = vec![
+            Placed::new(1, "tank", (40, 47)),
+            Placed::new(0, "tank", (16, 16)),
+        ];
+        let world = editor_world(&data, 1, &rules());
+        let (b0, u0) = kinds(&world, 0);
+        let (b1, u1) = kinds(&world, 1);
+        assert_eq!(b0, ["construction_yard", "power_plant"]);
+        assert_eq!(b1, ["construction_yard"]);
+        assert!(u0.is_empty(), "the tank on the yard is left out");
+        assert_eq!(u1, ["tank"]);
+        assert_eq!(world.tick(), 0);
     }
 }

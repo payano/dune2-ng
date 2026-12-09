@@ -14,6 +14,11 @@
 //!
 //! The Start tool (M4-10) places a start position with a click where a construction yard
 //! fits ([`start_fits`]), up to [`MAX_STARTS`]; a drag that begins on a start moves it, a
+//! right click takes it away (with what is placed for its player).
+//!
+//! The Place tool (M4-11) places the building or unit picked in the panel for the player
+//! picked: a click puts a building centred on the cursor, a unit on the tile, where it fits
+//! ([`piece_fits`], the game's own rules); a drag that begins on a placed piece moves it, a
 //! right click takes it away.
 
 use std::collections::BTreeSet;
@@ -21,13 +26,13 @@ use std::collections::BTreeSet;
 use bevy::prelude::*;
 use game_core::relief::{DOWNHILL, MAX_LEVEL, RampProblem};
 use game_core::{PlayerId, Ramp, Relief, Terrain, World};
-use game_data::map_file::MAX_STARTS;
+use game_data::map_file::{MAX_STARTS, Placed};
 
 use super::edit::Op;
 use super::{Editor, Status};
 use crate::hud::HudHover;
 use crate::picking::Pointer;
-use crate::scenario::START_BUILDING;
+use crate::scenario::{self, PieceProblem, START_BUILDING};
 use crate::sim::{self, Sim};
 use crate::terrain::STEP_HEIGHT;
 
@@ -46,10 +51,13 @@ pub enum Tool {
     Ramp,
     /// Places (left click), moves (left drag) or takes away (right click) a start position.
     Start,
+    /// Places (left click), moves (left drag) or takes away (right click) a building or unit
+    /// for a player, before the game starts.
+    Place,
 }
 
-/// The toolbox, in the order shown; the number keys 1 to 9 pick them.
-pub const TOOLS: [Tool; 9] = [
+/// The toolbox, in the order shown; the number keys 1 to 9 and 0 pick them.
+pub const TOOLS: [Tool; 10] = [
     Tool::Terrain(Terrain::Sand),
     Tool::Terrain(Terrain::Dunes),
     Tool::Terrain(Terrain::Rock),
@@ -59,6 +67,7 @@ pub const TOOLS: [Tool; 9] = [
     Tool::Height,
     Tool::Ramp,
     Tool::Start,
+    Tool::Place,
 ];
 
 /// The keys that pick the [`TOOLS`], in the same order.
@@ -72,6 +81,7 @@ pub const TOOL_KEYS: [KeyCode; TOOLS.len()] = [
     KeyCode::Digit7,
     KeyCode::Digit8,
     KeyCode::Digit9,
+    KeyCode::Digit0,
 ];
 
 impl Tool {
@@ -86,6 +96,7 @@ impl Tool {
             Tool::Height => "Height",
             Tool::Ramp => "Ramp",
             Tool::Start => "Start",
+            Tool::Place => "Place",
         }
     }
 
@@ -101,6 +112,7 @@ impl Tool {
             Tool::Height => [175, 150, 225],
             Tool::Ramp => [120, 195, 95],
             Tool::Start => [235, 235, 235],
+            Tool::Place => [90, 150, 235],
         }
     }
 
@@ -112,18 +124,21 @@ impl Tool {
             Tool::Start => {
                 "Click: a new start (up to 4) · drag a start to move it · right click removes one"
             }
+            Tool::Place => {
+                "Click: place it · drag a placed one to move it · right click removes one"
+            }
             _ => "Left drag paints",
         }
     }
 
     /// Whether the tool paints with the brush (and so shows its outline).
     fn brushes(self) -> bool {
-        !matches!(self, Tool::Ramp | Tool::Start)
+        !matches!(self, Tool::Ramp | Tool::Start | Tool::Place)
     }
 
     /// Whether the right button works the tool too.
     fn uses_right(self) -> bool {
-        matches!(self, Tool::Height | Tool::Ramp | Tool::Start)
+        matches!(self, Tool::Height | Tool::Ramp | Tool::Start | Tool::Place)
     }
 
     /// Whether the tool acts once per click rather than painting along a drag.
@@ -139,6 +154,30 @@ pub const MAX_RADIUS: i32 = 12;
 /// to 900 in the middle; 300 ore shows as one crystal cluster, up to three.
 pub const ORE_RANGE: std::ops::RangeInclusive<u16> = 50..=1500;
 
+/// What the Place tool places: a building or unit type, by its index in the rules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Piece {
+    Building(usize),
+    Unit(usize),
+}
+
+impl Piece {
+    /// Its type's name in `rules`, if the rules have it.
+    pub fn name(self, rules: &game_core::Rules) -> Option<&str> {
+        match self {
+            Piece::Building(i) => rules.buildings.get(i).map(|b| b.name.as_str()),
+            Piece::Unit(i) => rules.units.get(i).map(|u| u.name.as_str()),
+        }
+    }
+}
+
+/// A piece the map places: its index in the map's buildings or units.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlacedRef {
+    Building(usize),
+    Unit(usize),
+}
+
 /// The tool in hand and how it paints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Brush {
@@ -147,6 +186,10 @@ pub struct Brush {
     pub radius: i32,
     /// What the Ore tool puts on each tile.
     pub ore: u16,
+    /// What the Place tool places.
+    pub piece: Piece,
+    /// The player the Place tool places for.
+    pub owner: u8,
 }
 
 impl Default for Brush {
@@ -155,6 +198,8 @@ impl Default for Brush {
             tool: Tool::Terrain(Terrain::Sand),
             radius: 2,
             ore: 600,
+            piece: Piece::Unit(0),
+            owner: 0,
         }
     }
 }
@@ -192,7 +237,7 @@ impl Brush {
                 amount: self.ore,
             }),
             Tool::ClearOre => Some(Op::Ore { tiles, amount: 0 }),
-            Tool::Height | Tool::Ramp | Tool::Start => None,
+            Tool::Height | Tool::Ramp | Tool::Start | Tool::Place => None,
         }
     }
 
@@ -291,6 +336,8 @@ pub struct Stroke {
     height: Option<(Height, BTreeSet<(i32, i32)>)>,
     /// For the Start tool: the start being moved.
     start: Option<usize>,
+    /// For the Place tool: the placed piece being moved.
+    piece: Option<PlacedRef>,
 }
 
 /// Works the tool in hand for one frame: a press on the map starts a stroke and paints there,
@@ -330,10 +377,12 @@ pub fn stroke(editor: &mut Editor, press: Press) {
                 last: tile,
                 height,
                 start: None,
+                piece: None,
             });
             match tool {
                 Tool::Ramp => click_ramp(editor, tile, press.right),
                 Tool::Start => click_start(editor, tile, press.right),
+                Tool::Place => click_piece(editor, tile, press.right),
                 _ => {}
             }
             if !tool.brushes() {
@@ -344,6 +393,13 @@ pub fn stroke(editor: &mut Editor, press: Press) {
         Some(s) if s.last != tile && tool == Tool::Start => {
             if let Some(start) = s.start {
                 move_start(editor, start, tile);
+            }
+            editor.stroke.as_mut().expect("a stroke is open").last = tile;
+            return;
+        }
+        Some(s) if s.last != tile && tool == Tool::Place => {
+            if let Some(piece) = s.piece {
+                move_piece(editor, piece, tile);
             }
             editor.stroke.as_mut().expect("a stroke is open").last = tile;
             return;
@@ -410,8 +466,7 @@ fn click_start(editor: &mut Editor, tile: (i32, i32), right: bool) {
     if right {
         match under {
             Some(i) => {
-                starts.remove(i);
-                editor.doc.apply(Op::Starts(starts));
+                editor.doc.apply(Op::RemoveStart(i));
             }
             None => editor.status = Status::error("no start here to remove"),
         }
@@ -425,7 +480,8 @@ fn click_start(editor: &mut Editor, tile: (i32, i32), right: bool) {
         editor.status = Status::error(format!("a map has at most {MAX_STARTS} starts"));
         return;
     }
-    let fits = start_fits(placer(editor), &starts, None, tile);
+    // Among the yards and placed buildings too, as the ghost shows it.
+    let fits = start_fits(&editor.world(), &starts, None, tile);
     match fits {
         Ok(()) => {
             starts.push(tile);
@@ -450,9 +506,186 @@ fn move_start(editor: &mut Editor, i: usize, tile: (i32, i32)) {
 fn placer(editor: &mut Editor) -> &World {
     let stale = (editor.placer.as_ref()).is_none_or(|world| *world.map() != editor.data().map);
     if stale {
-        editor.placer = Some(editor.world());
+        editor.placer = Some(editor.bare_world());
     }
     editor.placer.as_ref().expect("just made")
+}
+
+/// The placed piece at `tile` in `data`: a unit on it first, else a building covering it.
+pub fn placed_under(
+    data: &game_data::MapData,
+    rules: &game_core::Rules,
+    tile: (i32, i32),
+) -> Option<PlacedRef> {
+    if let Some(i) = data.units.iter().position(|u| u.at == tile) {
+        return Some(PlacedRef::Unit(i));
+    }
+    (data.buildings.iter())
+        .position(|b| {
+            building_size(rules, &b.kind).is_some_and(|(w, h)| {
+                (b.at.0..b.at.0 + w).contains(&tile.0) && (b.at.1..b.at.1 + h).contains(&tile.1)
+            })
+        })
+        .map(PlacedRef::Building)
+}
+
+/// The footprint size of the building type named `kind`.
+pub fn building_size(rules: &game_core::Rules, kind: &str) -> Option<(i32, i32)> {
+    let ty = rules.building(rules.building_kind(kind)?)?;
+    Some((ty.width, ty.height))
+}
+
+/// The piece the Place tool would put down with the cursor on `tile`: a building centred on
+/// it, a unit on it.
+pub fn piece_at(brush: &Brush, rules: &game_core::Rules, tile: (i32, i32)) -> Option<Placed> {
+    let name = brush.piece.name(rules)?;
+    let at = match brush.piece {
+        Piece::Building(_) => {
+            let (w, h) = building_size(rules, name)?;
+            (tile.0 - w / 2, tile.1 - h / 2)
+        }
+        Piece::Unit(_) => tile,
+    };
+    Some(Placed::new(brush.owner, name, at))
+}
+
+/// Whether `piece` (a building, or else a unit) fits on the edited map among what is there
+/// already (start yards, placed buildings and units), leaving out `moving`, the piece it
+/// replaces.
+///
+/// # Errors
+/// Why it does not fit, for the status line.
+pub fn piece_fits(
+    editor: &Editor,
+    piece: &Placed,
+    building: bool,
+    moving: Option<PlacedRef>,
+) -> Result<(), String> {
+    let data = editor.data();
+    if usize::from(piece.player) >= data.starts.len() {
+        return Err(format!(
+            "player {} has no start: place one first",
+            piece.player + 1
+        ));
+    }
+    let mut others = data.clone();
+    match moving {
+        Some(PlacedRef::Building(i)) if i < others.buildings.len() => {
+            others.buildings.remove(i);
+        }
+        Some(PlacedRef::Unit(i)) if i < others.units.len() => {
+            others.units.remove(i);
+        }
+        _ => {}
+    }
+    let world = scenario::editor_world(&others, editor.seed, &editor.rules);
+    fits_on(&world, piece, building)
+}
+
+/// Whether `piece` fits on `world` (see [`piece_fits`]).
+///
+/// # Errors
+/// Why not.
+pub fn fits_on(world: &World, piece: &Placed, building: bool) -> Result<(), String> {
+    let fits = if building {
+        scenario::placed_building(world, piece).map(drop)
+    } else {
+        scenario::placed_unit(world, piece).map(drop)
+    };
+    fits.map_err(|why: PieceProblem| why.to_string())
+}
+
+/// A click of the Place tool at `tile`: the left button picks up the placed piece there for
+/// the drag to move, or else places the brush's piece if it fits; the right button takes away
+/// the piece there.
+fn click_piece(editor: &mut Editor, tile: (i32, i32), right: bool) {
+    let under = placed_under(editor.data(), &editor.rules, tile);
+    if right {
+        let data = editor.data();
+        match under {
+            Some(PlacedRef::Building(i)) => {
+                let mut list = data.buildings.clone();
+                list.remove(i);
+                editor.doc.apply(Op::Buildings(list));
+            }
+            Some(PlacedRef::Unit(i)) => {
+                let mut list = data.units.clone();
+                list.remove(i);
+                editor.doc.apply(Op::Units(list));
+            }
+            None => editor.status = Status::error("nothing placed here to remove"),
+        }
+        return;
+    }
+    if under.is_some() {
+        editor.stroke.as_mut().expect("a stroke is open").piece = under;
+        return;
+    }
+    let Some(piece) = piece_at(&editor.brush, &editor.rules, tile) else {
+        return;
+    };
+    let building = matches!(editor.brush.piece, Piece::Building(_));
+    if let Err(why) = piece_fits(editor, &piece, building, None) {
+        editor.status = Status::error(format!("cannot place the {} here: {why}", piece.kind));
+        return;
+    }
+    let data = editor.data();
+    let (op, placed) = if building {
+        let mut list = data.buildings.clone();
+        list.push(piece);
+        (
+            Op::Buildings(list.clone()),
+            PlacedRef::Building(list.len() - 1),
+        )
+    } else {
+        let mut list = data.units.clone();
+        list.push(piece);
+        (Op::Units(list.clone()), PlacedRef::Unit(list.len() - 1))
+    };
+    editor.doc.apply(op);
+    editor.stroke.as_mut().expect("a stroke is open").piece = Some(placed);
+}
+
+/// Moves placed piece `which` so that it is where the Place tool would put it with the cursor
+/// on `tile`, if it fits there; otherwise it stays.
+fn move_piece(editor: &mut Editor, which: PlacedRef, tile: (i32, i32)) {
+    let data = editor.data();
+    let (piece, building) = match which {
+        PlacedRef::Building(i) => (data.buildings.get(i), true),
+        PlacedRef::Unit(i) => (data.units.get(i), false),
+    };
+    let Some(piece) = piece else {
+        return;
+    };
+    let at = if building {
+        let Some((w, h)) = building_size(&editor.rules, &piece.kind) else {
+            return;
+        };
+        (tile.0 - w / 2, tile.1 - h / 2)
+    } else {
+        tile
+    };
+    let moved = Placed {
+        at,
+        ..piece.clone()
+    };
+    if moved == *piece || piece_fits(editor, &moved, building, Some(which)).is_err() {
+        return;
+    }
+    let data = editor.data();
+    let op = match which {
+        PlacedRef::Building(i) => {
+            let mut list = data.buildings.clone();
+            list[i] = moved;
+            Op::Buildings(list)
+        }
+        PlacedRef::Unit(i) => {
+            let mut list = data.units.clone();
+            list[i] = moved;
+            Op::Units(list)
+        }
+    };
+    editor.doc.apply(op);
 }
 
 /// The start whose yard would cover `tile` (the nearest, if two would), if any.
@@ -713,6 +946,10 @@ pub fn draw_brush(
         tiles.filter(|&(x, y)| map.in_bounds(x, y)).collect()
     };
     match editor.brush.tool {
+        Tool::Place => {
+            draw_place_ghost(&editor, world, at, &mut gizmos);
+            return;
+        }
         Tool::Start => {
             let starts = &editor.data().starts;
             let moving = editor.stroke.as_ref().and_then(|s| s.start);
@@ -768,6 +1005,53 @@ pub fn draw_brush(
         });
         gizmos.linestrip(points, color);
     }
+}
+
+/// The tiles a placed piece covers on `world`'s map: a building's footprint, a unit's tile.
+fn piece_tiles(world: &World, piece: &Placed, building: bool) -> BTreeSet<(i32, i32)> {
+    let size = if building {
+        building_size(world.rules(), &piece.kind).unwrap_or((1, 1))
+    } else {
+        (1, 1)
+    };
+    footprint_tiles(world, (piece.at, size))
+}
+
+/// The Place tool's ghost: the placed piece under the cursor (or being moved), which a drag
+/// would move or a right click take away; else the piece a click would place, green where it
+/// fits, red where not.
+fn draw_place_ghost(
+    editor: &Editor,
+    world: &World,
+    at: (i32, i32),
+    gizmos: &mut Gizmos<BrushGizmos>,
+) {
+    let data = editor.data();
+    let moving = editor.stroke.as_ref().and_then(|s| s.piece);
+    if let Some(which) = moving.or_else(|| placed_under(data, &editor.rules, at)) {
+        let piece = match which {
+            PlacedRef::Building(i) => data.buildings.get(i).map(|p| (p, true)),
+            PlacedRef::Unit(i) => data.units.get(i).map(|p| (p, false)),
+        };
+        if let Some((piece, building)) = piece {
+            draw_outline(
+                gizmos,
+                world,
+                &piece_tiles(world, piece, building),
+                START_PICKED,
+            );
+        }
+        return;
+    }
+    let Some(piece) = piece_at(&editor.brush, &editor.rules, at) else {
+        return;
+    };
+    let building = matches!(editor.brush.piece, Piece::Building(_));
+    // The shown world holds everything placed, so it answers for a new piece.
+    let fits =
+        usize::from(piece.player) < data.starts.len() && fits_on(world, &piece, building).is_ok();
+    let color = if fits { START_FITS } else { START_REFUSED };
+    draw_outline(gizmos, world, &piece_tiles(world, &piece, building), color);
 }
 
 #[cfg(test)]
@@ -933,6 +1217,7 @@ mod tests {
             tool: Tool::Terrain(Terrain::Dunes),
             radius: 0,
             ore: 600,
+            ..Brush::default()
         };
         stroke(
             &mut ed,
@@ -1012,6 +1297,7 @@ mod tests {
             tool: Tool::Ore,
             radius: MAX_RADIUS,
             ore: 450,
+            ..Brush::default()
         };
         stroke(
             &mut ed,
@@ -1061,6 +1347,7 @@ mod tests {
             tool: Tool::Height,
             radius: 1,
             ore: 600,
+            ..Brush::default()
         };
         // Back and forth over the same tiles: each goes up one level only.
         stroke(&mut ed, pressed((30, 30)));
@@ -1192,6 +1479,7 @@ mod tests {
             tool: Tool::Terrain(Terrain::Mountain),
             radius: 0,
             ore: 600,
+            ..Brush::default()
         };
         app.insert_resource(ed)
             .init_resource::<ButtonInput<KeyCode>>()
@@ -1343,9 +1631,98 @@ mod tests {
     }
 
     #[test]
+    fn the_place_tool_places_moves_and_removes_pieces() {
+        let mut ed = editor();
+        let rules = ed.rules.clone();
+        let index = |name: &str| rules.buildings.iter().position(|b| b.name == name).unwrap();
+        ed.brush.tool = Tool::Place;
+        ed.brush.piece = Piece::Building(index("power_plant"));
+        ed.brush.owner = 0;
+
+        // On the yard, on sand, for a player without a start: refused, nothing changes.
+        for (at, why) in [((16, 16), "does not fit"), ((40, 5), "needs flat rock")] {
+            stroke(&mut ed, pressed(at));
+            stroke(&mut ed, released());
+            assert!(ed.status.text.contains(why), "{at:?}: {:?}", ed.status);
+        }
+        ed.brush.owner = 2;
+        stroke(&mut ed, pressed((20, 12)));
+        stroke(&mut ed, released());
+        assert!(
+            ed.status.text.contains("player 3 has no start"),
+            "{:?}",
+            ed.status
+        );
+        assert_eq!(ed.doc.undo_count(), 0);
+
+        // A power plant (2×2) centred on the cursor: its north-west tile one up and left.
+        ed.brush.owner = 0;
+        stroke(&mut ed, pressed((20, 12)));
+        stroke(&mut ed, released());
+        assert_eq!(
+            ed.data().buildings,
+            [Placed::new(0, "power_plant", (19, 11))]
+        );
+        // A tank of player 2 beside its yard.
+        ed.brush.piece = Piece::Unit(rules.unit_kind("tank").unwrap().0.into());
+        ed.brush.owner = 1;
+        stroke(&mut ed, pressed((44, 47)));
+        stroke(&mut ed, released());
+        assert_eq!(ed.data().units, [Placed::new(1, "tank", (44, 47))]);
+        // Not under a building: a click on the yard is refused.
+        stroke(&mut ed, pressed((46, 46)));
+        stroke(&mut ed, released());
+        assert!(
+            ed.status.text.contains("not on open ground"),
+            "{:?}",
+            ed.status
+        );
+        assert_eq!(ed.data().units.len(), 1);
+
+        // A drag that begins on the plant moves it, staying where it last fitted; one step.
+        let steps = ed.doc.undo_count();
+        stroke(&mut ed, pressed((19, 11)));
+        stroke(&mut ed, held((21, 13)));
+        stroke(&mut ed, held((16, 16)));
+        stroke(&mut ed, released());
+        assert_eq!(
+            ed.data().buildings,
+            [Placed::new(0, "power_plant", (20, 12))]
+        );
+        assert_eq!(ed.doc.undo_count(), steps + 1);
+        // A unit moves onto open ground only.
+        stroke(&mut ed, pressed((44, 47)));
+        stroke(&mut ed, held((43, 50)));
+        stroke(&mut ed, held((47, 47)));
+        stroke(&mut ed, released());
+        assert_eq!(ed.data().units, [Placed::new(1, "tank", (43, 50))]);
+
+        // A right click takes away the piece under the cursor.
+        stroke(&mut ed, right(pressed((21, 13))));
+        stroke(&mut ed, released());
+        assert!(ed.data().buildings.is_empty());
+        stroke(&mut ed, right(pressed((30, 30))));
+        stroke(&mut ed, released());
+        assert!(
+            ed.status.text.contains("nothing placed here"),
+            "{:?}",
+            ed.status
+        );
+
+        // Taking away player 1's start takes its tank with it.
+        ed.brush.tool = Tool::Start;
+        stroke(&mut ed, right(pressed((47, 47))));
+        stroke(&mut ed, released());
+        assert_eq!(ed.data().starts, [(16, 16)]);
+        assert!(ed.data().units.is_empty());
+        ed.doc.undo();
+        assert_eq!(ed.data().units, [Placed::new(1, "tank", (43, 50))]);
+    }
+
+    #[test]
     fn a_start_fits_where_its_yard_does() {
         let ed = editor();
-        let world = ed.world();
+        let world = ed.bare_world();
         let starts = &ed.data().starts;
         assert_eq!(start_fits(&world, starts, None, (21, 16)), Ok(()));
         // Its own place, when moved.

@@ -151,6 +151,13 @@ fn run_editor(mode: args::Mode, rules: game_core::Rules) -> ExitCode {
             }
         },
     };
+    let recipes = match models::ModelRecipes::load_shipped() {
+        Ok(recipes) => recipes,
+        Err(err) => {
+            eprintln!("error: cannot load the game data: {err}");
+            return ExitCode::from(EXIT_DATA);
+        }
+    };
     let start = editor::EditorStart {
         data,
         path: view.map.clone(),
@@ -163,7 +170,7 @@ fn run_editor(mode: args::Mode, rules: game_core::Rules) -> ExitCode {
             }
         ),
     };
-    exit_code(app::build_editor(mode, start, rules).run())
+    exit_code(app::build_editor(mode, start, rules, recipes).run())
 }
 
 fn exit_code(exit: AppExit) -> ExitCode {
