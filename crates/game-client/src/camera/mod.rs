@@ -8,6 +8,7 @@
 //! A future cutscene script drives the camera the same way input does: it sets the target pose
 //! with [`Rig::set_target`] (eased) or follows that with [`Rig::snap`] (a cut).
 
+mod ray;
 mod rig;
 
 use std::f32::consts::PI;
@@ -19,9 +20,10 @@ use bevy::prelude::*;
 use bevy::render::view::NoIndirectDrawing;
 use bevy::window::PrimaryWindow;
 
+pub(crate) use ray::slab;
+pub use ray::{Eye, Ground, Ray, TerrainHit, ground};
 pub use rig::{DEFAULT_DISTANCE, Lens, MAX_DISTANCE, MIN_DISTANCE, Pose, Rig, ZoomAnchor, to_ndc};
 
-use crate::picking;
 use crate::sim::Sim;
 use crate::terrain::{self};
 
@@ -102,7 +104,6 @@ pub fn control(
     sim: Res<Sim>,
     time: Res<Time<Real>>,
     window: Option<Single<&Window, With<PrimaryWindow>>>,
-    hud: Option<Res<crate::hud::HudHover>>,
     mut drag: Local<Drag>,
     mut camera: Single<(&mut MapView, &Projection)>,
 ) {
@@ -177,9 +178,8 @@ pub fn control(
         MouseScrollUnit::Line => scroll.delta.y,
         MouseScrollUnit::Pixel => scroll.delta.y / PIXELS_PER_NOTCH,
     };
-    // The wheel over the interface is not for the map.
-    let over_hud = hud.is_some_and(|h| h.0);
-    if notches != 0.0 && !over_hud {
+    // The interface clears the wheel while the cursor is over it (`hud::consume_wheel`).
+    if notches != 0.0 {
         let anchor = cursor.map(|c| {
             let ndc = to_ndc(c, size);
             ZoomAnchor {
@@ -196,16 +196,16 @@ pub fn control(
 /// zoom keeps that very point under the cursor; 0 (the plane through the focus) when the ray
 /// misses the map.
 fn anchor_height(rig: &Rig, sim: &Sim, lens: Lens, ndc: Vec2) -> f32 {
-    let Some(ground) = rig.ground() else {
+    let Some(focus_height) = rig.ground() else {
         return 0.0;
     };
-    let eye = picking::Eye {
-        transform: rig.target().transform(ground, f32::NEG_INFINITY),
+    let eye = Eye {
+        transform: rig.target().transform(focus_height, f32::NEG_INFINITY),
         lens,
     };
-    picking::ground(sim.world())
+    ground(sim.world())
         .hit(eye.ray(ndc))
-        .map_or(0.0, |hit| hit.point.y - ground)
+        .map_or(0.0, |hit| hit.point.y - focus_height)
 }
 
 /// Eases the camera toward its target and places the Bevy camera, resting on the terrain.

@@ -227,6 +227,8 @@ impl Plugin for EditorPlugin {
                 Update,
                 (
                     keys.run_if(map_view),
+                    // The wheel over the panel scrolls the panel, not the map.
+                    game_client::hud::consume_wheel.before(game_client::camera::control),
                     perform,
                     show_doc.before(game_client::camera::apply).run_if(
                         |view: Option<Res<EditorView>>| {

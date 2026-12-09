@@ -21,21 +21,20 @@
 //! ([`Aabb`]) of all the meshes under it, in the model's own space, so they follow whatever
 //! the model is built from (today [`crate::models`]' kit, later glTF) and turn with it.
 
-mod ray;
+mod bounds;
 
 use bevy::camera::primitives::Aabb;
 use bevy::ecs::system::SystemParam;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use game_core::World;
 
-pub use ray::{Bounds, Eye, Ground, TerrainHit};
+pub use crate::camera::TerrainHit;
+pub use bounds::Bounds;
 
-use crate::camera::{self, Lens, MapView};
+use crate::camera::{self, Eye, Lens, MapView, ground};
 use crate::models::Model;
 use crate::sim::Sim;
-use crate::terrain::{self, STEP_HEIGHT};
 
 /// Toggles the debug marker on the pick.
 const MARKER_KEY: KeyCode = KeyCode::F4;
@@ -66,18 +65,6 @@ impl Plugin for PickingPlugin {
 /// Updates [`Pointer`]; systems that read it run after this set.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PickingSet;
-
-/// The ground the simulation stands on, for [`Ground::hit`]: heights in world units.
-pub fn ground(world: &World) -> Ground<impl Fn(Vec2) -> f32 + '_> {
-    let map = world.map();
-    let layer = map.height_layer();
-    let step = |h: Option<&u8>| f32::from(h.copied().unwrap_or(0)) * STEP_HEIGHT;
-    Ground {
-        size: Vec2::new(map.width() as f32, map.height() as f32),
-        heights: (step(layer.iter().min()), step(layer.iter().max())),
-        height: move |p: Vec2| terrain::ground_height(world, p),
-    }
-}
 
 /// A unit under a ray.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -148,10 +135,11 @@ impl Picker<'_, '_> {
         let ray = eye.ray(camera::to_ndc(cursor, viewport));
         let terrain = ground(self.sim.world()).hit(ray);
         let limit = terrain.map_or(f32::INFINITY, |hit| hit.distance);
-        let unit = ray::nearest_unit(ray, self.unit_bounds(), limit).map(|(entity, t)| UnitHit {
-            entity,
-            point: ray.at(t),
-        });
+        let unit =
+            bounds::nearest_unit(ray, self.unit_bounds(), limit).map(|(entity, t)| UnitHit {
+                entity,
+                point: ray.at(t),
+            });
         Pick { terrain, unit }
     }
 
@@ -164,7 +152,7 @@ impl Picker<'_, '_> {
         let centres = self
             .unit_bounds()
             .map(|(entity, bounds)| (entity, bounds.centre()));
-        ray::box_select(&eye, viewport, a, b, centres)
+        bounds::box_select(&eye, viewport, a, b, centres)
     }
 
     /// Every unit with its bounds; units whose meshes have no bounds yet, and hidden ones
@@ -346,43 +334,4 @@ fn log_pick(
         },
     );
     info!("pick at pixel {}: {terrain}; {unit}", at.0);
-}
-
-#[cfg(test)]
-mod tests {
-    use game_core::Map;
-
-    use super::*;
-    use ray::Ray;
-
-    #[test]
-    fn rays_hit_the_simulation_ground_at_a_cliff() {
-        // Low ground in the west, a plateau one level up from corner x = 8: tile 7 is the
-        // cliff, tile 8 the first one on top.
-        let mut map = Map::new(16, 16);
-        for cy in 0..=16 {
-            for cx in 8..=16 {
-                map.set_corner_height(cx, cy, Map::STEPS_PER_LEVEL);
-            }
-        }
-        let world = World::new(game_core::Rules::default(), map, 1);
-        let g = ground(&world);
-        let top = f32::from(Map::STEPS_PER_LEVEL) * STEP_HEIGHT;
-        assert_eq!(g.heights, (0.0, top));
-        let eye = Vec3::new(2.0, 6.0, 12.5);
-        let at = |target: Vec3| g.hit(Ray::new(eye, target - eye)).unwrap();
-        // Aimed at the top just past the edge: on top.
-        let hit = at(Vec3::new(8.2, top, 4.5));
-        assert_eq!(hit.tile, IVec2::new(8, 4), "{hit:?}");
-        assert!((hit.point.y - top).abs() < 1e-3);
-        // Aimed at the foot: the low tile in front.
-        let hit = at(Vec3::new(6.5, 0.0, 4.5));
-        assert_eq!(hit.tile, IVec2::new(6, 4), "{hit:?}");
-        // From above the plateau looking west, over the edge: down at the foot.
-        let eye = Vec3::new(14.0, 6.0, 4.5);
-        let hit = g
-            .hit(Ray::new(eye, Vec3::new(5.5, 0.0, 4.5) - eye))
-            .unwrap();
-        assert_eq!(hit.tile, IVec2::new(5, 4), "{hit:?}");
-    }
 }
