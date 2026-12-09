@@ -45,7 +45,9 @@ use crate::fog::{FoggedMaterial, fogged};
 use crate::sim::Sim;
 
 /// Registers model building and the systems that animate model parts. Unit models are built
-/// from the [`ModelRecipes`] resource, or the shipped recipes if the app has none.
+/// from the [`ModelRecipes`] resource, or the shipped recipes if the app has none; replacing
+/// the resource builds the library again (the designer's test fight shows unsaved models)
+/// before units are drawn, and models already drawn keep their old meshes.
 pub struct ModelsPlugin;
 
 impl Plugin for ModelsPlugin {
@@ -54,10 +56,23 @@ impl Plugin for ModelsPlugin {
             let recipes = ModelRecipes::load_shipped().expect("the shipped models.ron loads");
             app.insert_resource(recipes);
         }
-        app.add_systems(Startup, build_library)
-            .add_systems(Update, aim_turrets);
+        app.add_systems(Startup, build_library).add_systems(
+            Update,
+            (
+                build_library
+                    .run_if(recipes_replaced)
+                    .in_set(LibrarySet)
+                    .before(crate::units::UnitsSet),
+                aim_turrets,
+            ),
+        );
     }
 }
+
+/// Where the library is built again after [`ModelRecipes`] changed: systems replacing the
+/// recipes (and the [`Roster`](crate::scenario::Roster) that goes with them) run before it.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct LibrarySet;
 
 /// Which unit model to show: the index of its recipe in [`ModelRecipes::recipes`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -228,6 +243,13 @@ impl ModelLibrary {
     fn parts(&self, kind: ModelKind) -> &[PartAsset] {
         &self.model(kind).parts
     }
+}
+
+/// Whether the recipes changed since the library was built: not on the first look (the
+/// library built at startup is current then).
+fn recipes_replaced(recipes: Res<ModelRecipes>, mut seen: Local<bool>) -> bool {
+    let first = !std::mem::replace(&mut *seen, true);
+    recipes.is_changed() && !first
 }
 
 fn build_library(

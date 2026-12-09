@@ -7,9 +7,9 @@
 use bevy::prelude::*;
 use game_core::{Command, Event, Fx, FxVec, TICKS_PER_SECOND, World};
 
-/// The simulation. Read it freely; never mutate it outside [`step_world`]. The only other
-/// changes are [`Sim::replace`]: starting over with a fresh world (a new map), and, in the map
-/// editor, [`Sim::show_edit`]: the same map edited.
+/// The simulation. Read it freely; it changes only by [`Sim::step`] (the game's
+/// [`step_world`], the designer's test fight), by [`Sim::replace`]: starting over with a fresh
+/// world (a new map), and, in the map editor, by [`Sim::show_edit`]: the same map edited.
 #[derive(Resource)]
 pub struct Sim {
     world: World,
@@ -51,6 +51,11 @@ impl Sim {
         self.world = world;
         self.seed = seed;
         self.generation += 1;
+    }
+
+    /// Runs one tick of the world with `commands` ([`World::step`]).
+    pub fn step(&mut self, commands: &[Command]) {
+        self.world.step(commands);
     }
 
     /// Counts [`Sim::show_edit`] calls, so views redraw what an edit changed.
@@ -115,7 +120,7 @@ pub(crate) fn step_world(
     mut events: ResMut<SimEvents>,
 ) {
     let commands = std::mem::take(&mut pending.0);
-    sim.world.step(&commands);
+    sim.step(&commands);
     events.0.extend_from_slice(sim.world.events());
 }
 

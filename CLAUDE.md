@@ -31,7 +31,8 @@ docs/
 - Map editor: `cargo run --release -p game-editor -- [assets/maps/<file>.ron]` (or `--seed <N>` for a
   generated map); add `--screenshot <path>` for a picture of it. Its "Play this map" starts the `game-client`
   program beside it, so build both (`cargo build --release`). `--designer` opens the unit designer (units,
-  buildings, weapons; saves into `assets/data/*.ron` keeping comments)
+  buildings, weapons; saves into `assets/data/*.ron` keeping comments); `--fight` starts a test fight (first unit
+  against itself; screenshot it with `--frames <N>` to see it later)
 - Test: `cargo test --workspace --release` (release, so tests reuse the one Bevy build the game uses; a dev
   build of Bevy would be a second ~10-minute build). The overflow-panic tests in `fx.rs` only exist in debug
   builds: also run `cargo test -p game-core` (dev, no Bevy, quick) when touching `game-core` arithmetic

@@ -16,13 +16,16 @@ use bevy::prelude::*;
 use game_client::app::{base, scene};
 use game_client::args::{self, Mode};
 use game_client::buildings::BuildingsPlugin;
+use game_client::combat_view::CombatViewPlugin;
 use game_client::models::ModelRecipes;
 use game_client::picking::ScreenPick;
 use game_client::scenario::{self, Roster};
+use game_client::selection::Selection;
 use game_client::sim::Sim;
 use game_client::units::UnitsPlugin;
+use game_client::wrecks::WrecksPlugin;
 
-use designer::{DesignerPlugin, EditorView};
+use designer::{DesignerPlugin, EditorView, FightAtStart};
 use editor::{Editor, EditorPlugin, EditorStart};
 
 /// Exit code for invalid command-line arguments (BSD `EX_USAGE`).
@@ -33,14 +36,16 @@ const EXIT_DATA: u8 = 65;
 /// The arguments are the game's `--editor` ones: a map file, `--seed`, `--windowed` and the
 /// screenshot options.
 fn main() -> ExitCode {
-    // `--designer` is this program's own: start in the unit designer.
-    let mut designer = false;
+    // `--designer` and `--fight` are this program's own: start in the unit designer, or in a
+    // test fight.
+    let (mut designer, mut fight) = (false, false);
     let rest: Vec<OsString> = std::env::args_os()
         .skip(1)
         .filter(|a| {
-            let it = a == "--designer";
-            designer |= it;
-            !it
+            let (d, f) = (a == "--designer", a == "--fight");
+            designer |= d;
+            fight |= f;
+            !d && !f
         })
         .collect();
     let given = std::iter::once(OsString::from("--editor")).chain(rest);
@@ -71,11 +76,17 @@ fn main() -> ExitCode {
     } else {
         EditorView::Map
     };
-    run_editor(mode, rules, view)
+    run_editor(mode, rules, view, fight)
 }
 
 /// The map editor on the map file given, or on the map generated from `--seed`.
-fn run_editor(mode: Mode, rules: game_core::Rules, start_view: EditorView) -> ExitCode {
+/// `fight`: start with a test fight ([`FightAtStart`]).
+fn run_editor(
+    mode: Mode,
+    rules: game_core::Rules,
+    start_view: EditorView,
+    fight: bool,
+) -> ExitCode {
     let view = mode.view();
     let seed = view.seed.unwrap_or(scenario::START_SEED);
     let data = match &view.map {
@@ -112,6 +123,9 @@ fn run_editor(mode: Mode, rules: game_core::Rules, start_view: EditorView) -> Ex
     };
     let mut app = build_editor(mode, start, rules, recipes);
     app.insert_resource(start_view);
+    if fight {
+        app.insert_resource(FightAtStart);
+    }
     exit_code(app.run())
 }
 
@@ -147,7 +161,9 @@ fn build_editor(
     let editor = Editor::new(start, rules);
     let sim = Sim::new(editor.world(), editor.seed());
     // The start yards and placed buildings and units, drawn as in a game.
-    app.add_plugins((UnitsPlugin, BuildingsPlugin))
+    // The fight's shots and wrecks too (the designer's test fight).
+    app.add_plugins((UnitsPlugin, BuildingsPlugin, CombatViewPlugin, WrecksPlugin))
+        .init_resource::<Selection>()
         .insert_resource(recipes)
         .insert_resource(roster)
         .insert_resource(editor)

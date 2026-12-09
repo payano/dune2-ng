@@ -413,6 +413,7 @@ Options:
   --center <X,Y>        Start looking at tile X,Y (default: the map centre)
   --pick <X,Y>          With --screenshot: the cursor is at pixel X,Y (shows the brush)
   --designer            Start in the unit designer (the bar at the top switches views)
+  --fight               Start with a test fight of the first unit type against itself
   -h, --help            Show this help
 
 Keys:

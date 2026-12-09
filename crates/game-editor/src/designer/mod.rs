@@ -4,12 +4,16 @@
 //! M4-02); new, renamed or removed types need a new game. A name typed into a form renames
 //! the entry when the field is left (Enter, or a click elsewhere), and with it everything that
 //! names it (X-18). The Units tab also shows the selected unit's model on a turntable, with a
-//! form for its recipe in `models.ron` (X-19, [`model_form`], [`preview`]).
+//! form for its recipe in `models.ron` (X-19, [`model_form`], [`preview`]), and the test fight:
+//! N of the selected unit against N of another, run by the sim and shown live in a view of its
+//! own (X-20, [`fight`], [`fight_view`]).
 //!
 //! It is a view of `game-editor` beside the map editor ([`EditorView`]): its panels cover the
 //! window while it is shown.
 
 pub mod doc;
+mod fight;
+mod fight_view;
 mod model_form;
 mod preview;
 
@@ -20,6 +24,7 @@ use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use game_data::{BuildDef, BuildingDef, Decimal, HarvesterDef, UnitDef, WeaponDef};
 
 use doc::{DataDoc, Table};
+use fight_view::FightView;
 use preview::Preview;
 
 /// A message for the status line: its text and whether it is good news.
@@ -31,6 +36,8 @@ pub enum EditorView {
     #[default]
     Map,
     Designer,
+    /// The designer's test fight, in the 3D view.
+    Fight,
 }
 
 /// The designer's state.
@@ -67,7 +74,14 @@ impl Plugin for DesignerPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<EditorView>()
             .insert_resource(Designer::load())
-            .add_systems(Startup, preview::setup)
+            .add_plugins(fight_view::plugin)
+            .add_systems(
+                Startup,
+                (
+                    preview::setup,
+                    fight_at_start.run_if(resource_exists::<FightAtStart>),
+                ),
+            )
             .add_systems(Update, (preview::rebuild, preview::turn).chain())
             .add_systems(
                 EguiPrimaryContextPass,
@@ -75,10 +89,29 @@ impl Plugin for DesignerPlugin {
                     view_bar,
                     preview::register,
                     panel.run_if(resource_equals(EditorView::Designer)),
+                    fight_view::window.run_if(resource_equals(EditorView::Fight)),
                 )
                     .chain(),
             );
     }
+}
+
+/// `--fight`: start with a test fight of the first unit type against itself, as
+/// [`fight_form`] would.
+#[derive(Resource)]
+pub struct FightAtStart;
+
+fn fight_at_start(designer: Res<Designer>, mut fight: ResMut<FightView>) {
+    let Ok(doc) = &designer.doc else {
+        return;
+    };
+    let units = doc.names(Table::Units);
+    let (Ok(rules), Ok(recipes), Some(first)) = (doc.check(), doc.recipes(), units.first()) else {
+        warn!("--fight: the data files do not pass the check");
+        return;
+    };
+    fight.opponent = first.clone();
+    fight.start(rules, recipes, first);
 }
 
 /// The switch between the map editor and the designer, at the top right of both.
@@ -89,10 +122,14 @@ pub fn view_bar(mut contexts: EguiContexts, mut view: ResMut<EditorView>) -> Res
         .show(contexts.ctx_mut()?, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    for (v, label) in [
+                    let views = [
                         (EditorView::Map, "Map editor"),
                         (EditorView::Designer, "Unit designer"),
-                    ] {
+                        (EditorView::Fight, "Test fight"),
+                    ];
+                    // The fight is started from the designer, and shown only while it runs.
+                    let shown = if *view == EditorView::Fight { 3 } else { 2 };
+                    for (v, label) in views.into_iter().take(shown) {
                         if ui.selectable_label(*view == v, label).clicked() {
                             *view = v;
                         }
@@ -107,6 +144,7 @@ fn panel(
     mut contexts: EguiContexts,
     mut designer: ResMut<Designer>,
     mut preview: ResMut<Preview>,
+    mut fight: ResMut<FightView>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
     let mut root = egui::Ui::new(
@@ -242,6 +280,8 @@ fn panel(
                 egui::ScrollArea::vertical()
                     .id_salt("model scroll")
                     .show(ui, |ui| {
+                        fight_form(ui, doc, &unit, check.as_ref().ok(), &mut fight, status);
+                        ui.separator();
                         model_form::model_panel(ui, doc, &unit, &mut preview, status);
                     });
             });
@@ -281,6 +321,60 @@ fn panel(
 
 const GOOD: egui::Color32 = egui::Color32::from_rgb(140, 220, 130);
 const BAD: egui::Color32 = egui::Color32::from_rgb(255, 120, 100);
+const NEUTRAL: egui::Color32 = egui::Color32::from_rgb(235, 210, 120);
+
+/// The test fight's setup for the selected `unit`: how many, against what, the seed; Fight
+/// starts it with the rules and models as they are now (`rules`: `None` while the check
+/// fails).
+fn fight_form(
+    ui: &mut egui::Ui,
+    doc: &DataDoc,
+    unit: &str,
+    rules: Option<&game_core::Rules>,
+    fight: &mut FightView,
+    status: &mut Status,
+) {
+    // Clear of the view switch above.
+    ui.add_space(18.0);
+    ui.strong("Test fight");
+    let units = doc.names(Table::Units);
+    if !units.contains(&fight.opponent) {
+        // Another armed unit if there is one, else itself.
+        fight.opponent = (doc.units.units.iter())
+            .find(|u| u.name != unit && u.weapon.is_some())
+            .map_or(unit, |u| u.name.as_str())
+            .to_owned();
+    }
+    ui.horizontal(|ui| {
+        ui.label(format!("{unit} ×"));
+        ui.add(egui::DragValue::new(&mut fight.count).range(1..=fight::MAX_COUNT));
+        ui.label("against as many");
+        egui::ComboBox::from_id_salt("fight opponent")
+            .selected_text(fight.opponent.as_str())
+            .show_ui(ui, |ui| {
+                for name in &units {
+                    ui.selectable_value(&mut fight.opponent, name.clone(), name);
+                }
+            });
+    });
+    ui.horizontal(|ui| {
+        ui.label("seed")
+            .on_hover_text("places the units; the same seed gives the same fight");
+        ui.add(egui::DragValue::new(&mut fight.seed));
+        let start = ui
+            .add_enabled(rules.is_some(), egui::Button::new("Fight"))
+            .on_hover_text("run it in a small arena, shown live; the values need not be saved")
+            .on_disabled_hover_text("the values must pass the check first");
+        if start.clicked()
+            && let Some(rules) = rules
+        {
+            match doc.recipes() {
+                Ok(recipes) => fight.start(rules.clone(), recipes, unit),
+                Err(why) => *status = Some((format!("no fight: {why}"), false)),
+            }
+        }
+    });
+}
 
 /// The names forms choose from, and the names taken in each table.
 struct Lists {

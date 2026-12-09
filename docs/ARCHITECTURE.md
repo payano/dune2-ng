@@ -212,7 +212,8 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   documents its fields): a palette (`Rgb` or `Team(shade)`), shared pieces, and per unit type (matched by name) a
   selection ring radius, parts (`Body` first) made of kit shapes with `mirror` and `copies`, named mount points,
   and extras (shapes on a mount, shown only when asked for: later upgrades). The types also serialise, leaving
-  defaults out, so the designer saves the file with `ron_edit::patch` (X-19). `ModelRecipes` checks the file at
+  defaults out, so the designer saves the file with `ron_edit::patch` (X-19). Replacing the `ModelRecipes`
+  resource builds the library again (in `LibrarySet`, before units are drawn: the test fight's models). `ModelRecipes` checks the file at
   load (unknown colours, pieces or mounts, bad sizes, unknown fields) and builds a `Blueprint` per recipe;
   `ModelKind` is a recipe's index. `structures.rs` the building models, still in code (parts `Foundation`, `Body`,
   `Scaffold`, and `Turret` for the gun turret, which goes on last while it is built; `spawn_building`,
@@ -337,6 +338,18 @@ help); the game refuses `--editor`. `cargo build --release` builds both into `ta
   `model_form.rs`: the form beside it (ring, parts, mounts, each shape's form, place, turn, size, paint,
   shading, mirror and copies; add, duplicate and remove shapes; extras; the shared palette), numbers rounded to
   thousandths.
+  The test fight (X-20) is the program's third view (`EditorView::Fight`, shown in the switch only while it
+  runs; `--fight` starts in one). `fight.rs` (no Bevy): `Fight::new` builds a flat 40×28 arena world under the
+  designer's current rules (saved or not) with N units a side, nudged by the seed; `orders` gives each step's
+  commands from the world alone (every second, each side's idle armed units attack-move to the enemy nearest
+  their middle), so the live view and a run at once give the same fight; `score`/`end` count units, health
+  left and damage dealt, and end it when a side is gone, no one left is armed, or after three minutes.
+  `fight_view.rs`: the fight goes into the editor's own `Sim` (`Sim::replace`; the editor's `show_doc` stands
+  aside in that view and puts the map back as a new world afterwards, `Editor::sim_taken`), with the fight's
+  `ModelRecipes` and `Roster` (the map's are put aside and restored); a `FixedUpdate` system steps it at 20
+  ticks/s (`Sim::step`), virtual time sped up to 1×–16× or paused; the editor app also has the game's
+  `CombatViewPlugin` and `WrecksPlugin`, fed through `SimEvents`. A window shows the sides' counts, the
+  verdict, Result now (runs the rest at once), Again, Next seed and Back.
 
 ## Game loop (client)
 ```

@@ -87,6 +87,9 @@ pub struct Editor {
     maps: Vec<PathBuf>,
     /// The [`Doc::revision`] the [`Sim`] shows.
     shown: u64,
+    /// The [`Sim`] shows another world (the designer's test fight): the map's goes back in
+    /// as a new world, with a new camera.
+    away: bool,
     /// The tool in hand.
     brush: Brush,
     /// The stroke being painted, while a button is held.
@@ -150,6 +153,7 @@ impl Editor {
             quit_armed: false,
             maps: list_maps(&maps_dir()),
             shown: 0,
+            away: false,
             brush: Brush::default(),
             stroke: None,
             checks,
@@ -173,6 +177,12 @@ impl Editor {
     /// ([`scenario::editor_world`]).
     pub fn world(&self) -> World {
         scenario::editor_world(self.data(), self.seed, &self.rules)
+    }
+
+    /// The [`Sim`] was given another world: show the map's again when the map editor or
+    /// designer shows.
+    pub fn sim_taken(&mut self) {
+        self.away = true;
     }
 
     /// A world on the edited map with nothing on it.
@@ -218,7 +228,11 @@ impl Plugin for EditorPlugin {
                 (
                     keys.run_if(map_view),
                     perform,
-                    show_doc.before(game_client::camera::apply),
+                    show_doc.before(game_client::camera::apply).run_if(
+                        |view: Option<Res<EditorView>>| {
+                            view.is_none_or(|v| *v != EditorView::Fight)
+                        },
+                    ),
                     watch_game,
                     draw_starts.run_if(map_view),
                 )
@@ -440,16 +454,18 @@ fn watch_game(mut editor: ResMut<Editor>) {
     editor.status = ended;
 }
 
-/// Keeps the [`Sim`] showing the edited map; a map of another size gets a new camera.
+/// Keeps the [`Sim`] showing the edited map; a map of another size, or the map back from a
+/// test fight, gets a new world and camera.
 fn show_doc(mut editor: ResMut<Editor>, mut sim: ResMut<Sim>, mut camera: Single<&mut MapView>) {
     let revision = editor.doc.revision();
-    if revision == editor.shown {
+    if revision == editor.shown && !editor.away {
         return;
     }
     editor.shown = revision;
+    let away = std::mem::take(&mut editor.away);
     let world = editor.world();
     let size = |w: &World| (w.map().width(), w.map().height());
-    if size(&world) == size(sim.world()) {
+    if size(&world) == size(sim.world()) && !away {
         sim.show_edit(world);
     } else {
         let (w, h) = size(&world);
@@ -723,7 +739,7 @@ fn list_maps(dir: &Path) -> Vec<PathBuf> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     pub(crate) fn editor() -> Editor {
@@ -933,6 +949,17 @@ mod tests {
             .push(Action::Undo);
         app.update();
         assert_eq!(sim_state(&app), (2, 1, 64, game_core::Terrain::Dunes));
+
+        // Back from a test fight: the map is a new world again, though it did not change.
+        app.world_mut().resource_mut::<Editor>().sim_taken();
+        app.update();
+        assert_eq!(sim_state(&app), (3, 1, 64, game_core::Terrain::Dunes));
+        app.update();
+        assert_eq!(
+            sim_state(&app),
+            (3, 1, 64, game_core::Terrain::Dunes),
+            "once"
+        );
     }
 
     #[test]
