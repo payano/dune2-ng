@@ -34,7 +34,8 @@ pub struct ModelsFile {
     pub models: Vec<Recipe>,
 }
 
-/// A palette colour.
+/// A palette colour as `models.ron` writes it: the file form of a [`Paint`], which the mesh
+/// kit draws with (whose team colour is a [`TeamColour`](super::TeamColour)).
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
 pub enum Colour {
     /// A fixed colour, sRGB components from 0 to 1.
@@ -166,11 +167,13 @@ pub enum Form {
 }
 
 /// What is wrong with a models file.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug)]
 pub enum RecipeError {
     NoDataDir,
-    Io(String),
-    Parse(String),
+    Io(std::io::Error),
+    Parse(ron::error::SpannedError),
+    /// The file parses but has no models: units would have nothing to be drawn with.
+    NoModels,
     /// In which model (or piece), and what.
     Invalid {
         model: String,
@@ -184,9 +187,20 @@ impl fmt::Display for RecipeError {
             RecipeError::NoDataDir => write!(f, "no data directory with {MODELS_FILE}"),
             RecipeError::Io(e) => write!(f, "{MODELS_FILE}: {e}"),
             RecipeError::Parse(e) => write!(f, "{MODELS_FILE}: {e}"),
+            RecipeError::NoModels => write!(f, "{MODELS_FILE}: no models"),
             RecipeError::Invalid { model, problem } => {
                 write!(f, "{MODELS_FILE}: model '{model}': {problem}")
             }
+        }
+    }
+}
+
+impl std::error::Error for RecipeError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            RecipeError::Io(e) => Some(e),
+            RecipeError::Parse(e) => Some(e),
+            RecipeError::NoDataDir | RecipeError::NoModels | RecipeError::Invalid { .. } => None,
         }
     }
 }
@@ -199,7 +213,7 @@ pub fn parse_file(text: &str) -> Result<ModelsFile, RecipeError> {
     ron::Options::default()
         .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
         .from_str(text)
-        .map_err(|e| RecipeError::Parse(e.to_string()))
+        .map_err(RecipeError::Parse)
 }
 
 /// The checked recipes, ready to build: the client's resource for them.
@@ -212,7 +226,7 @@ impl ModelRecipes {
     /// Parses and checks a models file.
     ///
     /// # Errors
-    /// The text is not a models file, or a recipe is invalid ([`ModelRecipes::check`]).
+    /// The text is not a models file, or a recipe is invalid (`ModelRecipes::check`).
     pub fn parse(text: &str) -> Result<ModelRecipes, RecipeError> {
         ModelRecipes::new(parse_file(text)?)
     }
@@ -220,7 +234,7 @@ impl ModelRecipes {
     /// Checks `file`'s recipes.
     ///
     /// # Errors
-    /// A recipe is invalid ([`ModelRecipes::check`]).
+    /// A recipe is invalid (`ModelRecipes::check`).
     pub fn new(file: ModelsFile) -> Result<ModelRecipes, RecipeError> {
         let recipes = ModelRecipes { file };
         recipes.check()?;
@@ -237,8 +251,7 @@ impl ModelRecipes {
     /// # Errors
     /// Unreadable, or see [`ModelRecipes::parse`].
     pub fn load(dir: &Path) -> Result<ModelRecipes, RecipeError> {
-        let text = std::fs::read_to_string(dir.join(MODELS_FILE))
-            .map_err(|e| RecipeError::Io(e.to_string()))?;
+        let text = std::fs::read_to_string(dir.join(MODELS_FILE)).map_err(RecipeError::Io)?;
         ModelRecipes::parse(&text)
     }
 
@@ -270,11 +283,13 @@ impl ModelRecipes {
                 if matches!(shape.form, Form::Piece(_)) {
                     return Err(invalid("a piece cannot hold pieces".into()));
                 }
-                self.check_shape(shape).map_err(invalid)?;
+                if let Some(problem) = self.shape_problem(shape) {
+                    return Err(invalid(problem));
+                }
             }
         }
         if file.models.is_empty() {
-            return Err(RecipeError::Parse("no models".into()));
+            return Err(RecipeError::NoModels);
         }
         for (i, recipe) in file.models.iter().enumerate() {
             let invalid = |problem: String| RecipeError::Invalid {
@@ -302,7 +317,9 @@ impl ModelRecipes {
                     mounts.push(mount);
                 }
                 for shape in &part.shapes {
-                    self.check_shape(shape).map_err(invalid)?;
+                    if let Some(problem) = self.shape_problem(shape) {
+                        return Err(invalid(problem));
+                    }
                 }
             }
             for (j, extra) in recipe.extras.iter().enumerate() {
@@ -316,32 +333,35 @@ impl ModelRecipes {
                     )));
                 }
                 for shape in &extra.shapes {
-                    self.check_shape(shape).map_err(invalid)?;
+                    if let Some(problem) = self.shape_problem(shape) {
+                        return Err(invalid(problem));
+                    }
                 }
             }
         }
         Ok(())
     }
 
-    fn check_shape(&self, shape: &Shape) -> Result<(), String> {
+    /// What is wrong with `shape`, if anything: for [`RecipeError::Invalid`].
+    fn shape_problem(&self, shape: &Shape) -> Option<String> {
         let negative = |v: &[f32]| v.iter().any(|&x| x.is_nan() || x < 0.0);
         match &shape.form {
             Form::Piece(name) => {
                 if !self.file.pieces.contains_key(name) {
-                    return Err(format!("unknown piece '{name}'"));
+                    return Some(format!("unknown piece '{name}'"));
                 }
                 if shape.paint.is_some() || shape.shading.is_some() {
-                    return Err(format!(
+                    return Some(format!(
                         "piece '{name}' takes no paint or shading (its shapes have their own)"
                     ));
                 }
-                return Ok(());
+                return None;
             }
             Form::Box { size, bevel } if negative(size) || negative(&[*bevel]) => {
-                return Err(format!("box size {size:?} or bevel {bevel} negative"));
+                return Some(format!("box size {size:?} or bevel {bevel} negative"));
             }
             Form::Wedge { size, low } if negative(size) || negative(&[*low]) => {
-                return Err(format!("wedge size {size:?} or low {low} negative"));
+                return Some(format!("wedge size {size:?} or low {low} negative"));
             }
             Form::Prism {
                 sides,
@@ -349,25 +369,25 @@ impl ModelRecipes {
                 top,
                 height,
             } if *sides < 3 || negative(&[*bottom, *top, *height]) => {
-                return Err(format!("prism with {sides} sides or a negative size"));
+                return Some(format!("prism with {sides} sides or a negative size"));
             }
             Form::Cylinder {
                 segments,
                 radius,
                 height,
             } if *segments < 3 || negative(&[*radius, *height]) => {
-                return Err(format!(
+                return Some(format!(
                     "cylinder with {segments} segments or a negative size"
                 ));
             }
             _ => {}
         }
         match &shape.paint {
-            None => Err("a shape needs a paint".into()),
+            None => Some("a shape needs a paint".into()),
             Some(name) if !self.file.colours.contains_key(name) => {
-                Err(format!("unknown colour '{name}'"))
+                Some(format!("unknown colour '{name}'"))
             }
-            Some(_) => Ok(()),
+            Some(_) => None,
         }
     }
 

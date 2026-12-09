@@ -11,8 +11,8 @@ use bevy::mesh::{Indices, Mesh, PrimitiveTopology};
 use bevy::prelude::*;
 use game_core::Map;
 
+use super::noise;
 use super::surface::Surface;
-use crate::noise;
 
 /// Ore per extra crystal cluster on a tile (generated fields hold 300 to 900).
 const ORE_PER_CLUSTER: u16 = 300;
@@ -63,7 +63,7 @@ struct Crystals {
     detail: Detail,
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
-    colors: Vec<[f32; 4]>,
+    colours: Vec<[f32; 4]>,
     indices: Vec<u32>,
 }
 
@@ -73,7 +73,7 @@ impl Default for Crystals {
             detail: Detail::Near,
             positions: Vec::new(),
             normals: Vec::new(),
-            colors: Vec::new(),
+            colours: Vec::new(),
             indices: Vec::new(),
         }
     }
@@ -119,7 +119,7 @@ impl Crystals {
         rotation: Quat,
         height: f32,
         radius: f32,
-        color: [f32; 4],
+        colour: [f32; 4],
         sides: usize,
     ) {
         let ring = |y: f32, r: f32| -> Vec<Vec3> {
@@ -135,13 +135,13 @@ impl Crystals {
         let tip = base + rotation * Vec3::new(0.0, height, 0.0);
         for k in 0..sides {
             let n = (k + 1) % sides;
-            self.face(&[bottom[k], shoulder[k], shoulder[n], bottom[n]], color);
-            self.face(&[shoulder[k], tip, shoulder[n]], color);
+            self.face(&[bottom[k], shoulder[k], shoulder[n], bottom[n]], colour);
+            self.face(&[shoulder[k], tip, shoulder[n]], colour);
         }
     }
 
     /// A flat convex polygon, its corners counter-clockwise seen from outside.
-    fn face(&mut self, corners: &[Vec3], color: [f32; 4]) {
+    fn face(&mut self, corners: &[Vec3], colour: [f32; 4]) {
         let normal = (corners[1] - corners[0])
             .cross(corners[2] - corners[0])
             .normalize_or_zero();
@@ -149,7 +149,7 @@ impl Crystals {
         for c in corners {
             self.positions.push(c.to_array());
             self.normals.push(normal.to_array());
-            self.colors.push(color);
+            self.colours.push(colour);
         }
         for k in 1..corners.len() as u32 - 1 {
             self.indices.extend([base, base + k, base + k + 1]);
@@ -163,7 +163,7 @@ impl Crystals {
         )
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colors)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colours)
         .with_inserted_indices(Indices::U32(self.indices))
     }
 }

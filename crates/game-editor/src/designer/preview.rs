@@ -14,7 +14,7 @@ use bevy::render::render_resource::TextureFormat;
 use bevy_egui::{EguiContexts, EguiTextureHandle, egui};
 use game_client::models::kit::{MeshData, PartMeshes};
 use game_client::models::recipe::{Colour, Recipe, Shape};
-use game_client::models::{ModelRecipes, TeamColor};
+use game_client::models::{ModelRecipes, TeamColour};
 use std::collections::BTreeMap;
 
 use super::doc::Table;
@@ -33,7 +33,7 @@ pub struct Preview {
     image: Handle<Image>,
     /// The image as egui knows it, once registered.
     pub texture: Option<egui::TextureId>,
-    pub team: TeamColor,
+    pub team: TeamColour,
     /// Whether the turntable turns.
     pub turning: bool,
     /// The model's heading, radians (0: facing the camera's left, guns to -Z).
@@ -45,7 +45,7 @@ pub struct Preview {
     root: Option<Entity>,
     camera: Option<Entity>,
     fixed: Handle<StandardMaterial>,
-    /// Indexed like [`TeamColor::ALL`].
+    /// Indexed like [`TeamColour::ALL`].
     teams: Vec<Handle<StandardMaterial>>,
     plate: Handle<StandardMaterial>,
     ring: Handle<StandardMaterial>,
@@ -57,7 +57,7 @@ struct Key {
     recipe: Recipe,
     colours: BTreeMap<String, Colour>,
     pieces: BTreeMap<String, Vec<Shape>>,
-    team: TeamColor,
+    team: TeamColour,
     extras: Vec<String>,
 }
 
@@ -93,11 +93,11 @@ pub fn setup(
         perceptual_roughness: 0.75,
         ..default()
     });
-    let teams = TeamColor::ALL
+    let teams = TeamColour::ALL
         .into_iter()
         .map(|team| {
             materials.add(StandardMaterial {
-                base_color: team.color(),
+                base_color: team.colour(),
                 perceptual_roughness: 0.55,
                 ..default()
             })
@@ -116,7 +116,7 @@ pub fn setup(
     commands.insert_resource(Preview {
         image,
         texture: None,
-        team: TeamColor::Blue,
+        team: TeamColour::Blue,
         turning: true,
         yaw: 0.6,
         extras: Vec::new(),
@@ -236,7 +236,7 @@ pub fn rebuild(
             layer.clone(),
         ))
         .id();
-    let team = preview.teams[TeamColor::ALL
+    let team = preview.teams[TeamColour::ALL
         .iter()
         .position(|t| *t == key.team)
         .unwrap_or(0)]
@@ -372,7 +372,7 @@ mod tests {
         assert_eq!(roots(&mut app), second);
 
         // The team colour is an option of the preview: rebuilt too.
-        app.world_mut().resource_mut::<Preview>().team = TeamColor::Red;
+        app.world_mut().resource_mut::<Preview>().team = TeamColour::Red;
         ring(&mut app, 0.7);
         app.update();
         let third = roots(&mut app);

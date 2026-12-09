@@ -20,7 +20,7 @@ use game_core::{Ramp, Terrain};
 use game_data::MapData;
 use game_data::map_file::Placed;
 
-pub use game_client::blank::{NEW_MAX_SIDE, NEW_MIN_SIDE, carries_ore, new_map};
+pub use game_setup::blank::{NEW_MAX_SIDE, NEW_MIN_SIDE, carries_ore, new_map};
 
 /// An edit to the map, as the editor's tools ask for it. Tiles or corners off the map are
 /// skipped, so a brush may hang over the edge.
@@ -826,8 +826,7 @@ mod tests {
             let d = new_map(w, h);
             assert_eq!((d.map.width(), d.map.height()), (w, h));
             check(&d).unwrap_or_else(|e| panic!("{w}x{h}: {e}"));
-            game_client::scenario::start_on_map(&d, 1, rules.clone())
-                .unwrap_or_else(|e| panic!("{w}x{h}: {e}"));
+            game_setup::start_on_map(&d, 1, &rules).unwrap_or_else(|e| panic!("{w}x{h}: {e}"));
             let ore: usize = d.map.ore_layer().iter().filter(|&&o| o > 0).count();
             assert!(ore >= 2 * 30, "{w}x{h}: {ore} ore tiles");
         }

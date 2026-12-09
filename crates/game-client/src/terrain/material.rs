@@ -17,7 +17,8 @@ use bevy::render::render_resource::{
 };
 use bevy::shader::ShaderRef;
 
-use crate::noise;
+use super::noise;
+use super::surface::smoothstep;
 
 pub type TerrainMaterial = ExtendedMaterial<StandardMaterial, TerrainExtension>;
 
@@ -211,9 +212,9 @@ fn texel(layer: Layer, u: f32, v: f32, px: i32, py: i32) -> ([f32; 3], f32) {
             // Cracks: thin dark valleys where a ridged noise is near its middle.
             let ridge = 1.0 - (fbm(6, 4, seed + 1) - 0.5).abs() * 2.0;
             // Broken into separate runs rather than closed loops.
-            let runs = surface_smoothstep(0.45, 0.7, fbm(3, 3, seed + 3));
-            let crack = surface_smoothstep(0.93, 0.99, ridge) * runs;
-            let pebble = surface_smoothstep(
+            let runs = smoothstep(0.45, 0.7, fbm(3, 3, seed + 3));
+            let crack = smoothstep(0.93, 0.99, ridge) * runs;
+            let pebble = smoothstep(
                 0.72,
                 0.9,
                 noise::fbm(u * 32.0, v * 32.0, 2, seed + 2, (32, 32)),
@@ -237,7 +238,7 @@ fn texel(layer: Layer, u: f32, v: f32, px: i32, py: i32) -> ([f32; 3], f32) {
             let rough = fbm(8, 4, 43);
             let streak = noise::fbm(u * 16.0, v * 2.0, 3, 42, (16, 2));
             let ridge = 1.0 - (fbm(5, 3, 44) - 0.5).abs() * 2.0;
-            let crack = surface_smoothstep(0.9, 0.98, ridge);
+            let crack = smoothstep(0.9, 0.98, ridge);
             let mut c = mix3(
                 [0.42, 0.33, 0.26],
                 [0.58, 0.46, 0.36],
@@ -259,10 +260,6 @@ fn texel(layer: Layer, u: f32, v: f32, px: i32, py: i32) -> ([f32; 3], f32) {
 
 fn mix3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t)
-}
-
-fn surface_smoothstep(a: f32, b: f32, x: f32) -> f32 {
-    super::surface::smoothstep(a, b, x)
 }
 
 #[cfg(test)]

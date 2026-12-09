@@ -30,10 +30,41 @@ pub fn text(value: impl Into<String>, size: f32, colour: Color) -> impl Bundle {
     )
 }
 
-/// Sets `text` to `value` if it differs (so unchanged text does not re-layout).
-pub fn set_text(text: &mut Text, value: impl Into<String>) {
-    let value = value.into();
-    if text.0 != value {
-        text.0 = value;
+/// Sets `text` to `value` if it differs, so unchanged text is not marked changed and does not
+/// lay out again. Takes the [`Mut`] itself: reaching the [`Text`] through `&mut Text` would
+/// mark it changed whatever the value.
+pub fn set_text(text: &mut Mut<Text>, value: impl Into<String>) {
+    text.set_if_neq(Text(value.into()));
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+
+    use super::*;
+
+    /// Whether setting the text of a fresh "same" text to `value` marks it changed.
+    fn marks_changed(value: &'static str) -> bool {
+        let mut world = World::new();
+        let entity = world.spawn(Text::new("same")).id();
+        world.clear_trackers();
+        world
+            .run_system_once(move |mut texts: Query<&mut Text>| {
+                for mut text in &mut texts {
+                    set_text(&mut text, value);
+                }
+            })
+            .expect("runs");
+        world
+            .entity(entity)
+            .get_ref::<Text>()
+            .expect("text")
+            .is_changed()
+    }
+
+    #[test]
+    fn only_a_different_value_marks_the_text_changed() {
+        assert!(!marks_changed("same"));
+        assert!(marks_changed("other"));
     }
 }

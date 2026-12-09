@@ -67,6 +67,19 @@ pub struct Lens {
     pub aspect: f32,
 }
 
+impl Lens {
+    /// The lens of a perspective projection; `None` for any other kind.
+    pub fn of(projection: &bevy::camera::Projection) -> Option<Lens> {
+        match projection {
+            bevy::camera::Projection::Perspective(p) => Some(Lens {
+                fov: p.fov,
+                aspect: p.aspect_ratio,
+            }),
+            _ => None,
+        }
+    }
+}
+
 /// Where the camera looks and from where.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pose {
@@ -226,7 +239,8 @@ impl Rig {
         self.set_target(zoomed);
     }
 
-    /// Turns the target by `angle` radians (positive turns the view to the right).
+    /// Turns the target by `angle` radians (positive turns the view to the right); the view
+    /// eases there. [`Rig::turn_now`] turns with no lag.
     pub fn rotate(&mut self, angle: f32) {
         self.target.yaw += angle;
     }
@@ -252,7 +266,7 @@ impl Rig {
     }
 
     /// Turns the current pose and the target alike by `angle` radians, with no lag.
-    pub fn turn(&mut self, angle: f32) {
+    pub fn turn_now(&mut self, angle: f32) {
         self.current.yaw += angle;
         self.target.yaw += angle;
     }
@@ -663,7 +677,7 @@ mod tests {
     #[test]
     fn turn_has_no_lag() {
         let mut rig = Rig::new(MAP, pose(64.0, 32.0, 30.0, 0.0));
-        rig.turn(0.3);
+        rig.turn_now(0.3);
         assert!(rig.is_settled());
         assert!(close(rig.current().yaw, 0.3));
     }

@@ -1,15 +1,14 @@
-//! Production panel (M2-07): the local player's queues, until the heads-up interface (M2-09)
-//! replaces it.
+//! Production panel (M2-07): the local player's queues, in the heads-up interface's
+//! bottom-right corner (credits and power are in its top bar).
 //!
-//! The heads-up interface's bottom-right panel (`hud/`; credits and power are in its top bar):
-//! one section per producer building of the local player (construction yard, factory), each
+//! One section per producer building of the local player (construction yard, factory), each
 //! with a button per item it makes. A button shows the item's name, cost and state: how many
 //! are queued, the progress of the one in production (also as a bar), *waiting for money*,
 //! *low power*, or *ready* for a building that waits to be placed; an idle building's button
 //! shows the power it supplies or uses.
 //!
 //! - Left click on a button queues one more ([`Command::Queue`]); on a ready building it
-//!   starts placing it (`placement.rs`). Walls are never queued: their button starts placing
+//!   starts placing it ([`crate::input::placement`]). Walls are never queued: their button starts placing
 //!   them at once, a line at a time, each segment paid when it is placed.
 //! - Right click on a button cancels the last one queued ([`Command::Cancel`]), with a refund.
 //! - *Rally* in a section header: left click, then left click on the ground sets the
@@ -17,28 +16,24 @@
 //!   cancels, right click on the button clears the point. Rally points show as flags.
 //!
 //! Clicks on the panel never reach the map: it is a [`HudBlock`], and its input runs in
-//! [`HudPanels`], before the interface consumes the clicks.
+//! [`HudPanelsSet`], before the interface consumes the clicks.
 
 use bevy::light::NotShadowCaster;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use game_core::{BuildingId, Command, Item, PlayerId, Production, Rules, World};
 
-use crate::hud::{HudBlock, HudInput, HudPanels};
+use super::style::{self, BUTTON_BG, BUTTON_HOVER, DIM, MARGIN, PANEL_BG, TEXT};
+use super::{HudBlock, HudInputSet, HudPanelsSet, display_name};
+use crate::input::{CursorInputSet, CursorMode};
 use crate::picking::{PickingSet, Pointer};
-use crate::placement::{Placement, PlacementInput};
-use crate::scenario::LOCAL_PLAYER;
+use crate::sim::LOCAL_PLAYER;
 use crate::sim::{self, PendingCommands, Sim};
-use crate::terrain::STEP_HEIGHT;
+use crate::terrain::{self};
 
-const PANEL_BG: Color = Color::srgba(0.05, 0.05, 0.06, 0.78);
-const BUTTON_BG: Color = Color::srgba(0.18, 0.18, 0.2, 0.95);
-const BUTTON_HOVER: Color = Color::srgba(0.26, 0.26, 0.3, 0.95);
 const BUTTON_READY: Color = Color::srgba(0.16, 0.42, 0.2, 0.95);
 const BUTTON_ACTIVE: Color = Color::srgba(0.45, 0.38, 0.12, 0.95);
 const BAR: Color = Color::srgb(0.4, 0.85, 1.0);
-const TEXT: Color = Color::srgb(0.92, 0.92, 0.9);
-const DIM: Color = Color::srgb(0.65, 0.65, 0.62);
 const FLAG: Color = Color::srgb(0.95, 0.85, 0.2);
 const BUTTON_WIDTH: f32 = 132.0;
 /// Item buttons per row.
@@ -50,29 +45,20 @@ pub struct BuildPanelPlugin;
 
 impl Plugin for BuildPanelPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<RallyMode>()
+        app.init_resource::<CursorMode>()
             .add_systems(Startup, (spawn_panel, spawn_flag_assets))
             .add_systems(
                 Update,
                 (
                     (sync_sections, panel_input)
                         .chain()
-                        .in_set(HudInput)
-                        .in_set(HudPanels),
-                    rally_input.in_set(PlacementInput).after(PickingSet),
-                    (refresh_buttons, draw_flags).after(PlacementInput),
+                        .in_set(HudInputSet)
+                        .in_set(HudPanelsSet),
+                    rally_input.in_set(CursorInputSet).after(PickingSet),
+                    (refresh_buttons, draw_flags).after(CursorInputSet),
                 ),
             );
     }
-}
-
-/// Choosing a rally point for this producer: the next left click on the ground sets it.
-#[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct RallyMode(pub Option<BuildingId>);
-
-/// Run condition: a rally point is being chosen.
-pub fn is_choosing_rally(mode: Option<Res<RallyMode>>) -> bool {
-    mode.is_some_and(|m| m.0.is_some())
 }
 
 /// The panel's root node.
@@ -125,15 +111,6 @@ pub fn is_wall(rules: &Rules, item: Item) -> bool {
     matches!(item, Item::Building(kind) if rules.building(kind).is_some_and(|t| t.wall))
 }
 
-/// A type name for people: `construction_yard` → `Construction yard`.
-pub fn display_name(name: &str) -> String {
-    let spaced = name.replace('_', " ");
-    let mut chars = spaced.chars();
-    chars.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(chars).collect()
-    })
-}
-
 /// The name of `item`'s type.
 pub fn item_name(rules: &Rules, item: Item) -> String {
     let name = match item {
@@ -155,8 +132,7 @@ pub fn power_note(rules: &Rules, item: Item) -> String {
     }
 }
 
-/// What a button shows about `item` in `production`, the queue of a producer of an owner
-/// who has `credits` and is short of power when `low_power`.
+/// What a production button shows: see [`status`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
     /// Not queued.
@@ -175,6 +151,8 @@ pub enum Status {
     Ready { count: usize },
 }
 
+/// What `item`'s button shows, from `production`, the queue of a producer whose owner has
+/// `credits` and is short of power when `low_power`.
 pub fn status(
     rules: &Rules,
     production: &Production,
@@ -258,7 +236,7 @@ impl Status {
     }
 }
 
-/// What a left click on `item`'s button at `producer` does.
+/// What a left click on a production button does: see [`left_click`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     /// Start placing this ready building.
@@ -267,6 +245,8 @@ pub enum Action {
     Send(Command),
 }
 
+/// What a left click on `item`'s button at `producer` does: a wall, or the building that is
+/// ready there, starts placing it; anything else is queued for the local player.
 pub fn left_click(world: &World, producer: BuildingId, item: Item) -> Action {
     let ready = world
         .building(producer)
@@ -290,8 +270,8 @@ fn spawn_panel(mut commands: Commands) {
         HudBlock,
         Node {
             position_type: PositionType::Absolute,
-            right: px(10.0),
-            bottom: px(10.0),
+            right: px(MARGIN),
+            bottom: px(MARGIN),
             flex_direction: FlexDirection::Column,
             row_gap: px(6.0),
             padding: UiRect::all(px(8.0)),
@@ -344,14 +324,7 @@ fn sync_sections(
                         ..default()
                     })
                     .with_children(|header| {
-                        header.spawn((
-                            Text::new(title),
-                            TextFont {
-                                font_size: FontSize::Px(15.0),
-                                ..default()
-                            },
-                            TextColor(DIM),
-                        ));
+                        header.spawn(style::text(title, 15.0, DIM));
                         header.spawn((
                             RallyButton(*producer),
                             Hovered::default(),
@@ -360,14 +333,7 @@ fn sync_sections(
                                 ..default()
                             },
                             BackgroundColor(BUTTON_BG),
-                            children![(
-                                Text::new("Rally"),
-                                TextFont {
-                                    font_size: FontSize::Px(13.0),
-                                    ..default()
-                                },
-                                TextColor(TEXT),
-                            )],
+                            children![style::text("Rally", 13.0, TEXT)],
                         ));
                     });
                 // Explicit rows rather than `FlexWrap`: with a fractional display scale the
@@ -423,32 +389,10 @@ fn spawn_item_button(
                 ..default()
             })
             .with_children(|line| {
-                line.spawn((
-                    Text::new(item_name(rules, item)),
-                    TextFont {
-                        font_size: FontSize::Px(13.0),
-                        ..default()
-                    },
-                    TextColor(TEXT),
-                ));
-                line.spawn((
-                    Text::new(cost.to_string()),
-                    TextFont {
-                        font_size: FontSize::Px(13.0),
-                        ..default()
-                    },
-                    TextColor(DIM),
-                ));
+                line.spawn(style::text(item_name(rules, item), 13.0, TEXT));
+                line.spawn(style::text(cost.to_string(), 13.0, DIM));
             });
-        button.spawn((
-            StatusText,
-            Text::new(""),
-            TextFont {
-                font_size: FontSize::Px(12.0),
-                ..default()
-            },
-            TextColor(DIM),
-        ));
+        button.spawn((StatusText, style::text("", 12.0, DIM)));
         button.spawn((
             ProgressBar,
             Node {
@@ -466,18 +410,13 @@ fn spawn_item_button(
 
 /// Clicks on the panel: queue, place, cancel, rally. Consumes the mouse buttons while the
 /// cursor is over the panel, so the map does not see them.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a Bevy system: one parameter per resource it reads"
-)]
 fn panel_input(
     mut buttons: ResMut<ButtonInput<MouseButton>>,
     sim: Res<Sim>,
     root: Single<&Hovered, With<PanelRoot>>,
     items: Query<(&Hovered, &ItemButton)>,
     rallies: Query<(&Hovered, &RallyButton)>,
-    mut placement: ResMut<Placement>,
-    mut rally_mode: ResMut<RallyMode>,
+    mut mode: ResMut<CursorMode>,
     mut pending: ResMut<PendingCommands>,
 ) {
     // The root's hover covers everything in the panel.
@@ -493,10 +432,7 @@ fn panel_input(
         }
         if left {
             match left_click(world, button.producer, button.item) {
-                Action::Place(kind) => {
-                    rally_mode.0 = None;
-                    placement.0 = Some(kind);
-                }
+                Action::Place(kind) => *mode = CursorMode::Place(kind),
                 Action::Send(command) => pending.0.push(command),
             }
         }
@@ -513,11 +449,12 @@ fn panel_input(
             continue;
         }
         if left {
-            placement.0 = None;
-            rally_mode.0 = Some(button.0);
+            *mode = CursorMode::Rally(button.0);
         }
         if right {
-            rally_mode.0 = None;
+            if mode.rally().is_some() {
+                *mode = CursorMode::Select;
+            }
             pending.0.push(Command::SetRally {
                 player: LOCAL_PLAYER,
                 producer: button.0,
@@ -527,33 +464,26 @@ fn panel_input(
     }
 }
 
-/// Choosing a rally point: left click on the ground sets it, right click or Esc cancels; all
-/// consumed. Also leaves placement mode when the building being placed is no longer ready
-/// (cancelled, or placed by an earlier click).
+/// Choosing a rally point ([`CursorMode::Rally`]): left click on the ground sets it, right
+/// click or Esc cancels; all consumed.
 fn rally_input(
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut buttons: ResMut<ButtonInput<MouseButton>>,
     pointer: Res<Pointer>,
     sim: Res<Sim>,
-    mut rally_mode: ResMut<RallyMode>,
-    mut placement: ResMut<Placement>,
+    mut mode: ResMut<CursorMode>,
     mut pending: ResMut<PendingCommands>,
 ) {
     let world = sim.world();
-    if let Some(kind) = placement.0
-        && !crate::placement::can_start(world, kind)
-    {
-        placement.0 = None;
-    }
-    let Some(producer) = rally_mode.0 else {
+    let Some(producer) = mode.rally() else {
         return;
     };
     if world.building(producer).is_none() {
-        rally_mode.0 = None;
+        *mode = CursorMode::Select;
         return;
     }
     if keys.clear_just_pressed(KeyCode::Escape) || buttons.clear_just_pressed(MouseButton::Right) {
-        rally_mode.0 = None;
+        *mode = CursorMode::Select;
         return;
     }
     if buttons.clear_just_pressed(MouseButton::Left)
@@ -565,14 +495,14 @@ fn rally_input(
             producer,
             rally: Some(at),
         });
-        rally_mode.0 = None;
+        *mode = CursorMode::Select;
     }
 }
 
 /// Texts, bars and colours of the buttons, from the world each frame.
 fn refresh_buttons(
     sim: Res<Sim>,
-    rally_mode: Res<RallyMode>,
+    mode: Res<CursorMode>,
     mut items: Query<
         (&ItemButton, &Hovered, &Children, &mut BackgroundColor),
         Without<RallyButton>,
@@ -603,9 +533,7 @@ fn refresh_buttons(
                     Status::Idle => power_note(rules, button.item),
                     _ => state.text(),
                 };
-                if text.0 != wanted {
-                    text.0 = wanted;
-                }
+                style::set_text(&mut text, wanted);
             }
             if let Ok(mut node) = bars.get_mut(*child) {
                 let width = percent(state.fill() * 100.0);
@@ -616,7 +544,7 @@ fn refresh_buttons(
         }
     }
     for (button, hovered, mut background) in &mut rallies {
-        let colour = if rally_mode.0 == Some(button.0) {
+        let colour = if mode.rally() == Some(button.0) {
             BUTTON_ACTIVE
         } else if hovered.0 {
             BUTTON_HOVER
@@ -674,7 +602,7 @@ fn draw_flags(
         .filter(|b| b.owner == LOCAL_PLAYER)
         .filter_map(|b| {
             let p = sim::to_vec2(b.production.rally?);
-            let y = sim::ground_steps(world, p.x, p.y) * STEP_HEIGHT;
+            let y = terrain::ground_height(world, p);
             Some((b.id, Vec3::new(p.x, y, p.y)))
         })
         .collect();
@@ -735,13 +663,6 @@ mod tests {
         world.spawn_building(PlayerId(1), yard, (10, 10)).unwrap();
         world.set_credits(LOCAL_PLAYER, 5000);
         world
-    }
-
-    #[test]
-    fn names_read_like_words() {
-        assert_eq!(display_name("construction_yard"), "Construction yard");
-        assert_eq!(display_name("tank"), "Tank");
-        assert_eq!(display_name(""), "");
     }
 
     #[test]

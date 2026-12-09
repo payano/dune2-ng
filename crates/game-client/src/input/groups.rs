@@ -14,7 +14,7 @@ use bevy::prelude::*;
 use game_core::UnitId;
 
 use crate::camera::MapView;
-use crate::selection::{Selection, selectable};
+use crate::input::selection::{Selection, selectable};
 use crate::sim::{self, Sim};
 
 /// Two presses of the same number within this many seconds jump to the group.
@@ -43,7 +43,7 @@ impl Plugin for GroupsPlugin {
     }
 }
 
-/// The ten control groups, indexed like [`KEYS`], and the last recall (group and time) for
+/// The ten control groups, indexed like `KEYS`, and the last recall (group and time) for
 /// double taps.
 #[derive(Resource, Debug, Default, Clone, PartialEq)]
 pub struct ControlGroups {
@@ -97,7 +97,7 @@ fn forget_missing(
     mut groups: ResMut<ControlGroups>,
     mut generation: Local<Option<u32>>,
 ) {
-    if generation.replace(sim.generation()) != Some(sim.generation()) {
+    if sim.world_replaced(&mut generation) {
         groups.set_if_neq(ControlGroups::default());
     }
     let world = sim.world();

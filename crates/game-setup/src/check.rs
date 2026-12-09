@@ -4,7 +4,7 @@
 //! On the map as it is: the file would load; there are enough starts for a game; every
 //! walkable region apart from the largest (the main ground) is closed, so no ground unit gets
 //! there or out ([`Pathfinder::region`]: plateaus without a ramp, pockets walled in by
-//! mountains). Then the bases are built as [`start_on_map`](super::start_on_map) builds them
+//! mountains). Then the bases are built as [`start_on_map`](crate::start_on_map) builds them
 //! ([`build_start_bases`]), on every start (a game plays the first [`PLAYERS`]), and for each
 //! start: its yard fits and its refinery has a site; its base has room to grow ([`room`], as
 //! the generated starts are paved to have); its harvesters reach ore, and the nearest field
@@ -14,9 +14,11 @@
 
 use std::collections::BTreeMap;
 
-use super::{
+use crate::bases::build_start_bases;
+use crate::siting::{field_drives, full_room, room, without_own_ore};
+use crate::{
     BaseProblem, PLAYERS, PieceProblem, START_BUILDING, START_REFINERY, StartBase,
-    build_start_bases, field_drives, full_room, placed_unit, room, without_own_ore,
+    check_placed_unit,
 };
 use game_core::path::Pathfinder;
 use game_core::{PlayerId, Rules, World};
@@ -215,7 +217,7 @@ pub fn check(data: &MapData, seed: u64, rules: &Rules) -> MapCheck {
             }
         }
         for unit in data.units.iter().filter(|u| u.player == player) {
-            if let Err(why) = placed_unit(&world, unit) {
+            if let Err(why) = check_placed_unit(&world, unit) {
                 problems.push(Problem::Unit {
                     kind: unit.kind.clone(),
                     at: unit.at,
@@ -285,7 +287,7 @@ mod tests {
         assert!(found.closed.is_empty());
         let (room, full) = found.starts[0].room.unwrap();
         assert_eq!(room, full);
-        assert!(super::super::start_on_map(&data, 0, rules()).is_ok());
+        assert!(crate::start_on_map(&data, 0, &rules()).is_ok());
     }
 
     #[test]
@@ -318,8 +320,8 @@ mod tests {
         }
         assert!(!found.plays());
         // The game refuses the map for the same reason.
-        let error = super::super::start_on_map(&data, 0, rules()).unwrap_err();
-        assert!(error.contains("does not fit"), "{error}");
+        let error = crate::start_on_map(&data, 0, &rules()).unwrap_err();
+        assert!(error.to_string().contains("does not fit"), "{error}");
     }
 
     #[test]
@@ -331,7 +333,7 @@ mod tests {
         };
         assert!(room < full);
         assert!(found.plays());
-        assert!(super::super::start_on_map(&data, 0, rules()).is_ok());
+        assert!(crate::start_on_map(&data, 0, &rules()).is_ok());
     }
 
     #[test]
@@ -343,8 +345,11 @@ mod tests {
             [Problem::Base(BaseProblem::Refinery)]
         );
         assert!(!found.plays());
-        let error = super::super::start_on_map(&data, 0, rules()).unwrap_err();
-        assert!(error.contains("no site for the refinery"), "{error}");
+        let error = crate::start_on_map(&data, 0, &rules()).unwrap_err();
+        assert!(
+            error.to_string().contains("no site for the refinery"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -414,7 +419,7 @@ mod tests {
     fn generated_starts_pass() {
         let rules = rules();
         for seed in 0..3 {
-            let data = super::super::start_map(seed, rules.clone()).expect("a map");
+            let data = crate::start_map(seed, &rules).expect("a map");
             let found = check(&data, seed, &rules);
             assert!(found.plays(), "seed {seed}: {found:#?}");
             for start in &found.starts {

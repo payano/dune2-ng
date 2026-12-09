@@ -107,6 +107,8 @@ impl fmt::Display for PlaceError {
     }
 }
 
+impl core::error::Error for PlaceError {}
+
 /// A rectangle of tiles: origin (north-west) and size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Footprint {

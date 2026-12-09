@@ -26,9 +26,9 @@ use bevy::render::render_resource::{AsBindGroup, Extent3d, TextureDimension, Tex
 use bevy::shader::ShaderRef;
 use game_core::{Remembered, Sight, Target, World};
 
-use crate::scenario::LOCAL_PLAYER;
+use crate::sim::LOCAL_PLAYER;
 use crate::sim::Sim;
-use crate::units::UnitView;
+use crate::view::units::UnitView;
 
 /// The fog texture, at a fixed handle so materials can point at it before the map is known.
 pub const FOG_TEXTURE: Handle<Image> = uuid_handle!("6f2b8a64-3c1e-4d7a-9b55-0e8c1f4a7d21");
@@ -231,7 +231,8 @@ fn update_texture(
     let world = sim.world();
     let map = world.map();
     let size = (map.width().unsigned_abs(), map.height().unsigned_abs());
-    let fresh = texture.generation != Some(sim.generation()) || texture.size != size;
+    let replaced = sim.world_replaced(&mut texture.generation);
+    let fresh = replaced || texture.size != size;
     let vision = world.vision(LOCAL_PLAYER);
     let goal = |i: usize| {
         if !fog.enabled {
@@ -241,7 +242,6 @@ fn update_texture(
     };
     let mut changed = fresh;
     if fresh {
-        texture.generation = Some(sim.generation());
         texture.size = size;
         texture.values = (0..(size.0 * size.1) as usize).map(goal).collect();
     } else {

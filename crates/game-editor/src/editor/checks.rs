@@ -1,5 +1,5 @@
 //! The editor's live checks (M4-10): the start setup's checks on the edited map
-//! ([`scenario::check`]), run again after every change on a background task (a 512-tile map
+//! ([`game_setup::check`]), run again after every change on a background task (a 512-tile map
 //! takes a few hundred milliseconds), listed in the side panel and shown on the map: the
 //! areas no ramp joins to the main ground outlined in red, each start's yard and refinery
 //! where a game would build them, and a ring around every start with a problem.
@@ -14,10 +14,10 @@ use game_data::MapData;
 
 use super::Editor;
 use super::tools::{self, BrushGizmos};
-use game_client::models::TeamColor;
-use game_client::scenario::check::{MapCheck, Problem};
-use game_client::scenario::{self, PLAYERS};
+use game_client::models::TeamColour;
 use game_client::sim::Sim;
+use game_setup::PLAYERS;
+use game_setup::check::{MapCheck, Problem};
 
 /// The checks on the edited map: the last ones done, and the ones running.
 pub struct Checks {
@@ -40,7 +40,7 @@ impl Checks {
             closed_edges: Vec::new(),
             running: None,
         };
-        checks.set(revision, scenario::check::check(data, seed, rules));
+        checks.set(revision, game_setup::check::check(data, seed, rules));
         checks
     }
 
@@ -78,7 +78,7 @@ pub fn run_checks(mut editor: ResMut<Editor>) {
     }
     let (data, seed, rules) = (ed.data().clone(), ed.seed, ed.rules.clone());
     let pool = AsyncComputeTaskPool::get_or_init(TaskPool::default);
-    let task = pool.spawn(async move { scenario::check::check(&data, seed, &rules) });
+    let task = pool.spawn(async move { game_setup::check::check(&data, seed, &rules) });
     ed.checks.running = Some((revision, task));
 }
 
@@ -106,7 +106,7 @@ pub fn draw_checks(editor: Res<Editor>, sim: Res<Sim>, mut gizmos: Gizmos<BrushG
     tools::draw_edges(&mut gizmos, world, &checks.closed_edges, STOPS);
     let starts = &editor.data().starts;
     for (i, (found, &(x, y))) in checks.found.starts.iter().zip(starts).enumerate() {
-        let team = TeamColor::ALL[i % TeamColor::ALL.len()].color();
+        let team = TeamColour::ALL[i % TeamColour::ALL.len()].colour();
         if let Ok(base) = &found.base {
             for building in std::iter::once(base.yard).chain(base.refinery) {
                 let tiles = tools::footprint_tiles(world, building);
@@ -151,7 +151,7 @@ pub fn checks_ui(ui: &mut egui::Ui, editor: &Editor) {
     }
     let starts = &editor.data().starts;
     for (i, (start, &(x, y))) in found.starts.iter().zip(starts).enumerate() {
-        let team = color(TeamColor::ALL[i % TeamColor::ALL.len()].color());
+        let team = color(TeamColour::ALL[i % TeamColour::ALL.len()].colour());
         ui.horizontal(|ui| {
             ui.colored_label(team, "⏺");
             ui.label(format!("Player {}: ({x}, {y})", i + 1));
@@ -248,7 +248,7 @@ mod tests {
         assert!(found.problems.iter().any(|p| matches!(p, Problem::File(_))));
         assert!(matches!(
             found.starts[0].problems[..],
-            [Problem::Base(scenario::BaseProblem::Yard(_))]
+            [Problem::Base(game_setup::BaseProblem::Yard(_))]
         ));
         // Undo brings the pad back, and the checks pass again.
         app.world_mut().resource_mut::<Editor>().doc.undo();
@@ -265,7 +265,7 @@ mod tests {
             .flat_map(|y| (4..10).map(move |x| ((x, y), 1)))
             .collect();
         ed.doc.apply(Op::Levels(block));
-        let found = scenario::check::check(ed.data(), ed.seed, &ed.rules);
+        let found = game_setup::check::check(ed.data(), ed.seed, &ed.rules);
         let revision = ed.doc.revision();
         ed.checks.set(revision, found);
         assert!(ed.checks.found.problems.contains(&Problem::Closed(1)));

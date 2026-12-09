@@ -2936,6 +2936,7 @@ dependencies = [
  "bevy_egui",
  "game-core",
  "game-data",
+ "game-setup",
  "image",
  "ron",
  "serde",
@@ -2963,7 +2964,16 @@ dependencies = [
  "game-client",
  "game-core",
  "game-data",
+ "game-setup",
  "serde",
+]
+
+[[package]]
+name = "game-setup"
+version = "0.1.0"
+dependencies = [
+ "game-core",
+ "game-data",
 ]
 
 [[package]]

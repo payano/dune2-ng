@@ -1,10 +1,10 @@
 //! Low-poly models built from primitives (M1-24): unit models from the recipes in
-//! `assets/data/models.ron` ([`recipe`], X-01), building models in code ([`structures`]).
+//! `assets/data/models.ron` ([`recipe`], X-01), building models in code (`structures`).
 //!
 //! # The model interface
 //! Everything outside this module sees models only through:
 //! - [`ModelKind`]: which model (one per recipe, found by name with
-//!   [`ModelLibrary::kind`]), and [`TeamColor`]: whose.
+//!   `ModelLibrary::kind`), and [`TeamColour`]: whose.
 //! - [`spawn_model`]: spawns a model from the [`ModelLibrary`] as a hierarchy. The root
 //!   carries [`Model`] and the placement on the map; each child is a named part
 //!   ([`PartName`]), mounted where the model's [`Blueprint`] puts it, holding that part's
@@ -14,26 +14,37 @@
 //!
 //! Buildings work the same way: [`spawn_building`] spawns the model of a sim building type
 //! ([`BuildingKind`]); the library builds one per type in the sim's rules at startup, from
-//! its name and footprint ([`structures::blueprint`]). Their root carries [`BuildingModel`],
+//! its `structures::Design` and footprint (`structures::blueprint`). Their root carries [`BuildingModel`],
 //! not [`Model`], so picking does not take them for units. A building can be spawned under
 //! construction: then it also gets its [`PartName::Scaffold`], and [`set_construction`] poses
 //! its parts for how far along it is ([`construction_pose`]).
 //!
+//! # Kinds without a model
+//! A unit's [`ModelKind`] comes from the [`Roster`], built from the same recipes as the library:
+//! a unit type without a recipe of its own is matched to the first recipe there, with a warning,
+//! so [`spawn_model`] always has a model (a kind past the library, which only a bug makes, is
+//! drawn as the first model too, with a warning). A building's model is looked up by its
+//! [`BuildingKind`] directly; a kind the library lacks (built from other rules) gets no model:
+//! [`spawn_building`] and [`spawn_ruin`] return `None` and warn, and the caller draws nothing.
+//! Either way the sim is unaffected: models are only a view.
+//!
 //! Where the meshes come from is the library's business. Today [`ModelRecipes::blueprint`]
-//! and [`structures::blueprint`] build them with the [`kit`]; a loaded higher-poly glTF model can later fill the same
+//! and `structures::blueprint` build them with the [`kit`]; a loaded higher-poly glTF model can later fill the same
 //! [`Blueprint`] (one mesh per named part and material slot) and nothing that spawns or
 //! animates models changes.
 //!
 //! # Team colour
 //! Every part has up to two meshes: fixed colours (vertex colours under one shared material)
-//! and team-coloured areas (grey shades under a material per [`TeamColor`]). The meshes are
+//! and team-coloured areas (grey shades under a material per [`TeamColour`]). The meshes are
 //! shared by all teams; only the material differs.
 
 pub mod kit;
 pub mod recipe;
+mod roster;
 mod structures;
 
 pub use recipe::ModelRecipes;
+pub use roster::Roster;
 
 use bevy::prelude::*;
 use game_core::BuildingKind;
@@ -45,24 +56,21 @@ use crate::fog::{FoggedMaterial, fogged};
 use crate::sim::Sim;
 
 /// Registers model building and the systems that animate model parts. Unit models are built
-/// from the [`ModelRecipes`] resource, or the shipped recipes if the app has none; replacing
-/// the resource builds the library again (the designer's test fight shows unsaved models)
-/// before units are drawn, and models already drawn keep their old meshes.
+/// from the [`ModelRecipes`] resource, which the app inserts ([`scene`](crate::app::scene)
+/// does, with the [`Roster`]); replacing it builds the library again (the designer's test fight
+/// shows unsaved models) before units are drawn, and models already drawn keep their old
+/// meshes.
 pub struct ModelsPlugin;
 
 impl Plugin for ModelsPlugin {
     fn build(&self, app: &mut App) {
-        if !app.world().contains_resource::<ModelRecipes>() {
-            let recipes = ModelRecipes::load_shipped().expect("the shipped models.ron loads");
-            app.insert_resource(recipes);
-        }
         app.add_systems(Startup, build_library).add_systems(
             Update,
             (
                 build_library
                     .run_if(recipes_replaced)
                     .in_set(LibrarySet)
-                    .before(crate::units::UnitsSet),
+                    .before(crate::view::units::UnitsSet),
                 aim_turrets,
             ),
         );
@@ -70,7 +78,7 @@ impl Plugin for ModelsPlugin {
 }
 
 /// Where the library is built again after [`ModelRecipes`] changed: systems replacing the
-/// recipes (and the [`Roster`](crate::scenario::Roster) that goes with them) run before it.
+/// recipes (and the [`Roster`] that goes with them) run before it.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct LibrarySet;
 
@@ -80,29 +88,29 @@ pub struct ModelKind(pub u16);
 
 /// The colour a team's units are painted in. Placeholder palette until the factions are set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TeamColor {
+pub enum TeamColour {
     Blue,
     Red,
     Green,
     Violet,
 }
 
-impl TeamColor {
-    pub const ALL: [TeamColor; 4] = [
-        TeamColor::Blue,
-        TeamColor::Red,
-        TeamColor::Green,
-        TeamColor::Violet,
+impl TeamColour {
+    pub const ALL: [TeamColour; 4] = [
+        TeamColour::Blue,
+        TeamColour::Red,
+        TeamColour::Green,
+        TeamColour::Violet,
     ];
 
     /// The colour (sRGB). Saturated and far apart in hue, and none of them sand, rock or
     /// ore teal, so they stay apart on the map at a few pixels each.
-    pub fn color(self) -> Color {
+    pub fn colour(self) -> Color {
         match self {
-            TeamColor::Blue => Color::srgb(0.10, 0.34, 0.92),
-            TeamColor::Red => Color::srgb(0.88, 0.10, 0.06),
-            TeamColor::Green => Color::srgb(0.22, 0.72, 0.10),
-            TeamColor::Violet => Color::srgb(0.62, 0.18, 0.88),
+            TeamColour::Blue => Color::srgb(0.10, 0.34, 0.92),
+            TeamColour::Red => Color::srgb(0.88, 0.10, 0.06),
+            TeamColour::Green => Color::srgb(0.22, 0.72, 0.10),
+            TeamColour::Violet => Color::srgb(0.62, 0.18, 0.88),
         }
     }
 
@@ -151,7 +159,7 @@ pub struct PartBlueprint {
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Model {
     pub kind: ModelKind,
-    pub team: TeamColor,
+    pub team: TeamColour,
     /// Radius of the selection ring under it, in tiles.
     pub ring: f32,
 }
@@ -164,7 +172,7 @@ pub struct Wreckage;
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BuildingModel {
     pub kind: BuildingKind,
-    pub team: TeamColor,
+    pub team: TeamColour,
 }
 
 /// Turret heading relative to the body, in radians counter-clockwise seen from above (0 =
@@ -180,7 +188,7 @@ pub struct ModelLibrary {
     /// Indexed by [`BuildingKind`]; empty without a [`Sim`] at startup.
     buildings: Vec<Vec<PartAsset>>,
     fixed_material: Handle<FoggedMaterial>,
-    /// Indexed like [`TeamColor::ALL`].
+    /// Indexed like [`TeamColour::ALL`].
     team_materials: Vec<Handle<FoggedMaterial>>,
     /// Burnt black-brown, for every part of a wreck or ruin.
     charred_material: Handle<FoggedMaterial>,
@@ -198,8 +206,7 @@ struct ModelAsset {
 struct PartAsset {
     name: PartName,
     mount: Transform,
-    fixed: Option<Handle<Mesh>>,
-    team: Option<Handle<Mesh>>,
+    meshes: MeshPair,
     /// The extras that go on this part, by name.
     extras: Vec<(String, MeshPair)>,
 }
@@ -213,13 +220,13 @@ struct MeshPair {
 
 impl ModelLibrary {
     /// The materials for fixed and team-coloured meshes: `team`'s, or charred for `None`.
-    fn paint(&self, team: Option<TeamColor>) -> Paint<'_> {
+    fn materials(&self, team: Option<TeamColour>) -> ModelMaterials<'_> {
         match team {
-            Some(team) => Paint {
+            Some(team) => ModelMaterials {
                 fixed: &self.fixed_material,
                 team: &self.team_materials[team.index()],
             },
-            None => Paint {
+            None => ModelMaterials {
                 fixed: &self.charred_material,
                 team: &self.charred_material,
             },
@@ -233,11 +240,23 @@ impl ModelLibrary {
         Some(ModelKind(u16::try_from(index).ok()?))
     }
 
-    /// The model `kind`, or the first one if there is no such model.
+    /// The model `kind`, or the first one, with a warning, if there is no such model (see
+    /// "Kinds without a model" above).
     fn model(&self, kind: ModelKind) -> &ModelAsset {
-        self.models
-            .get(usize::from(kind.0))
-            .unwrap_or(&self.models[0])
+        self.models.get(usize::from(kind.0)).unwrap_or_else(|| {
+            warn_once!("no model {kind:?}: drawn as `{}`", self.models[0].name);
+            &self.models[0]
+        })
+    }
+
+    /// The parts of the `kind` building's model, or `None`, with a warning, if the library has
+    /// none (see "Kinds without a model" above).
+    fn building(&self, kind: BuildingKind) -> Option<&[PartAsset]> {
+        let parts = self.buildings.get(usize::from(kind.0));
+        if parts.is_none() {
+            warn_once!("no model for building {kind:?}: not drawn");
+        }
+        parts.map(Vec::as_slice)
     }
 
     fn parts(&self, kind: ModelKind) -> &[PartAsset] {
@@ -273,18 +292,14 @@ fn build_library(
         blueprint
             .parts
             .into_iter()
-            .map(|part| {
-                let meshes = pair(part.meshes);
-                PartAsset {
-                    name: part.name,
-                    mount: part.mount,
-                    fixed: meshes.fixed,
-                    team: meshes.team,
-                    extras: extras
-                        .extract_if(.., |(on, ..)| *on == part.name)
-                        .map(|(_, name, meshes)| (name, meshes))
-                        .collect(),
-                }
+            .map(|part| PartAsset {
+                name: part.name,
+                mount: part.mount,
+                meshes: pair(part.meshes),
+                extras: extras
+                    .extract_if(.., |(on, ..)| *on == part.name)
+                    .map(|(_, name, meshes)| (name, meshes))
+                    .collect(),
             })
             .collect()
     };
@@ -304,7 +319,16 @@ fn build_library(
             .rules()
             .buildings
             .iter()
-            .map(|ty| assets(structures::blueprint(&ty.name, ty.width, ty.height)))
+            .map(|ty| {
+                let design = structures::Design::of(ty);
+                if design == structures::Design::Block {
+                    warn!(
+                        "no model design for building type `{}`, drawn as a block",
+                        ty.name
+                    );
+                }
+                assets(structures::blueprint(design, ty.width, ty.height))
+            })
             .collect()
     });
     // Vertex colours carry the fixed colours, so this material is white.
@@ -313,11 +337,11 @@ fn build_library(
         perceptual_roughness: 0.75,
         ..default()
     }));
-    let team_materials = TeamColor::ALL
+    let team_materials = TeamColour::ALL
         .into_iter()
         .map(|team| {
             materials.add(fogged(StandardMaterial {
-                base_color: team.color(),
+                base_color: team.colour(),
                 perceptual_roughness: 0.55,
                 ..default()
             }))
@@ -329,12 +353,10 @@ fn build_library(
         perceptual_roughness: 0.95,
         ..default()
     }));
-    let join = pair(structures::wall_join());
     let wall_join = PartAsset {
         name: PartName::Join,
         mount: Transform::IDENTITY,
-        fixed: join.fixed,
-        team: join.team,
+        meshes: pair(structures::wall_join()),
         extras: Vec::new(),
     };
     commands.insert_resource(ModelLibrary {
@@ -353,7 +375,7 @@ pub fn spawn_model(
     commands: &mut Commands,
     library: &ModelLibrary,
     kind: ModelKind,
-    team: TeamColor,
+    team: TeamColour,
     placement: Transform,
 ) -> Entity {
     spawn_model_with(commands, library, kind, team, placement, &[])
@@ -364,7 +386,7 @@ pub fn spawn_model_with(
     commands: &mut Commands,
     library: &ModelLibrary,
     kind: ModelKind,
-    team: TeamColor,
+    team: TeamColour,
     placement: Transform,
     extras: &[&str],
 ) -> Entity {
@@ -382,15 +404,15 @@ pub fn spawn_model_with(
             Visibility::default(),
         ))
         .id();
-    let paint = library.paint(Some(team));
+    let materials = library.materials(Some(team));
     for part in &model.parts {
-        let entity = spawn_part(commands, paint, part, part.mount, root);
+        let entity = spawn_part(commands, materials, part, part.mount, root);
         for (_, meshes) in part
             .extras
             .iter()
             .filter(|(n, _)| extras.contains(&n.as_str()))
         {
-            spawn_meshes(commands, paint, meshes, entity);
+            spawn_meshes(commands, materials, meshes, entity);
         }
     }
     root
@@ -417,7 +439,7 @@ pub fn spawn_wreck(
         .id();
     spawn_parts(
         commands,
-        library.paint(None),
+        library.materials(None),
         library.parts(kind),
         root,
         None,
@@ -437,7 +459,7 @@ pub fn spawn_ruin(
     kind: BuildingKind,
     placement: Transform,
 ) -> Option<Entity> {
-    let parts = library.buildings.get(usize::from(kind.0))?;
+    let parts = library.building(kind)?;
     let root = commands
         .spawn((
             Name::new("ruin"),
@@ -452,7 +474,7 @@ pub fn spawn_ruin(
             PartName::Foundation | PartName::Scaffold => 1.0,
         };
         let mount = part.mount * Transform::from_scale(Vec3::new(1.0, squash, 1.0));
-        spawn_part(commands, library.paint(None), part, mount, root);
+        spawn_part(commands, library.materials(None), part, mount, root);
     }
     Some(root)
 }
@@ -465,11 +487,11 @@ pub fn spawn_building(
     commands: &mut Commands,
     library: &ModelLibrary,
     kind: BuildingKind,
-    team: TeamColor,
+    team: TeamColour,
     placement: Transform,
     construction: Option<f32>,
 ) -> Option<Entity> {
-    let parts = library.buildings.get(usize::from(kind.0))?;
+    let parts = library.building(kind)?;
     let root = commands
         .spawn((
             Name::new("building"),
@@ -483,7 +505,7 @@ pub fn spawn_building(
         .filter(|p| construction.is_some() || p.name != PartName::Scaffold);
     spawn_parts(
         commands,
-        library.paint(Some(team)),
+        library.materials(Some(team)),
         parts,
         root,
         construction,
@@ -496,7 +518,7 @@ pub fn spawn_building(
 pub fn spawn_wall_join(
     commands: &mut Commands,
     library: &ModelLibrary,
-    team: TeamColor,
+    team: TeamColour,
     root: Entity,
     south: bool,
 ) {
@@ -508,7 +530,7 @@ pub fn spawn_wall_join(
     };
     spawn_part(
         commands,
-        library.paint(Some(team)),
+        library.materials(Some(team)),
         &library.wall_join,
         mount,
         root,
@@ -563,16 +585,16 @@ pub fn set_construction(
 
 /// The materials a model's meshes are drawn with.
 #[derive(Clone, Copy)]
-struct Paint<'a> {
+struct ModelMaterials<'a> {
     fixed: &'a Handle<FoggedMaterial>,
     team: &'a Handle<FoggedMaterial>,
 }
 
-/// Spawns `parts` under `root`, each with its fixed and team meshes in `paint`, posed for
+/// Spawns `parts` under `root`, each with its fixed and team meshes in their `materials`, posed for
 /// `construction` if given.
 fn spawn_parts<'a>(
     commands: &mut Commands,
-    paint: Paint<'_>,
+    materials: ModelMaterials<'_>,
     parts: impl IntoIterator<Item = &'a PartAsset>,
     root: Entity,
     construction: Option<f32>,
@@ -582,15 +604,15 @@ fn spawn_parts<'a>(
             Some(p) => part.mount * construction_pose(part.name, p),
             None => part.mount,
         };
-        spawn_part(commands, paint, part, mount, root);
+        spawn_part(commands, materials, part, mount, root);
     }
 }
 
-/// Spawns `part` under `root` at `mount`, with its meshes in `paint`. Returns the part's
+/// Spawns `part` under `root` at `mount`, with its meshes in `materials`. Returns the part's
 /// entity.
 fn spawn_part(
     commands: &mut Commands,
-    paint: Paint<'_>,
+    materials: ModelMaterials<'_>,
     part: &PartAsset,
     mount: Transform,
     root: Entity,
@@ -598,17 +620,21 @@ fn spawn_part(
     let entity = commands
         .spawn((part.name, mount, Visibility::default(), ChildOf(root)))
         .id();
-    let meshes = MeshPair {
-        fixed: part.fixed.clone(),
-        team: part.team.clone(),
-    };
-    spawn_meshes(commands, paint, &meshes, entity);
+    spawn_meshes(commands, materials, &part.meshes, entity);
     entity
 }
 
-/// Spawns `meshes` in `paint` under `parent`.
-fn spawn_meshes(commands: &mut Commands, paint: Paint<'_>, meshes: &MeshPair, parent: Entity) {
-    for (mesh, material) in [(&meshes.fixed, paint.fixed), (&meshes.team, paint.team)] {
+/// Spawns `meshes` in `materials` under `parent`.
+fn spawn_meshes(
+    commands: &mut Commands,
+    materials: ModelMaterials<'_>,
+    meshes: &MeshPair,
+    parent: Entity,
+) {
+    for (mesh, material) in [
+        (&meshes.fixed, materials.fixed),
+        (&meshes.team, materials.team),
+    ] {
         if let Some(mesh) = mesh {
             commands.spawn((
                 Mesh3d(mesh.clone()),
@@ -651,11 +677,11 @@ mod tests {
         app
     }
 
-    fn spawn(app: &mut App, name: &str, team: TeamColor) -> Entity {
+    fn spawn(app: &mut App, name: &str, team: TeamColour) -> Entity {
         spawn_with(app, name, team, &[])
     }
 
-    fn spawn_with(app: &mut App, name: &str, team: TeamColor, extras: &[&str]) -> Entity {
+    fn spawn_with(app: &mut App, name: &str, team: TeamColour, extras: &[&str]) -> Entity {
         let name = name.to_owned();
         let extras: Vec<String> = extras.iter().map(|&e| e.to_owned()).collect();
         let entity = app
@@ -689,7 +715,7 @@ mod tests {
     #[test]
     fn a_tank_spawns_with_a_turret_that_turns() {
         let mut app = app();
-        let tank = spawn(&mut app, "tank", TeamColor::Red);
+        let tank = spawn(&mut app, "tank", TeamColour::Red);
         let turret = part(&mut app, tank, PartName::Turret).expect("turret part");
         assert!(part(&mut app, tank, PartName::Body).is_some());
         // Fixed and team meshes under the turret.
@@ -710,8 +736,8 @@ mod tests {
             let body = part(app, root, PartName::Body).unwrap();
             app.world().get::<Children>(body).unwrap().len()
         };
-        let plain = spawn(&mut app, "tank", TeamColor::Red);
-        let skirted = spawn_with(&mut app, "tank", TeamColor::Red, &["skirts", "no_such"]);
+        let plain = spawn(&mut app, "tank", TeamColour::Red);
+        let skirted = spawn_with(&mut app, "tank", TeamColour::Red, &["skirts", "no_such"]);
         // The skirts are team coloured only: one more mesh on the body.
         assert_eq!(meshes(&mut app, plain) + 1, meshes(&mut app, skirted));
         assert_eq!(app.world().get::<Model>(skirted).unwrap().ring, 0.62);
@@ -720,8 +746,8 @@ mod tests {
     #[test]
     fn teams_share_meshes_but_not_materials() {
         let mut app = app();
-        let a = spawn(&mut app, "harvester", TeamColor::Blue);
-        let b = spawn(&mut app, "harvester", TeamColor::Green);
+        let a = spawn(&mut app, "harvester", TeamColour::Blue);
+        let b = spawn(&mut app, "harvester", TeamColour::Green);
         assert!(part(&mut app, a, PartName::Turret).is_none());
         let slots = |app: &mut App, root: Entity| {
             let body = part(app, root, PartName::Body).unwrap();
@@ -763,9 +789,9 @@ mod tests {
 
     #[test]
     fn team_colours_are_far_apart() {
-        for (i, a) in TeamColor::ALL.iter().enumerate() {
-            for b in &TeamColor::ALL[i + 1..] {
-                let (ha, hb) = (a.color().hue(), b.color().hue());
+        for (i, a) in TeamColour::ALL.iter().enumerate() {
+            for b in &TeamColour::ALL[i + 1..] {
+                let (ha, hb) = (a.colour().hue(), b.colour().hue());
                 let d = (ha - hb).abs();
                 assert!(d.min(360.0 - d) > 40.0, "{a:?} {b:?}");
             }

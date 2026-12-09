@@ -1,4 +1,18 @@
-//! Builds the Bevy app for each run mode.
+//! Builds the Bevy app for each run mode ([`build`]), with the game program's own wiring
+//! beside it, which only the game uses and only [`build`] reaches:
+//! - `ai`: computer players thinking in play mode;
+//! - `debug`: the debug panel, the diagnostics toggles, the perf overlay and `--bench`;
+//! - `display`: the window (fullscreen, Esc to quit);
+//! - `reload`: reloading the data files while the game runs;
+//! - `scenario`: the starting world's notes and the R restart;
+//! - `staging`: a screenshot's staging, applied before the first frame.
+
+pub(crate) mod ai;
+pub(crate) mod debug;
+pub(crate) mod display;
+pub(crate) mod reload;
+pub(crate) mod scenario;
+pub(crate) mod staging;
 
 use std::time::Duration;
 
@@ -8,52 +22,54 @@ use bevy::prelude::*;
 use bevy::window::PresentMode;
 use bevy::winit::WinitPlugin;
 
-use crate::ai::{AiPlayers, AiPlugin};
-use crate::args::{Mode, View};
-use crate::bench::BenchPlugin;
-use crate::build_panel::BuildPanelPlugin;
-use crate::buildings::{BuildingsPlugin, ScreenConstruct};
+use crate::args::{Game, Mode, Staging, View};
 use crate::camera::{self, DEFAULT_DISTANCE, MAX_DISTANCE, MapView};
-use crate::debug_panel::DebugPanelPlugin;
-use crate::diag::{DiagPlugin, Toggles};
-use crate::display;
-use crate::groups::GroupsPlugin;
 use crate::hud::HudPlugin;
-use crate::hud::pings::ScreenPing;
-use crate::models::{ModelRecipes, ModelsPlugin};
-use crate::orders::{OrdersPlugin, ScreenOrders};
-use crate::perf::PerfOverlayPlugin;
-use crate::picking::{PickingPlugin, ScreenPick};
-use crate::placement::{PlacementInput, PlacementPlugin, ScreenGhost};
-use crate::scenario::{self, Roster};
+use crate::input::CursorInputSet;
+use crate::input::groups::GroupsPlugin;
+use crate::input::orders::OrdersPlugin;
+use crate::input::placement::PlacementPlugin;
+use crate::input::selection::SelectionPlugin;
+use crate::input::speed::SpeedPlugin;
+use crate::models::{ModelRecipes, ModelsPlugin, Roster};
+use crate::picking::PickingPlugin;
 use crate::screenshot::{ScreenshotPlugin, ScreenshotTarget};
-use crate::selection::{ScreenSelect, SelectionPlugin};
-use crate::sim::{Sim, SimPlugin};
-use crate::speed::SpeedPlugin;
+use crate::sim::{self, Sim, SimPlugin};
 use crate::terrain;
-use crate::units::UnitsPlugin;
+use crate::view::buildings::BuildingsPlugin;
+use crate::view::units::UnitsPlugin;
+use ai::{AiPlayers, AiPlugin};
+use debug::bench::BenchPlugin;
+use debug::diag::{DiagPlugin, Toggles};
+use debug::panel::DebugPanelPlugin;
+use debug::perf::PerfOverlayPlugin;
+
+pub use staging::StagingError;
 
 /// Sky colour behind the map until M1-23 brings a real sky.
 const SKY: Color = Color::srgb(0.72, 0.62, 0.50);
 
-/// The app for `mode`, starting on `world` (set up by `main`: [`scenario::start`] or
-/// [`scenario::start_on_map`]) whose simulation was seeded with `seed`, and, in play
-/// mode, computer opponents playing by `ai` (unless `--no-ai`).
+/// The app for `mode`, playing `game` from the `started` world (set up by `main`:
+/// [`game_setup::start`] or [`game_setup::start_on_map`]; its notes are logged once the app
+/// runs) whose simulation was seeded with `seed`. In play mode the
+/// computer opponents play by `ai` (unless `--no-ai`); a screenshot's [`Staging`] is applied
+/// to the world first (`staging::stage`), its `--ai` players also playing by `ai`.
 ///
 /// # Errors
-/// `--produce` names something the local player cannot produce at the start.
-///
-/// # Panics
-/// If `--ghost` names a building type the rules lack (`main` checks that first).
+/// The screenshot's staging cannot be applied ([`StagingError`]).
 pub fn build(
     mode: Mode,
-    world: game_core::World,
+    game: &Game,
+    started: game_setup::Started,
     seed: u64,
     ai: &game_core::AiConfig,
     recipes: ModelRecipes,
-) -> Result<App, String> {
+) -> Result<App, StagingError> {
     let mut app = App::new();
-    let rules = world.rules().clone();
+    let game_setup::Started { mut world, notes } = started;
+    // Once the log is set up.
+    app.add_systems(Startup, move || scenario::log_notes(&notes));
+    let staging: Option<Staging> = mode.staging().cloned();
     let playing = matches!(mode, Mode::Play { .. });
     let view = base(&mut app, mode);
     if playing {
@@ -61,117 +77,20 @@ pub fn build(
             Update,
             (
                 // Esc cancels building placement or a rally point first.
-                display::quit_on_escape.after(PlacementInput),
-                scenario::new_map_on_key,
+                display::quit_on_escape.after(CursorInputSet),
+                scenario::restart_on_key,
             ),
         );
-        if !view.no_ai {
+        if !game.no_ai {
             app.insert_resource(AiPlayers::for_opponents(ai));
         }
-        app.add_plugins(crate::reload::ReloadPlugin);
+        app.add_plugins(reload::ReloadPlugin);
     }
     app.insert_resource(crate::fog::Fog {
-        enabled: !view.no_fog,
+        enabled: !game.no_fog,
     });
-    if let Some((x, y)) = view.pick {
-        app.insert_resource(ScreenPick(Vec2::new(x, y)));
-    }
-    if let Some([x0, y0, x1, y1]) = view.select {
-        app.insert_resource(ScreenSelect(Rect::new(x0, y0, x1, y1)));
-    }
-    if let Some((x, y)) = view.ping {
-        app.insert_resource(ScreenPing(Vec2::new(x as f32 + 0.5, y as f32 + 0.5)));
-    }
-    if let Some((name, origin)) = &view.ghost {
-        let kind = rules
-            .building_kind(name)
-            .expect("main checks --ghost against the rules");
-        app.insert_resource(ScreenGhost {
-            kind,
-            origin: *origin,
-            to: view.ghost_to,
-        });
-    }
-    let roster = Roster::new(&rules, &recipes);
-    // Before the models plugin, which otherwise loads the shipped recipes itself.
-    app.insert_resource(recipes);
-    let mut world = world;
-    let mut placed = Vec::new();
-    for (name, origin) in &view.place {
-        let kind = world
-            .rules()
-            .building_kind(name)
-            .expect("main checks --place against the rules");
-        let id = world
-            .spawn_building(scenario::LOCAL_PLAYER, kind, *origin)
-            .map_err(|error| format!("--place {name} at {origin:?}: {error:?}"))?;
-        placed.push(id);
-    }
-    for (name, player, (x, y)) in &view.spawn {
-        let kind = world
-            .rules()
-            .unit_kind(name)
-            .expect("main checks --spawn against the rules");
-        if !world.map().is_passable(*x, *y) {
-            return Err(format!("--spawn {name} at ({x}, {y}): not open ground"));
-        }
-        world.spawn_unit(
-            game_core::PlayerId(*player),
-            kind,
-            game_core::FxVec::tile_center(*x, *y),
-        );
-    }
-    if !view.orders.is_empty() {
-        let points = view
-            .orders
-            .iter()
-            .map(|&(x, y)| Vec2::new(x as f32 + 0.5, y as f32 + 0.5));
-        app.insert_resource(ScreenOrders(points.collect()));
-    }
-    if let Some(percent) = view.construct {
-        app.insert_resource(ScreenConstruct {
-            buildings: placed,
-            progress: f32::from(percent) / 100.0,
-        });
-    }
-    if let Some(names) = &view.produce {
-        let orders = scenario::produce_orders(&world, scenario::LOCAL_PLAYER, names)
-            .map_err(|error| format!("--produce: {error}"))?;
-        for order in &orders {
-            if let game_core::Command::Queue { producer, item, .. } = order
-                && let Some(b) = world.building(*producer)
-            {
-                info!("--produce: {item:?} at {producer:?}, origin {:?}", b.origin);
-            }
-        }
-        world.step(&orders);
-    }
-    if let Some((x, y)) = view.rally {
-        let player = scenario::LOCAL_PLAYER;
-        let rules = world.rules();
-        let producer = world
-            .buildings()
-            .iter()
-            .find(|b| b.owner == player && rules.is_producer(b.kind))
-            .map(|b| b.id)
-            .ok_or("--rally: player 0 has no producer")?;
-        world.step(&[game_core::Command::SetRally {
-            player,
-            producer,
-            rally: Some(game_core::FxVec::tile_center(x, y)),
-        }]);
-    }
-    let mut start_events = Vec::new();
-    let mut ais: Vec<_> = view
-        .ai
-        .iter()
-        .map(|&p| game_core::Ai::new(game_core::PlayerId(p), ai.clone()))
-        .collect();
-    for _ in 0..view.ticks.unwrap_or(0) {
-        let commands: Vec<_> = ais.iter_mut().flat_map(|a| a.think(&world)).collect();
-        world.step(&commands);
-        let tick = world.tick() - 1;
-        start_events.extend(world.events().iter().map(|e| (tick, e.clone())));
+    if let Some(staging) = &staging {
+        staging::stage(&mut app, staging, &mut world, ai)?;
     }
     app.add_plugins((
         SimPlugin,
@@ -183,16 +102,13 @@ pub fn build(
     .add_plugins((
         BuildingsPlugin,
         PlacementPlugin,
-        BuildPanelPlugin,
         HudPlugin,
         OrdersPlugin,
         GroupsPlugin,
-        crate::combat_view::CombatViewPlugin,
-        crate::wrecks::WrecksPlugin,
-    ))
-    .insert_resource(crate::wrecks::StartEvents(start_events))
-    .insert_resource(roster);
-    scene(&mut app, Sim::new(world, seed), view);
+        crate::view::combat::CombatViewPlugin,
+        crate::view::wrecks::WrecksPlugin,
+    ));
+    scene(&mut app, Sim::new(world, seed), recipes, view);
     Ok(app)
 }
 
@@ -227,7 +143,9 @@ pub fn base(app: &mut App, mode: Mode) -> View {
                 ..view
             }
         }
-        Mode::Screenshot { path, frames, view } => {
+        Mode::Screenshot {
+            path, frames, view, ..
+        } => {
             app.add_plugins((
                 DefaultPlugins
                     .set(display::headless_window_plugin())
@@ -251,9 +169,14 @@ pub fn base(app: &mut App, mode: Mode) -> View {
     view
 }
 
-/// What shows the map: the `sim`, terrain, camera, sun and light, picking and the fog.
-pub fn scene(app: &mut App, sim: Sim, view: View) {
+/// What shows the map: the `sim`, terrain, camera, sun and light, picking and the fog, and the
+/// models units and buildings are drawn with: the `recipes` and the [`Roster`] matching them to
+/// the sim's unit types.
+pub fn scene(app: &mut App, sim: Sim, recipes: ModelRecipes, view: View) {
+    let roster = Roster::new(sim.world().rules(), &recipes);
     app.insert_resource(sim)
+        .insert_resource(recipes)
+        .insert_resource(roster)
         .insert_resource(StartView(view))
         .insert_resource(ClearColor(SKY))
         .insert_resource(GlobalAmbientLight {
@@ -282,9 +205,10 @@ fn spawn_camera(
 ) {
     let map = sim.world().map();
     let map_size = Vec2::new(map.width() as f32, map.height() as f32);
-    let focus = start.0.center.map_or(map_size / 2.0, |(x, y)| {
-        Vec2::new(x as f32 + 0.5, y as f32 + 0.5)
-    });
+    let focus = start
+        .0
+        .centre
+        .map_or(map_size / 2.0, |(x, y)| sim::tile_centre(x, y));
     let distance = start.0.distance.unwrap_or(DEFAULT_DISTANCE);
     let yaw = start.0.yaw.unwrap_or(0.0).to_radians();
     let view = MapView::new(map_size, focus, distance, yaw);

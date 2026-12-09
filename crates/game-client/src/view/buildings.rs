@@ -27,14 +27,14 @@ use bevy::prelude::*;
 use game_core::{BuildingId, Target, World};
 
 use crate::fog::{self, Fog};
+use crate::models::Roster;
 use crate::models::{
     BuildingModel, ModelLibrary, PartName, TurretYaw, set_construction, spawn_building,
     spawn_wall_join,
 };
-use crate::scenario::Roster;
-use crate::sim::{self, Sim};
-use crate::terrain::STEP_HEIGHT;
-use crate::units::{facing_yaw, turn_towards};
+use crate::sim::{self, PiecesSeen, Sim};
+use crate::terrain::{self};
+use crate::view::units::{facing_yaw, turn_towards};
 
 /// How long the construction animation runs, in sim ticks (2.5 s at 1x).
 pub const CONSTRUCT_TICKS: u64 = 50;
@@ -76,7 +76,7 @@ pub struct Construction {
 /// Screenshot mode only (`--construct`): show these buildings under construction, held at
 /// `progress` (0 to 1).
 #[derive(Resource, Debug, Clone)]
-pub struct ScreenConstruct {
+pub struct ShotConstruct {
     pub buildings: Vec<BuildingId>,
     pub progress: f32,
 }
@@ -102,11 +102,8 @@ pub fn footprint_centre(origin: (i32, i32), size: (i32, i32)) -> Vec2 {
 /// flat (a placement rule), so that is their whole ground.
 pub fn footprint_placement(world: &World, origin: (i32, i32), size: (i32, i32)) -> Transform {
     let c = footprint_centre(origin, size);
-    Transform::from_xyz(c.x, sim::ground_steps(world, c.x, c.y) * STEP_HEIGHT, c.y)
+    Transform::from_xyz(c.x, terrain::ground_height(world, c), c.y)
 }
-
-/// What the drawn buildings were drawn for: the [`Sim::generation`] and [`Sim::pieces`].
-type ViewKey = (u32, u32);
 
 /// Keeps one model per building the local player knows of ([`fog::known_buildings`]: their
 /// own, and enemy buildings as last seen): spawns the new, despawns the forgotten.
@@ -114,10 +111,10 @@ fn sync_buildings(
     mut commands: Commands,
     sim: Res<Sim>,
     library: Option<Res<ModelLibrary>>,
-    screen: Option<Res<ScreenConstruct>>,
+    screen: Option<Res<ShotConstruct>>,
     fog: Option<Res<Fog>>,
     views: Query<(Entity, &BuildingView)>,
-    mut last: Local<(Option<ViewKey>, Option<BuildingId>)>,
+    mut last: Local<(PiecesSeen, Option<BuildingId>)>,
 ) {
     let Some(library) = library else {
         return;
@@ -125,8 +122,7 @@ fn sync_buildings(
     let world = sim.world();
     let (generation, newest) = &mut *last;
     // A new world, or buildings changed in the editor: all drawn again.
-    let key = (sim.generation(), sim.pieces());
-    let fresh = generation.replace(key) != Some(key);
+    let fresh = sim.pieces_replaced(generation);
     if fresh {
         *newest = None;
     }
@@ -318,7 +314,7 @@ mod tests {
     use game_core::{Command, Map, PlayerId, Terrain};
 
     use super::*;
-    use crate::models::{BuildingModel, ModelsPlugin, PartName, TeamColor};
+    use crate::models::{BuildingModel, ModelRecipes, ModelsPlugin, PartName, TeamColour};
     use crate::sim::{PendingCommands, SimEvents, step_world};
 
     #[test]
@@ -412,6 +408,7 @@ mod tests {
             .insert_resource(Sim::new(world, 0))
             .init_resource::<PendingCommands>()
             .init_resource::<SimEvents>()
+            .insert_resource(ModelRecipes::load_shipped().expect("shipped recipes"))
             .add_plugins((ModelsPlugin, BuildingsPlugin));
         app.update();
         app.update();
@@ -472,6 +469,7 @@ mod tests {
             .insert_resource(Sim::new(rock_world(), 0))
             .init_resource::<PendingCommands>()
             .init_resource::<SimEvents>()
+            .insert_resource(ModelRecipes::load_shipped().expect("shipped recipes"))
             .add_plugins((ModelsPlugin, BuildingsPlugin));
         app.update();
         let wall = app
@@ -550,6 +548,7 @@ mod tests {
             .insert_resource(Sim::new(rock_world(), 0))
             .init_resource::<PendingCommands>()
             .init_resource::<SimEvents>()
+            .insert_resource(ModelRecipes::load_shipped().expect("shipped recipes"))
             .add_plugins((ModelsPlugin, BuildingsPlugin));
         app.update();
         app.update();
@@ -560,8 +559,8 @@ mod tests {
             assert!(!rising);
             assert!(names.contains(&PartName::Body) && !names.contains(&PartName::Scaffold));
         }
-        assert_eq!(models[0].1.team, TeamColor::Blue);
-        assert_eq!(models[1].1.team, TeamColor::Red);
+        assert_eq!(models[0].1.team, TeamColour::Blue);
+        assert_eq!(models[1].1.team, TeamColour::Red);
         assert_eq!(models[0].2, Vec3::new(3.5, 0.0, 3.5));
 
         // A building placed during play appears; a new world replaces them all.

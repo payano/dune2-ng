@@ -13,13 +13,15 @@
 //! long barrel. The large roofs are in team colour. Unknown types get a plain block.
 //!
 //! An armed building has a fourth part, [`PartName::Turret`]: the gun housing and barrel,
-//! which turns to its aim like a tank's turret (see `buildings.rs`). It faces -Z at yaw 0. Fronts (doors, bays) face south, toward the default camera.
+//! which turns to its aim like a tank's turret (see [`buildings`](crate::view::buildings)). It faces -Z at yaw 0. Fronts (doors, bays) face south, toward the default camera.
 //! The origin is the ground point under the footprint's centre; one world unit is one tile,
 //! +X east, +Z south.
 
 use bevy::prelude::*;
 
 use super::kit::{MeshBuilder, Paint, Shading, at};
+use game_core::BuildingType;
+
 use super::{Blueprint, PartBlueprint, PartName};
 
 const CONCRETE: Paint = Paint::Fixed(Color::srgb(0.55, 0.54, 0.50));
@@ -39,13 +41,47 @@ const INSET: f32 = 0.22;
 /// The scaffold never reaches higher than this, even around a tall crane.
 const SCAFFOLD_MAX: f32 = 1.0;
 
-/// The blueprint of a building type named `name` with a `width` × `height` tile footprint.
-pub fn blueprint(name: &str, width: i32, height: i32) -> Blueprint {
+/// The hand-made designs building types are drawn with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Design {
+    Yard,
+    Refinery,
+    PowerPlant,
+    Factory,
+    GunTurret,
+    Wall,
+    /// A plain block: for a type with no design of its own.
+    Block,
+}
+
+impl Design {
+    /// The design for `ty`: by what the rules make it (a wall, a refinery, an armed building),
+    /// else by its name for the yard, power plant and factory, else [`Design::Block`].
+    pub fn of(ty: &BuildingType) -> Design {
+        if ty.wall {
+            Design::Wall
+        } else if ty.refinery {
+            Design::Refinery
+        } else if ty.weapon.is_some() {
+            Design::GunTurret
+        } else {
+            match ty.name.as_str() {
+                "construction_yard" => Design::Yard,
+                "power_plant" => Design::PowerPlant,
+                "factory" => Design::Factory,
+                _ => Design::Block,
+            }
+        }
+    }
+}
+
+/// The blueprint of `design` on a `width` × `height` tile footprint.
+pub fn blueprint(design: Design, width: i32, height: i32) -> Blueprint {
     #[expect(clippy::cast_precision_loss, reason = "footprints are a few tiles")]
     let (w, d) = (width as f32, height as f32);
     let mut base = MeshBuilder::new();
     // A wall stands on a footing no wider than its post, so a line reads as one wall.
-    let slab = if name == "wall" {
+    let slab = if design == Design::Wall {
         Vec2::splat(POST + 0.08)
     } else {
         Vec2::new(w - 0.04, d - 0.04)
@@ -59,14 +95,14 @@ pub fn blueprint(name: &str, width: i32, height: i32) -> Blueprint {
     );
     let mut body = MeshBuilder::new();
     let mut turret = None;
-    match name {
-        "construction_yard" => yard(&mut base, &mut body, w, d),
-        "refinery" => refinery(&mut base, &mut body, w, d),
-        "power_plant" => power_plant(&mut body, w, d),
-        "factory" => factory(&mut base, &mut body, w, d),
-        "gun_turret" => turret = Some(gun_turret(&mut body, w, d)),
-        "wall" => wall_post(&mut body),
-        _ => {
+    match design {
+        Design::Yard => yard(&mut base, &mut body, w, d),
+        Design::Refinery => refinery(&mut base, &mut body, w, d),
+        Design::PowerPlant => power_plant(&mut body, w, d),
+        Design::Factory => factory(&mut base, &mut body, w, d),
+        Design::GunTurret => turret = Some(gun_turret(&mut body, w, d)),
+        Design::Wall => wall_post(&mut body),
+        Design::Block => {
             block(&mut body, Vec3::ZERO, Vec2::new(w, d) - 2.0 * INSET, 0.6);
         }
     }
@@ -752,7 +788,7 @@ mod tests {
 
     #[test]
     fn a_wall_post_fits_its_tile_and_its_join_reaches_the_next_post() {
-        let bp = blueprint("wall", 1, 1);
+        let bp = blueprint(Design::Wall, 1, 1);
         let (lo, hi) = part(&bp, PartName::Body).bounds().unwrap();
         assert!(lo.x > -0.5 && hi.x < 0.5 && lo.z > -0.5 && hi.z < 0.5);
         assert!(!part(&bp, PartName::Body).team.is_empty());
@@ -767,13 +803,25 @@ mod tests {
         assert!(!join.team.is_empty());
     }
 
-    const TYPES: [(&str, i32, i32); 5] = [
-        ("construction_yard", 3, 3),
-        ("refinery", 3, 2),
-        ("power_plant", 2, 2),
-        ("factory", 3, 3),
-        ("unknown", 1, 4),
+    /// The designs that stay on their footprint (the gun turret's barrel reaches past it).
+    const TYPES: [(Design, i32, i32); 5] = [
+        (Design::Yard, 3, 3),
+        (Design::Refinery, 3, 2),
+        (Design::PowerPlant, 2, 2),
+        (Design::Factory, 3, 3),
+        (Design::Block, 1, 4),
     ];
+
+    #[test]
+    fn every_shipped_building_type_has_a_design_of_its_own() {
+        let rules = game_data::load_shipped_rules().expect("shipped data");
+        for ty in &rules.buildings {
+            let design = Design::of(ty);
+            assert_ne!(design, Design::Block, "{}", ty.name);
+            assert_eq!(design == Design::Wall, ty.wall, "{}", ty.name);
+            assert_eq!(design == Design::Refinery, ty.refinery, "{}", ty.name);
+        }
+    }
 
     fn part(bp: &Blueprint, name: PartName) -> &super::super::kit::PartMeshes {
         &bp.parts
@@ -785,8 +833,9 @@ mod tests {
 
     #[test]
     fn every_design_fits_its_footprint_and_has_team_colour() {
-        for (name, w, h) in TYPES {
-            let bp = blueprint(name, w, h);
+        for (design, w, h) in TYPES {
+            let name = format!("{design:?}");
+            let bp = blueprint(design, w, h);
             assert!(!part(&bp, PartName::Body).team.is_empty(), "{name}");
             #[expect(clippy::cast_precision_loss, reason = "small")]
             let half = Vec2::new(w as f32, h as f32) / 2.0;
@@ -811,8 +860,9 @@ mod tests {
 
     #[test]
     fn the_foundation_is_flat_and_the_scaffold_surrounds_the_body() {
-        for (name, w, h) in TYPES {
-            let bp = blueprint(name, w, h);
+        for (design, w, h) in TYPES {
+            let name = format!("{design:?}");
+            let bp = blueprint(design, w, h);
             let (_, base_hi) = part(&bp, PartName::Foundation).bounds().unwrap();
             assert!(base_hi.y < SLAB + 0.02, "{name} foundation {base_hi}");
             let (lo, hi) = part(&bp, PartName::Scaffold).bounds().unwrap();

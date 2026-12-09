@@ -41,9 +41,12 @@
 ┌───────────┴──────────────────────────────────────────────────────────┐
 │ game-data  serde types + loading/validation of RON/JSON files        │
 └──────────────────────────────────────────────────────────────────────┘
+  game-setup (no engine, deterministic): maps → starting world (bases,
+  units), map checks, blank maps; used by the client and the editor
 ```
 
-**Dependency direction:** `game-editor → game-client → game-net → game-core ← game-data`.
+**Dependency direction:** `game-editor → game-client → game-setup → game-data → game-core`, and
+`game-client → game-net → game-core`.
 `game-core` depends on nothing project-external except tiny pure crates (if any).
 
 ## The core contract
@@ -75,15 +78,25 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
 `sim_sync`, `selection`, `hud`, `effects`, `audio`, `debug`.
 
 ## Client modules today (`crates/game-client/src`)
-- `lib.rs`: the modules below, public, for the game program and `game-editor`. `blank.rs`: `new_map`, a
-  blank playable map (the editor's New, and tests).
+- `lib.rs`: the modules below; those the game program and `game-editor` use are public; the game's own
+  wiring is `pub(crate)` inside `app/`. Folders group by concern: `app/` (the app per mode, with computer
+  players, debug tools, display, data reload, restart and screenshot staging), `args/`, `input/` (selection,
+  orders, formation, groups, placement, game speed), `view/` (units, buildings, wrecks, combat effects), `hud/`,
+  `camera/`, `picking/`, `terrain/`, `models/`, `fog/`.
 - `main.rs`: parses arguments and loads the data files (`game_data::load_shipped_rules`, exit 65 if they fail)
   before Bevy starts, builds the app, maps `AppExit` to the process exit code.
-- `args.rs`: CLI (`--windowed`, `--screenshot <path> [--frames <n>] [--pick <x,y>] [--select <x0,y0,x1,y1>] [--ghost <name,x,y>] [--produce <name,...>] [--rally <x,y>] [--ticks <n>] [--place <name,x,y>]... [--spawn <name,player,x,y>]... [--construct <pct>] [--order <x,y>]...`, `--no-fog`, `--no-ai`, `--zoom <distance>`,
-  `--center <x,y>`, `--yaw <deg>`, `--bench`, `--terrain-lod <n>`, `--help`); exit 64 on bad usage. `--zoom`/`--center`/`--yaw` set the camera's starting distance
-  (tiles), focus tile and heading.
-- `app.rs`: builds the Bevy app per mode (play: winit window; screenshot: no window, `WinitPlugin` disabled,
-  schedule runner); builds the starting world (`scenario::start`), inserts the `Sim`, spawns terrain, camera and
+- `args/`: the game's CLI, parsed into a `Command::Run { mode, game }`. `Mode` (play, `--bench`,
+  `--screenshot <path> [--frames <n>]`) carries a `View` (`--zoom`, `--center`, `--yaw`, `--terrain-lod`,
+  `--debug-panel`), the one part both programs share; `Game` holds the game's own options (`--map`, `--seed`,
+  `--no-fog`, `--no-ai`); `Staging` holds the twelve screenshot-only flags (`--pick`, `--select`, `--ghost`,
+  `--ticks`, `--ai`, `--produce`, `--rally`, `--ping`, `--place`, `--spawn`, `--construct`, `--order`) and only
+  `Mode::Screenshot` has one (`args/staging.rs`: the flags, their values and which needs which). Also
+  `--save-map`, `--help`; exit 64 on bad usage. The value parsers (`args/values.rs`) are public for the editor's
+  own parser (`game-editor/src/args.rs`).
+- `app/staging.rs`: applies a screenshot's `Staging` to the starting world and the app (`stage`), checking every
+  name and tile against the rules and the map; a `StagingError` names the flag and keeps its cause.
+- `app/mod.rs`: builds the Bevy app per mode (play: winit window; screenshot: no window, `WinitPlugin` disabled,
+  schedule runner); takes the starting world `main` built (`game_setup::start` or `start_on_map`) and logs its notes, inserts the `Sim`, spawns terrain, camera and
   a basic sun; R (new map) in play mode only.
 - `sim.rs`: `Sim` resource holding the `game-core` `World` (read-only to everyone else) with its seed and a
   generation counter (`Sim::replace` starts over with a fresh world; views rebuild when the generation changes),
@@ -92,56 +105,36 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   terrain watches as it watches ticks. `ground_steps` asks
   the sim for the ground height under a float point; `to_fx_vec`/`to_vec2` convert map points (input-side float →
   fixed, fixed → float for rendering).
-- `scenario.rs`: the starting setup until missions exist: map and simulation from one seed; two players, each
-  with a construction yard on its own half of the map, at least 6 tiles from the centre line (rock sites are
-  scored by the drive to ore on the player's side of the centre line plus one sand step of cost per tile from
-  the site nearest a point 10 tiles west or east of the centre), a refinery beside it (the allowed site closest
-  to that ore by drive),
-  1000 credits (`World::set_credits`) and six units (tanks, harvesters) on the open tiles around the yard that
-  can drive to the refinery (`World::spawn_building`, `World::spawn_unit` before the first step). The best 24
-  yard sites are tried on a copy of the world; a trial counts if the refinery fits and every base still touches
-  the walkable region richest in ore (buildings can wall in a ramp or a neck). Of those, the kept one has room
-  for one of each building the yard makes (`room`), then gives every base ore of its own (each player's
-  nearest ore field by path nearer its refinery than any enemy's, `without_own_ore`), then the most room (up to
-  a proper base: 4 of each, walls aside, each with a free tile around it, where the AI's `find_site` puts them),
-  then the best score. Until a trial has both room for one of each and ore of its own, the search goes on (up to
-  240 sites, guided by `OwnOreGuess`); if a player still lacks ore of its own, setup starts over with that player
-  placed last. A base still short of room for a proper base gets rock grown around its yard (`pave_cramped_bases`:
-  flat sand and dunes at least 3 tiles from ore become rock in a circle widened until it fits, at most 16 tiles)
-  and the setup runs again on that map (up to 3 rounds); about a third of starts are paved. Setup takes about
-  0.6 to 2 s. `LOCAL_PLAYER` is player 0. The `Roster` resource maps unit kinds to models (by name) and players to team
-  colours. R (`new_map_on_key`) replaces the world with the next seed of a fixed SplitMix64 sequence.
-  `--seed` picks the first seed (`START_SEED`, 0, by default). On a map file (`--map`, `start_on_map`) none of
-  the site search runs: every yard is centred on its start, then each refinery placed beside it toward its own
-  ore (ore nearer its start than any other start), then credits and units; a yard or refinery that does not fit
-  is an error naming the player and start. `start_map` is what `--save-map` writes: the map a seed sets up on
-  (paved, without buildings) with each yard's centre as the start, so the same bases come back when it is played.
-- `units.rs`: `UnitsPlugin` (M1-12): one model per sim unit (`UnitView { id, yaw }` on the model root), spawned,
+- `app/scenario.rs`: the client's side of the starting setup (`game-setup`): `log_notes` logs what a setup noted
+  (warnings for what a player went without); R (`restart_on_key`, `restart_on_new_map`) replaces the world with
+  the next seed. `LOCAL_PLAYER` (player 0) lives in `sim.rs`; the `Roster` resource (`models/roster.rs`) maps unit
+  kinds to models (by name) and players to team colours.
+- `view/units.rs`: `UnitsPlugin` (M1-12): one model per sim unit (`UnitView { id, yaw }` on the model root), spawned,
   placed and despawned by unit id each frame. Drawn at `lerp(prev_pos, pos, Time<Fixed>::overstep_fraction)`, so
   motion is linear in time at any refresh rate (one tick behind the sim); height from the sim's ground, tilted with
   its slope; heading derived from the last tick's movement and eased in game time. Pure helpers (`interpolate`,
   `facing_yaw`, `turn_towards`, `ground_normal`) are tested, including a fixed-timestep run at several refresh rates.
-- `selection.rs`: `SelectionPlugin` (M1-13): `Selection` (unit ids, client-side) from left click
+- `input/selection.rs`: `SelectionPlugin` (M1-13): `Selection` (unit ids, client-side) from left click
   (`Picker::pick`) and drag box (`Picker::box_select`), Shift toggles/adds, Alt is left to the camera;
   `move_orders` turns the selection into one move order per unit to its `formation` slot (a grid centred on
   the target with rows across the direction of travel, blocked slots moved to the nearest open grid points;
   queued orders lay it out from the end of each unit's route).
-- `orders.rs`: `OrdersPlugin` (M2-12, M3-02): right click → `smart_orders` by what is under the cursor (enemy unit
+- `input/orders.rs`: `OrdersPlugin` (M2-12, M3-02): right click → `smart_orders` by what is under the cursor (enemy unit
   or building: armed units `Order::Attack`, the rest move there; own refinery: harvesters `Order::Unload`; ore:
   harvesters `Order::Harvest`, each on its own ore tile near the click; else move), units the order does not fit
   move instead; Shift queues. F arms an attack-move (`AttackMoveMode`, in `PlacementInput` so its left click
   does not select; `attack_move_orders`: formation slots, unarmed units move along); H gives `guard_orders`.
   Waypoint markers (`route`: unit, current order's point, queued orders' points) drawn with an `OrderGizmos` gizmo
   group over everything, for selected units with a queue or all selected while Shift is held; a fading marker on
-  each click in the order's colour. `ScreenOrders` (`--order`) right-clicks tiles in screenshot mode.
-- `wrecks.rs`: `WrecksPlugin` (M3-03): explosions from the sim's destruction events (`SimEvents`, filled
+  each click in the order's colour. `ShotOrders` (`--order`) right-clicks tiles in screenshot mode.
+- `view/wrecks.rs`: `WrecksPlugin` (M3-03): explosions from the sim's destruction events (`SimEvents`, filled
   after each tick in `FixedUpdate`, emptied in `First`): fireballs, rising smoke and a short point light,
   a chain of them over a building's footprint; every look is a function of game-time age. One charred model
   per sim wreck (`models::spawn_wreck` keeps the unit's last heading and turret angle, taken from its
   `UnitView` when the event arrives; `models::spawn_ruin` is a building's slab and stump), smouldering for
   its first seconds and sinking into the ground in its last. `StartEvents` carries the events of
   `--ticks` into screenshot mode.
-- `ai.rs`: `AiPlugin` (M3-05): `AiPlayers` (one `game_core::Ai` per player but the local one, from `ai.ron`; play
+- `app/ai.rs`: `AiPlugin` (M3-05): `AiPlayers` (one `game_core::Ai` per player but the local one, from `ai.ron`; play
   mode only, not with `--no-ai`) think in `FixedUpdate` before `step_world` and append to `PendingCommands`;
   R gives fresh AIs. Tests play whole games headless: the AI destroys a passive player's base on several seeds.
 - `fog/`: `FogPlugin` (M3-04): the local player's fog of war. A two-channel texture (`FOG_TEXTURE`, one texel
@@ -151,15 +144,15 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   soft edges (bilinear plus a 4-tap blur). Enemy units out of sight are hidden (so not pickable); buildings
   shown are the player's own and the remembered enemy ones (`known_buildings`); shells, flashes, explosions,
   wrecks, smoke, health bars and the minimap only show what is in sight. F2 or `--no-fog` turns it off.
-- `combat_view.rs`: `CombatViewPlugin` (M3-01): a glowing ball with a streak per sim projectile (interpolated
+- `view/combat.rs`: `CombatViewPlugin` (M3-01): a glowing ball with a streak per sim projectile (interpolated
   like units, at muzzle height), a fading fire puff where each vanished projectile was heading, and health
   bars (gizmos over everything, along the screen's horizontal) over damaged units and buildings and selected
   units. Turrets turn toward each unit's `aim` in `units.rs` (`UnitView::turret`).
-- `groups.rs`: `GroupsPlugin` (M2-12): ten control groups (`ControlGroups`, client-side unit ids): Ctrl+number
+- `input/groups.rs`: `GroupsPlugin` (M2-12): ten control groups (`ControlGroups`, client-side unit ids): Ctrl+number
   saves, Shift+number adds, number selects, a second press within 0.35 s moves the camera to the group.
   Rings on the ground under selected units (separate entities, so they do not count toward picking bounds) and a
-  UI drag rectangle. `ScreenSelect` (`--select`, screenshot mode) applies a fixed box. Pure logic tested.
-- `buildings.rs`: `BuildingsPlugin` (M2-05): one model per sim building (`BuildingView { id }`), standing on the
+  UI drag rectangle. `ShotSelect` (`--select`, screenshot mode) applies a fixed box. Pure logic tested.
+- `view/buildings.rs`: `BuildingsPlugin` (M2-05): one model per sim building (`BuildingView { id }`), standing on the
   ground at the footprint's centre in its owner's colour; spawned and despawned by building id. Construction
   (M2-11, view only: the sim building is complete when placed): a building first seen in a running world gets
   `Construction { start }` and goes up over `CONSTRUCT_TICKS` sim ticks (scaffold, then the body rises), so it
@@ -167,15 +160,15 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   (M3-16) get a `TurretYaw` on their root; `aim_building_turrets` turns it toward the sim building's `aim` (seen
   from `combat::muzzle`) at `TURRET_RATE`, while the local player sees the building. Walls (M3-17) are posts
   shown standing at once; `join_walls` gives each the `PartName::Join` stretches to known walls of its owner
-  east and south (`WallJoins`), updated as walls come and go. `ScreenConstruct`
+  east and south (`WallJoins`), updated as walls come and go. `ShotConstruct`
   (`--place` + `--construct`) holds placed buildings at a fixed progress for screenshots.
-- `placement.rs`: `PlacementPlugin` (M2-05): placing a building production made ready. The panel sets
+- `input/placement.rs`: `PlacementPlugin` (M2-05): placing a building production made ready. The panel sets
   `Placement`; a ghost box over the footprint under the cursor is green or red by `World::can_place`, left click
   issues `Command::PlaceBuilding`, right click or Esc stops placing (the building stays ready). Walls (M3-17):
   press and drag lays a straight line (`WallDrag`, `wall_line`), a ghost per tile judged as the sim will
   (`wall_ghosts`: earlier segments count as base, credits run out), and the release sends one `PlaceBuilding`
   per green segment; the mode stays on. Runs in `PlacementInput` before selection and Esc-quits and consumes the
-  buttons it uses. `ScreenGhost` (`--ghost`, `--ghost wall,X,Y,X2,Y2` for a line) for screenshots.
+  buttons it uses. `ShotGhost` (`--ghost`, `--ghost wall,X,Y,X2,Y2` for a line) for screenshots.
 - `hud/`: `HudPlugin` (M2-09), the heads-up interface. `top_bar.rs`: credits, a power meter (use against
   supply: green, amber past 80%, red and "LOW POWER: production N%" when short), game speed and game time.
   `minimap.rs`: bottom left, drawn on the CPU into an image (terrain shaded by height, rebuilt with the ore
@@ -188,24 +181,28 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   decided for the local player (defeat shows at once, even while others fight on), with the game time and
   buttons for a new map (as R), keep watching (hides it until the next map) and quit; the game runs on
   behind it. Every panel is a `HudBlock`; `HudHover` says the cursor is over one. Panel input runs in
-  `HudInput`/`HudPanels` (after picking, before placement and selection); then `consume_clicks` clears the
+  `HudInputSet`/`HudPanelsSet` (after picking, before placement and selection); then `consume_clicks` clears the
   mouse presses while over the interface, and the camera ignores the wheel there. Shared colours in `style.rs`.
-- `build_panel.rs`: `BuildPanelPlugin` (M2-07), the HUD's build and production panel, bottom right: one
+- `hud/build_panel.rs`: `BuildPanelPlugin` (M2-07), the HUD's build and production panel, bottom right: one
   section per producer (rebuilt when the producers change) with a button per item: name, cost, queued
   count, progress (text and bar), "no credits", "low power", READY; an idle building shows its power. Left
   click queues (`Command::Queue`) or, on a ready building, starts placing; right click cancels
   (`Command::Cancel`); Rally, then a ground click, sets the rally point (`Command::SetRally`, right click on
   Rally clears it); flags mark rally points. Hover comes from Bevy's UI picking (`Hovered`). `--produce`
-  and `--rally` set up production for screenshots (`scenario::produce_orders`).
-- `speed.rs`: `SpeedPlugin` (M1-14): P pauses, −/+ (and keypad) step through 0.5×–8× by scaling Bevy's virtual
+  and `--rally` set up production for screenshots (`game_setup::produce_orders`).
+- `input/speed.rs`: `SpeedPlugin` (M1-14): P pauses, −/+ (and keypad) step through 0.5×–8× by scaling Bevy's virtual
   time, which feeds the fixed-timestep accumulator: more or fewer ticks per real second, same tick contents. The
   camera and the frame-time overlay use real time, so they keep working while paused.
-- `display.rs`: window plugin per mode (borderless fullscreen or 1600×900 logical), F11 / Alt+Enter toggle, Esc.
+- `app/display.rs`: window plugin per mode (borderless fullscreen or 1600×900 logical), F11 / Alt+Enter toggle, Esc.
 - `camera/`: RTS camera. `rig.rs` is pure maths (glam only, unit tested): a `Rig` holds a target `Pose` (focus,
   distance, yaw) set by input or, later, a script (`set_target`, `snap`), and a current pose easing toward it
   (frame-rate independent); pitch follows distance; zoom keeps the point under the cursor; clamped to the map;
-  the focus follows an area-averaged, eased terrain height. `mod.rs` holds the Bevy side: `MapView` component,
-  `spawn`, `control` (input → target) and `apply` (ease, sample terrain via `sim::ground_steps`, write `Transform`).
+  the focus follows an area-averaged, eased terrain height. `ray.rs` is pure maths too: `Eye` (screen point ↔
+  ray) and `Ground` (ray vs the sim height field: clip to the map box, march, bisect; `ground(world)`), so the
+  camera's wheel zoom anchors on the terrain under the cursor without depending on picking. `mod.rs` holds the
+  Bevy side: `MapView` component, `spawn`, `control` (input → target) and `apply` (ease, sample terrain via
+  `terrain::ground_height`, write `Transform`). The wheel over the HUD never reaches `control`:
+  `hud::consume_wheel` zeroes it first.
 - `models/`: `ModelsPlugin`, low-poly models. `kit.rs` builds meshes from primitives (flat or soft normals, linear
   vertex colours, a faction-colour slot as a separate mesh; any affine placement via `Frame`, so mirrors are exact).
   `recipe.rs` (X-01) loads the unit models from `assets/data/models.ron` (client-only data, plain floats; the file
@@ -215,17 +212,18 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   defaults out, so the designer saves the file with `ron_edit::patch` (X-19). Replacing the `ModelRecipes`
   resource builds the library again (in `LibrarySet`, before units are drawn: the test fight's models). `ModelRecipes` checks the file at
   load (unknown colours, pieces or mounts, bad sizes, unknown fields) and builds a `Blueprint` per recipe;
-  `ModelKind` is a recipe's index. `structures.rs` the building models, still in code (parts `Foundation`, `Body`,
+  `ModelKind` is a recipe's index; `roster.rs` the `Roster` (unit type → model, player → `TeamColour`).
+  `structures.rs` the building models, still in code, one `Design` per type picked by its rules flags (wall,
+  refinery, weapon) or name (parts `Foundation`, `Body`,
   `Scaffold`, and `Turret` for the gun turret, which goes on last while it is built; `spawn_building`,
   `construction_pose`, `set_construction`). `mod.rs` turns blueprints into a `ModelLibrary` of shared meshes and
   per-faction materials; `spawn_model` (`spawn_model_with` for extras) builds the entity hierarchy, extras as extra
   meshes under their part; `aim_turrets` applies `TurretYaw`. A glTF loader can later fill the same blueprints.
-- `picking/`: `PickingPlugin`. `ray.rs` is pure maths (glam only, tested): `Eye` (screen point ↔ ray), `Ground` (ray
-  vs the sim height field: clip to the map box, march, bisect), unit boxes, `nearest_unit`, `box_select`. `mod.rs`:
+- `picking/`: `PickingPlugin`. `bounds.rs` is pure maths (glam only, tested): unit boxes (`Bounds`),
+  `nearest_unit`, `box_select`; rays and the ground come from `camera`. `mod.rs`:
   `Picker` system param (`pick`, `box_select`), the `Pointer` resource updated each frame after `camera::apply` (in
   `PickingSet`, which input systems run after), an
-  F4 debug marker, and `ScreenPick` (`--pick`, screenshot mode) that marks and logs a pick. The camera's wheel zoom
-  uses `picking::ground` and `Eye` to anchor on the terrain under the cursor.
+  F4 debug marker, and `ShotPick` (`--pick`, screenshot mode) that marks and logs a pick.
 - `terrain/`: `TerrainPlugin`. `surface.rs` computes heights and blend weights on a grid of 4 vertices per tile
   side (0.9 units per plateau level): vertices touching a walkable tile lie exactly on the sim's ground; the rest
   (cliff tiles) take the Gaussian-blurred ground pushed through a terrace curve, and mountain interiors get noise
@@ -243,47 +241,84 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   where a tile is under 16 px on screen. Each tick the plugin diffs the map layers against what it meshed and rebuilds only
   the chunks a change reaches (all levels); a new world (`Sim::generation`) despawns everything and meshes it from
   scratch. `TerrainStats` (triangles drawn) feeds the F3 overlay.
-- `perf.rs`: the debug overlay (F3; M1-15): FPS and frame times, tick, game speed, seed, checksum, selection count,
+- `app/debug/perf.rs`: the debug overlay (F3; M1-15): FPS and frame times, tick, game speed, seed, checksum, selection count,
   terrain and ore triangles, window size and the `diag.rs` toggles.
-- `diag.rs`: debug keys F5–F10 that switch shadows, ore crystals, SMAA, the terrain level, soft shadow filtering
+- `app/debug/diag.rs`: debug keys F5–F10 that switch shadows, ore crystals, SMAA, the terrain level, soft shadow filtering
   and the terrain shader's fine detail while the game runs,
   shown in the F3 overlay with the window's pixel size, to measure what costs frame time.
-- `debug_panel.rs`: `DebugPanelPlugin` (M4-01) adds egui (`bevy_egui`, attached to the main camera, also the
+- `app/debug/panel.rs`: `DebugPanelPlugin` (M4-01) adds egui (`bevy_egui`, attached to the main camera, also the
   offscreen one, so screenshots show it) and the F1 debug panel (`--debug-panel` starts it open): the `diag.rs`
   settings, including those only `--bench` reached before, the fog, the terrain level and the sim's tick, speed,
   seed and checksum. bevy_egui's input absorbing is on: while egui wants the pointer or keyboard, Bevy's button
   state and input messages are cleared for the frame, so game input systems need no egui checks. Play and
   screenshot modes add it (not `--bench`); the editor's panels (M4-06 on) are further egui windows.
-- `reload.rs`: `ReloadPlugin` (M4-02, play mode only): hot reload of `units.ron`, `buildings.ron`,
+- `app/reload.rs`: `ReloadPlugin` (M4-02, play mode only): hot reload of `units.ron`, `buildings.ron`,
   `weapons.ron` and `ai.ron`. Polls the files' modification times twice a second (no file-watcher crate); on a
   change loads the rules again and, if they differ and pass `Rules::check_change`, sends them as
   `Command::SetRules` (first command of the next tick); `ai.ron` goes to every `AiPlayers` AI
   (`Ai::set_config`). A small egui notice under the top bar says what was reloaded, or why a file was not
   (parse error, or a change a running game cannot take). `models.ron` is not reloaded. Single-player only for
   now: in multiplayer the AI config would have to reach every peer too.
-- `scenario/check.rs` (M4-10): the map checks, on the start setup's own code: `build_start_bases` (shared with
-  `start_on_map`) builds every start's yard and refinery, then per start `room` against `full_room`, own ore
-  (`field_drives`, `without_own_ore`), and whether it stands on the main ground (the largest `Pathfinder`
-  region; every other region is reported closed). `MapCheck::plays` says whether a game can start on the map.
-- `bench.rs`: `--bench` runs the game in a window with vsync off, steps through the same settings on its own, records frame times and per-pass GPU times (Bevy's `RenderDiagnosticsPlugin`, timestamp
+- `app/debug/bench.rs`: `--bench` runs the game in a window with vsync off, steps through the same settings on its own, records frame times and per-pass GPU times (Bevy's `RenderDiagnosticsPlugin`, timestamp
   queries), prints one table and exits.
-- `noise.rs`: float value noise and fBm (optionally tileable) for client visuals only.
+- `terrain/noise.rs`: float value noise and fBm (optionally tileable) for client visuals only.
 - `screenshot.rs`: renders into an offscreen 1600×900 image, waits until the render world has no pipelines
   compiling, then `--frames` more frames, captures with Bevy's `Screenshot`, writes an opaque PNG and exits
   (code 1 with a message on failure or after a 300 s timeout). Works without a display server.
+
+## Starting setup (`crates/game-setup`)
+Engine-free: depends on `game-core` and `game-data` only, and follows `game-core`'s determinism rules (no floats,
+no randomness but the seeds given, no hash-map iteration), since every machine of a game builds its starting
+world here. Entry points take `&Rules`, return `Started { world, notes }` and typed errors (`StartError`,
+`ProduceError`), and do not log: `Note`s say what is worth telling (a paved base, a reordered setup, a player
+without a yard site) and the program logs them.
+- `lib.rs`: the starting setup until missions exist: map and simulation from one seed; two players, each
+  with a construction yard on its own half of the map, at least 6 tiles from the centre line (rock sites are
+  scored by the drive to ore on the player's side of the centre line plus one sand step of cost per tile from
+  the site nearest a point 10 tiles west or east of the centre), a refinery beside it (the allowed site closest
+  to that ore by drive),
+  1000 credits (`World::set_credits`) and six units (tanks, harvesters) on the open tiles around the yard that
+  can drive to the refinery (`World::spawn_building`, `World::spawn_unit` before the first step). The best 24
+  yard sites are tried on a copy of the world; a trial counts if the refinery fits and every base still touches
+  the walkable region richest in ore (buildings can wall in a ramp or a neck). Of those, the kept one has room
+  for one of each building the yard makes (`room`), then gives every base ore of its own (each player's
+  nearest ore field by path nearer its refinery than any enemy's, `without_own_ore`), then the most room (up to
+  a proper base: 4 of each, walls aside, each with a free tile around it, where the AI's `find_site` puts them),
+  then the best score. Until a trial has both room for one of each and ore of its own, the search goes on (up to
+  240 sites, guided by `OwnOreGuess`); if a player still lacks ore of its own, setup starts over with that player
+  placed last. A base still short of room for a proper base gets rock grown around its yard (`pave_cramped_bases`:
+  flat sand and dunes at least 3 tiles from ore become rock in a circle widened until it fits, at most 16 tiles)
+  and the setup runs again on that map (up to 3 rounds); about a third of starts are paved. Setup takes about
+  0.6 to 2 s.
+  R moves on to the next seed of a fixed SplitMix64 sequence (`next_seed`).
+  `--seed` picks the first seed (`START_SEED`, 0, by default). On a map file (`--map`, `start_on_map`) none of
+  the site search runs: every yard is centred on its start, then each refinery placed beside it toward its own
+  ore (ore nearer its start than any other start), then credits and units; a yard or refinery that does not fit
+  is an error naming the player and start. `start_map` is what `--save-map` writes: the map a seed sets up on
+  (paved, without buildings) with each yard's centre as the start, so the same bases come back when it is played.
+- `siting.rs`: the generated-map base search above (`set_up_players`, `place_base` with its `Rank`,
+  `pave_cramped_bases`, `room`, the ore measures).
+- `bases.rs`: `build_start_bases`, the bases on a map file's starts (`start_on_map`, `editor_world`, the checks).
+- `pieces.rs`: `check_placed_unit` / `check_placed_building` (whether a piece a map places can be) and placing it.
+- `blank.rs`: `new_map`, a blank playable map (the editor's New, and tests).
+- `check.rs` (M4-10): the map checks, on the start setup's own code: `build_start_bases` (shared with
+  `start_on_map`) builds every start's yard and refinery, then per start `room` against `full_room`, own ore
+  (`field_drives`, `without_own_ore`), and whether it stands on the main ground (the largest `Pathfinder`
+  region; every other region is reported closed). `MapCheck::plays` says whether a game can start on the map.
 
 ## Editor program (`crates/game-editor`)
 The game and the editor are two programs (split 2026-12-09). `game-client` is a library (`src/lib.rs`: every
 module above) plus the game program (`src/main.rs`); `game-editor` is a program on top of that library holding
 the map editor and, from X-17, the unit designer, so the game carries no editor code. `game-editor`'s
-arguments are parsed by the client's `args::parse` as `--editor` followed by them (`args::editor_usage` is its
-help); the game refuses `--editor`. `cargo build --release` builds both into `target/release`.
-- `main.rs`: loads the rules, then `run_editor` (map file or generated map, model recipes) and `build_editor`.
+arguments are its own (`args.rs`: a map file, `--seed`, `--windowed`, `--screenshot`/`--frames`, `--zoom`,
+`--center`, `--pick`, `--designer`, `--fight`), parsed with the client's value parsers into the client's `Mode`
+and `View`. `cargo build --release` builds both into `target/release`.
+- `main.rs`: loads the rules and model recipes, then `run_editor` (map file or generated map) and `build_editor`.
 - `editor/`: the map editor (M4-06), `game-editor [file]` (or the map generated from `--seed`); `build_editor`
   (in `main.rs`) builds it in play or screenshot mode with the shared `base` (window, debug tools, egui) and `scene` (sim,
   terrain, camera, sun, picking, fog) but none of the game's plugins. `edit.rs` (no Bevy, tested): `Doc`, the
   `MapData` being edited, changed only by `Op`s turned into invertible `Change`s (undo/redo, strokes as one step,
-  dirty since save); `new_map` (from the client's `blank.rs`); `check` (would the file load). `mod.rs`: `Editor` resource, egui side panel,
+  dirty since save); `new_map` (`game_setup::blank`); `check` (would the file load). `mod.rs`: `Editor` resource, egui side panel,
   keys and buttons queue `Action`s that `perform` runs; `show_doc` puts an unstepped `World` on the edited map
   into the `Sim` (`Sim::show_edit` bumps `Sim::revision`, so the terrain re-meshes only changed chunks; a new
   size goes through `Sim::replace` and gets a new camera); start rings drawn with gizmos. Play this map saves to
@@ -309,7 +344,7 @@ help); the game refuses `--editor`. `cargo build --release` builds both into `ta
   rock, mountain, dune and ore shares, seed with Next). Two stages, because the terrain alone takes
   milliseconds (12 ms at 128 tiles) and the start setup seconds (2 s at 128, 3.5 s at 256; up to a minute at
   512, hence the cap): while a slider is dragged `Action::Preview` makes the terrain without starts, letting
-  go (or a click, Generate) `Action::Generate` makes the full map (`scenario::start_map_with`). One job at a
+  go (or a click, Generate) `Action::Generate` makes the full map (`game_setup::start_map_with`). One job at a
   time on the `AsyncComputeTaskPool`; a newer job replaces a waiting one and a running full setup. Every map
   of one drag joins one `Doc` stroke, where repeated `Op::Replace`s merge into one step (first map to last).
   Any other action or a paint stroke cancels the generator; the checks wait while it is busy.
@@ -317,7 +352,7 @@ help); the game refuses `--editor`. `cargo build --release` builds both into `ta
   centred on the cursor or a unit on the tile where it fits, `piece_fits` on the game's own placement rules; a drag
   that begins on a placed piece moves it; a right click removes it; `Op::Buildings`, `Op::Units`, and
   `Op::RemoveStart` takes a start's pieces with it and renumbers the later players). The editor's world is
-  `scenario::editor_world`: a yard on every start and every placed piece that fits, drawn by the game's
+  `game_setup::editor_world`: a yard on every start and every placed piece that fits, drawn by the game's
   `BuildingsPlugin` and `UnitsPlugin` (added to the editor app with the `Roster`); `Sim::show_edit` bumps
   `Sim::pieces` when the buildings or units differ, and those views draw everything again then (an edited world
   numbers them afresh). The checks report each placed piece the game would refuse as a problem of its player's
@@ -609,8 +644,8 @@ writes version 3. Version 3 (M4-11) adds `buildings` and `units` placed before t
 files); the loader checks the player has a start and the tile is on the map, the game the rest. Version 2 files
 load with none. Version 1 files (corner heights as base-36 digits) still load: `Relief::recover` gives levels
 (a tile's highest corner ÷ 4) and ramps (the generator's exact wedge), and the file is refused (`NotLevels`) if
-they do not give the stored corners back. `scenario::start_map` (`--save-map`; `start_map_with` for the editor's generator) carries the
-generator's own levels and ramps. The client builds the world from a loaded map (`scenario::start_on_map`): a
+they do not give the stored corners back. `game_setup::start_map` (`--save-map`; `start_map_with` for the editor's generator) carries the
+generator's own levels and ramps. The client builds the world from a loaded map (`game_setup::start_on_map`): a
 yard centred on each played start, then the placed buildings of played players, then a refinery for each player
 not given one; then the placed units of a player, or the starting group if it was given none. A placed piece of
 an unknown type or that does not fit stops the game with the reason (`PieceProblem`); pieces of starts not played
@@ -647,7 +682,7 @@ before.
 | Game UI (heads-up interface, menus) | Bevy UI | Minimal modern RTS interface |
 | Audio | **kira** (via bevy_kira_audio or directly) | Music crossfades, sound-effect mixing, 3D-positioned sounds |
 | Data formats | **serde** + **RON** (JSON where tools need it) | Units, buildings, maps, missions, campaign |
-| Hot reload | Polled modification times (`reload.rs`); **notify** if assets need it later | Data changes apply without restart |
+| Hot reload | Polled modification times (`app/reload.rs`); **notify** if assets need it later | Data changes apply without restart |
 | Mission scripting (if needed) | **Rhai** (`no_float`) | Deterministic embedded scripting |
 | Networking (later) | **quinn** (QUIC/UDP) or **matchbox** (WebRTC) | Lockstep command exchange |
 | Map editing | In-game editor (egui) + procedural generator | Tiled import optional |

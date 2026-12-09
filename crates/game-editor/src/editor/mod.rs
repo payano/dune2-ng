@@ -37,11 +37,10 @@ use crate::designer::{EditorView, view_bar};
 use edit::{Doc, NEW_MAX_SIDE, NEW_MIN_SIDE, Op};
 use game_client::camera::MapView;
 use game_client::hud::HudHover;
-use game_client::models::TeamColor;
+use game_client::models::TeamColour;
 use game_client::picking::PickingSet;
-use game_client::scenario;
-use game_client::sim::{self, Sim};
-use game_client::terrain::STEP_HEIGHT;
+use game_client::sim::Sim;
+use game_client::terrain::{self};
 use tools::{Brush, MAX_RADIUS, ORE_RANGE, TOOL_KEYS, TOOLS};
 
 /// Where the editor offers map files and names new ones: `assets/maps`, beside the data files.
@@ -158,7 +157,7 @@ impl Editor {
             stroke: None,
             checks,
             placer: None,
-            generator: generator::Generator::new(scenario::default_params(start.seed)),
+            generator: generator::Generator::new(game_setup::default_params(start.seed)),
         }
     }
 
@@ -174,9 +173,9 @@ impl Editor {
 
     /// A world on the edited map, as the views show it: never stepped, with a construction
     /// yard on every start and the buildings and units the map places
-    /// ([`scenario::editor_world`]).
+    /// ([`game_setup::editor_world`]).
     pub fn world(&self) -> World {
-        scenario::editor_world(self.data(), self.seed, &self.rules)
+        game_setup::editor_world(self.data(), self.seed, &self.rules)
     }
 
     /// The [`Sim`] was given another world: show the map's again when the map editor or
@@ -227,6 +226,8 @@ impl Plugin for EditorPlugin {
                 Update,
                 (
                     keys.run_if(map_view),
+                    // The wheel over the panel scrolls the panel, not the map.
+                    game_client::hud::consume_wheel.before(game_client::camera::control),
                     perform,
                     show_doc.before(game_client::camera::apply).run_if(
                         |view: Option<Res<EditorView>>| {
@@ -403,7 +404,7 @@ fn save(data: &MapData, path: &Path) -> Result<(), String> {
 fn play(editor: &Editor) -> Result<Child, String> {
     let data = editor.data();
     edit::check(data).map_err(|error| format!("cannot play: {error}"))?;
-    scenario::start_on_map(data, editor.seed, editor.rules.clone())
+    game_setup::start_on_map(data, editor.seed, &editor.rules)
         .map_err(|error| format!("cannot play: {error}"))?;
     let path = std::env::temp_dir().join(format!("map-editor-play-{}.ron", std::process::id()));
     game_data::save_map(&path, data).map_err(|error| format!("cannot play: {error}"))?;
@@ -480,9 +481,9 @@ fn show_doc(mut editor: ResMut<Editor>, mut sim: ResMut<Sim>, mut camera: Single
 fn draw_starts(editor: Res<Editor>, sim: Res<Sim>, mut gizmos: Gizmos) {
     let world = sim.world();
     for (player, &(x, y)) in editor.data().starts.iter().enumerate() {
-        let color = TeamColor::ALL[player % TeamColor::ALL.len()].color();
+        let color = TeamColour::ALL[player % TeamColour::ALL.len()].colour();
         let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
-        let ground = sim::ground_steps(world, cx, cy) * STEP_HEIGHT;
+        let ground = terrain::ground_height(world, Vec2::new(cx, cy));
         let at = Vec3::new(cx, ground + 0.05, cy);
         let flat = Isometry3d::new(at, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2));
         gizmos.circle(flat, 1.5, color).resolution(32);
@@ -689,8 +690,8 @@ fn place_ui(ui: &mut egui::Ui, brush: &mut Brush, rules: &Rules, starts: usize) 
             ui.weak("no starts yet");
         }
         for player in 0..u8::try_from(starts).unwrap_or(u8::MAX) {
-            let [r, g, b, _] = TeamColor::ALL[usize::from(player) % TeamColor::ALL.len()]
-                .color()
+            let [r, g, b, _] = TeamColour::ALL[usize::from(player) % TeamColour::ALL.len()]
+                .colour()
                 .to_srgba()
                 .to_u8_array();
             let text = egui::RichText::new(format!("Player {}", player + 1))
@@ -876,11 +877,10 @@ pub(crate) mod tests {
         // And they parse as a game on that map.
         let parsed = game_client::args::parse(args.iter().map(std::ffi::OsString::from));
         match parsed {
-            Ok(game_client::args::Command::Run(mode)) => {
-                let view = mode.view();
-                assert_eq!(view.map.as_deref(), Some(Path::new("/tmp/m.ron")));
-                assert_eq!(view.seed, Some(9));
-                assert!(!view.editor);
+            Ok(game_client::args::Command::Run { mode, game }) => {
+                assert!(matches!(mode, game_client::args::Mode::Play { .. }));
+                assert_eq!(game.map.as_deref(), Some(Path::new("/tmp/m.ron")));
+                assert_eq!(game.seed, Some(9));
             }
             other => panic!("{other:?}"),
         }
@@ -996,7 +996,7 @@ pub(crate) mod tests {
         click(&mut ed, Tool::Start, (49, 17));
         assert_eq!(ed.data().starts, [(14, 46), (49, 17)], "{:?}", ed.status);
 
-        let found = scenario::check::check(ed.data(), ed.seed, &ed.rules);
+        let found = game_setup::check::check(ed.data(), ed.seed, &ed.rules);
         assert!(found.clean(), "{found:#?}");
         // It saves, opens again unchanged, and a game starts on it.
         let path = scratch("from_scratch.ron");
@@ -1005,7 +1005,9 @@ pub(crate) mod tests {
         assert!(!ed.status.error, "{:?}", ed.status);
         let loaded = game_data::load_map(&path).expect("loads");
         assert_eq!(&loaded, ed.data());
-        let world = scenario::start_on_map(&loaded, ed.seed, ed.rules.clone()).expect("plays");
+        let world = game_setup::start_on_map(&loaded, ed.seed, &ed.rules)
+            .expect("plays")
+            .world;
         assert_eq!(world.buildings().len(), 4);
     }
 
@@ -1042,7 +1044,7 @@ pub(crate) mod tests {
         place(&mut ed, 1, building("gun_turret"), (43, 43));
         assert_eq!(ed.data().buildings.len(), 4);
 
-        let found = scenario::check::check(ed.data(), ed.seed, &ed.rules);
+        let found = game_setup::check::check(ed.data(), ed.seed, &ed.rules);
         assert!(found.plays(), "{found:#?}");
         let path = scratch("pre_placed.ron");
         ed.file = path.display().to_string();
@@ -1052,12 +1054,14 @@ pub(crate) mod tests {
         assert_eq!(&loaded, ed.data());
         assert_eq!(loaded.units[1], Placed::new(0, "tank", (23, 17)));
 
-        let world = scenario::start_on_map(&loaded, ed.seed, ed.rules.clone()).expect("plays");
+        let world = game_setup::start_on_map(&loaded, ed.seed, &ed.rules)
+            .expect("plays")
+            .world;
         let owned = |p: u8| world.buildings().iter().filter(|b| b.owner.0 == p).count();
         // Player 1: yard and its 3 placed; player 2: yard, turret and its own refinery.
         assert_eq!((owned(0), owned(1)), (4, 3));
         let units = |p: u8| world.units().iter().filter(|u| u.owner.0 == p).count();
-        assert_eq!((units(0), units(1)), (2, scenario::GROUP.len()));
+        assert_eq!((units(0), units(1)), (2, game_setup::GROUP.len()));
         // And the game runs on it.
         let mut world = world;
         for _ in 0..40 {
@@ -1075,11 +1079,11 @@ pub(crate) mod tests {
             terrain: game_core::Terrain::Dunes,
         });
         sim.show_edit(ed.world());
-        assert_eq!((sim.revision(), sim.pieces()), (1, 0));
+        assert_eq!((sim.revision(), sim.pieces_revision()), (1, 0));
         ed.doc
             .apply(Op::Units(vec![Placed::new(0, "tank", (22, 17))]));
         sim.show_edit(ed.world());
-        assert_eq!((sim.revision(), sim.pieces()), (2, 1));
+        assert_eq!((sim.revision(), sim.pieces_revision()), (2, 1));
         assert_eq!(sim.world().units().len(), 1);
     }
 }

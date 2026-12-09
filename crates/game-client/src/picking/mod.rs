@@ -1,14 +1,14 @@
 //! 3D picking: mouse ray → terrain point and → unit, screen-space box select (M1-25).
 //!
-//! The maths lives in [`ray`] (pure and tested). This module holds the Bevy side:
+//! The maths lives in `ray` (pure and tested). This module holds the Bevy side:
 //! - [`Picker`], a system parameter that turns a cursor position into a ray, a terrain hit and
 //!   a hovered unit, and selects the units inside a screen rectangle ([`Picker::box_select`]).
 //! - [`Pointer`], the cursor's picks, updated every frame after the camera has moved.
-//! - A debug marker on the pick (F4), and [`ScreenPick`]: a fixed screen point to pick in
+//! - A debug marker on the pick (F4), and [`ShotPick`]: a fixed screen point to pick in
 //!   screenshot mode (`--pick`), where there is no cursor; the pick is logged and marked.
 //!
 //! # What the terrain hit is
-//! Rays meet the *simulation's* ground ([`crate::sim::ground_steps`]: bilinear over each
+//! Rays meet the *simulation's* ground ([`crate::terrain::ground_height`]: bilinear over each
 //! tile's corners), which is what commands act on. The drawn ground matches it exactly on
 //! walkable tiles; on cliff tiles the drawn face is reshaped (`terrain/surface.rs`: rounded
 //! outlines, terraced faces, mountain peaks), so a ray at a drawn cliff face or peak lands on
@@ -21,21 +21,20 @@
 //! ([`Aabb`]) of all the meshes under it, in the model's own space, so they follow whatever
 //! the model is built from (today [`crate::models`]' kit, later glTF) and turn with it.
 
-mod ray;
+mod bounds;
 
 use bevy::camera::primitives::Aabb;
 use bevy::ecs::system::SystemParam;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use game_core::World;
 
-pub use ray::{Bounds, Eye, Ground, TerrainHit};
+pub use crate::camera::TerrainHit;
+pub use bounds::Bounds;
 
-use crate::camera::{self, Lens, MapView};
+use crate::camera::{self, Eye, Lens, MapView, ground};
 use crate::models::Model;
-use crate::sim::{self, Sim};
-use crate::terrain::STEP_HEIGHT;
+use crate::sim::Sim;
 
 /// Toggles the debug marker on the pick.
 const MARKER_KEY: KeyCode = KeyCode::F4;
@@ -67,18 +66,6 @@ impl Plugin for PickingPlugin {
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PickingSet;
 
-/// The ground the simulation stands on, for [`Ground::hit`]: heights in world units.
-pub fn ground(world: &World) -> Ground<impl Fn(Vec2) -> f32 + '_> {
-    let map = world.map();
-    let layer = map.height_layer();
-    let step = |h: Option<&u8>| f32::from(h.copied().unwrap_or(0)) * STEP_HEIGHT;
-    Ground {
-        size: Vec2::new(map.width() as f32, map.height() as f32),
-        heights: (step(layer.iter().min()), step(layer.iter().max())),
-        height: move |p: Vec2| sim::ground_steps(world, p.x, p.y) * STEP_HEIGHT,
-    }
-}
-
 /// A unit under a ray.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct UnitHit {
@@ -96,7 +83,7 @@ pub struct Pick {
     pub unit: Option<UnitHit>,
 }
 
-/// What lies under the cursor this frame (or under [`ScreenPick`] in screenshot mode).
+/// What lies under the cursor this frame (or under [`ShotPick`] in screenshot mode).
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Default)]
 pub struct Pointer {
     /// The cursor in the camera's viewport, logical pixels from the top left; `None` when it
@@ -108,7 +95,7 @@ pub struct Pointer {
 /// A screen point (pixels from the top left) to pick instead of the cursor: `--pick` in
 /// screenshot mode. Its pick is marked in the image and logged.
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
-pub struct ScreenPick(pub Vec2);
+pub struct ShotPick(pub Vec2);
 
 /// Picking from the map camera: rays through screen points, what they hit, and box select.
 #[derive(SystemParam)]
@@ -130,13 +117,7 @@ impl Picker<'_, '_> {
     pub fn eye(&self) -> Option<(Eye, Vec2)> {
         let (camera, transform, projection) = self.camera.single().ok()?;
         let viewport = camera.logical_viewport_size()?;
-        let lens = match projection {
-            Projection::Perspective(p) => Lens {
-                fov: p.fov,
-                aspect: p.aspect_ratio,
-            },
-            _ => return None,
-        };
+        let lens = Lens::of(projection)?;
         Some((
             Eye {
                 transform: *transform,
@@ -154,10 +135,11 @@ impl Picker<'_, '_> {
         let ray = eye.ray(camera::to_ndc(cursor, viewport));
         let terrain = ground(self.sim.world()).hit(ray);
         let limit = terrain.map_or(f32::INFINITY, |hit| hit.distance);
-        let unit = ray::nearest_unit(ray, self.unit_bounds(), limit).map(|(entity, t)| UnitHit {
-            entity,
-            point: ray.at(t),
-        });
+        let unit =
+            bounds::nearest_unit(ray, self.unit_bounds(), limit).map(|(entity, t)| UnitHit {
+                entity,
+                point: ray.at(t),
+            });
         Pick { terrain, unit }
     }
 
@@ -170,7 +152,7 @@ impl Picker<'_, '_> {
         let centres = self
             .unit_bounds()
             .map(|(entity, bounds)| (entity, bounds.centre()));
-        ray::box_select(&eye, viewport, a, b, centres)
+        bounds::box_select(&eye, viewport, a, b, centres)
     }
 
     /// Every unit with its bounds; units whose meshes have no bounds yet, and hidden ones
@@ -216,7 +198,7 @@ impl Picker<'_, '_> {
 
 fn update_pointer(
     window: Option<Single<&Window, With<PrimaryWindow>>>,
-    screen_pick: Option<Res<ScreenPick>>,
+    screen_pick: Option<Res<ShotPick>>,
     picker: Picker,
     mut pointer: ResMut<Pointer>,
 ) {
@@ -239,7 +221,7 @@ fn spawn_marker(
     mut commands: Commands,
     meshes: Option<ResMut<Assets<Mesh>>>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
-    screen_pick: Option<Res<ScreenPick>>,
+    screen_pick: Option<Res<ShotPick>>,
 ) {
     let (Some(mut meshes), Some(mut materials)) = (meshes, materials) else {
         return;
@@ -322,9 +304,9 @@ fn place_marker(
     }
 }
 
-/// Logs what [`ScreenPick`] hits whenever that changes (in screenshot mode, once).
+/// Logs what [`ShotPick`] hits whenever that changes (in screenshot mode, once).
 fn log_pick(
-    screen_pick: Option<Res<ScreenPick>>,
+    screen_pick: Option<Res<ShotPick>>,
     pointer: Res<Pointer>,
     models: Query<&Model>,
     mut last: Local<Option<Pick>>,
@@ -352,43 +334,4 @@ fn log_pick(
         },
     );
     info!("pick at pixel {}: {terrain}; {unit}", at.0);
-}
-
-#[cfg(test)]
-mod tests {
-    use game_core::Map;
-
-    use super::*;
-    use ray::Ray;
-
-    #[test]
-    fn rays_hit_the_simulation_ground_at_a_cliff() {
-        // Low ground in the west, a plateau one level up from corner x = 8: tile 7 is the
-        // cliff, tile 8 the first one on top.
-        let mut map = Map::new(16, 16);
-        for cy in 0..=16 {
-            for cx in 8..=16 {
-                map.set_corner_height(cx, cy, Map::STEPS_PER_LEVEL);
-            }
-        }
-        let world = World::new(game_core::Rules::default(), map, 1);
-        let g = ground(&world);
-        let top = f32::from(Map::STEPS_PER_LEVEL) * STEP_HEIGHT;
-        assert_eq!(g.heights, (0.0, top));
-        let eye = Vec3::new(2.0, 6.0, 12.5);
-        let at = |target: Vec3| g.hit(Ray::new(eye, target - eye)).unwrap();
-        // Aimed at the top just past the edge: on top.
-        let hit = at(Vec3::new(8.2, top, 4.5));
-        assert_eq!(hit.tile, IVec2::new(8, 4), "{hit:?}");
-        assert!((hit.point.y - top).abs() < 1e-3);
-        // Aimed at the foot: the low tile in front.
-        let hit = at(Vec3::new(6.5, 0.0, 4.5));
-        assert_eq!(hit.tile, IVec2::new(6, 4), "{hit:?}");
-        // From above the plateau looking west, over the edge: down at the foot.
-        let eye = Vec3::new(14.0, 6.0, 4.5);
-        let hit = g
-            .hit(Ray::new(eye, Vec3::new(5.5, 0.0, 4.5) - eye))
-            .unwrap();
-        assert_eq!(hit.tile, IVec2::new(5, 4), "{hit:?}");
-    }
 }

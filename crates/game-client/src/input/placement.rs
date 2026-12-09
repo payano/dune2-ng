@@ -1,8 +1,9 @@
 //! Building placement (M2-05): placing a building that production has made ready.
 //!
-//! - A left click on a ready building in the production panel (`build_panel.rs`) starts
-//!   placing it ([`Placement`]); the mode ends by itself when that building is no longer
-//!   ready (cancelled from the panel).
+//! - A left click on a ready building in the production panel
+//!   ([`build_panel`](crate::hud::build_panel)) starts placing it ([`CursorMode::Place`]); the
+//!   mode ends by itself when that building is no longer ready (cancelled from the panel, or
+//!   placed by an earlier click).
 //! - While placing, a translucent box over the footprint (the *ghost*) follows the tile under
 //!   the cursor: green if [`World::can_place`] allows the local player to build there, red if
 //!   not ([`Preview`] holds the verdict).
@@ -22,12 +23,12 @@
 //! for the next line until right click or Esc.
 //!
 //! # Input priority
-//! Placement runs before selection and before Esc-quits ([`PlacementInput`]), and *consumes*
+//! Placement runs before selection and before Esc-quits ([`CursorInputSet`]), and *consumes*
 //! the buttons it uses (`clear_just_pressed`): a click that places does not also select, a
 //! right click that cancels does not also order a move, and Esc that cancels does not quit.
-//! Selection is switched off while placing ([`is_placing`]).
+//! Selection is switched off while placing ([`cursor_free`](super::cursor_free)).
 //!
-//! Screenshot mode can show a fixed ghost with `--ghost NAME,X,Y` ([`ScreenGhost`]), or a
+//! Screenshot mode can show a fixed ghost with `--ghost NAME,X,Y` ([`ShotGhost`]), or a
 //! line of walls with `--ghost wall,X,Y,X2,Y2`.
 
 use std::fmt;
@@ -36,11 +37,12 @@ use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use game_core::{BuildingKind, Command, PlaceError, World};
 
-use crate::buildings::footprint_placement;
+use super::{CursorInputSet, CursorMode};
 use crate::picking::{PickingSet, Pointer};
-use crate::scenario::LOCAL_PLAYER;
+use crate::sim::LOCAL_PLAYER;
 use crate::sim::{PendingCommands, Sim};
 use crate::terrain::STEP_HEIGHT;
+use crate::view::buildings::footprint_placement;
 
 /// Ghost colours: allowed and not allowed.
 const GHOST_OK: Color = Color::srgba(0.25, 1.0, 0.35, 0.45);
@@ -52,31 +54,23 @@ pub struct PlacementPlugin;
 
 impl Plugin for PlacementPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Placement>()
+        app.init_resource::<CursorMode>()
             .init_resource::<Preview>()
             .init_resource::<WallDrag>()
             .add_systems(Startup, spawn_ghost)
             .add_systems(
                 Update,
                 (
-                    place.run_if(not(resource_exists::<ScreenGhost>)),
-                    preview_on_screen.run_if(resource_exists::<ScreenGhost>),
+                    place.run_if(not(resource_exists::<ShotGhost>)),
+                    preview_on_screen.run_if(resource_exists::<ShotGhost>),
                     draw_ghost,
                 )
                     .chain()
-                    .in_set(PlacementInput)
+                    .in_set(CursorInputSet)
                     .after(PickingSet),
             );
     }
 }
-
-/// Placement input; selection and Esc-quits run after it.
-#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
-pub struct PlacementInput;
-
-/// The building type being placed, if any.
-#[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Placement(pub Option<BuildingKind>);
 
 /// The ghosts this frame: what, where, and the rules' verdict; one, or a line of walls.
 /// Empty when not placing or the cursor is off the map.
@@ -112,7 +106,7 @@ impl fmt::Display for Refusal {
 /// Screenshot mode: a ghost of `kind` at `origin`, every frame; for a wall, the line
 /// dragged from there `to` this tile, if given.
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ScreenGhost {
+pub struct ShotGhost {
     pub kind: BuildingKind,
     pub origin: (i32, i32),
     pub to: Option<(i32, i32)>,
@@ -122,11 +116,6 @@ pub struct ScreenGhost {
 /// the cursor now.
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct WallDrag(pub Option<((i32, i32), (i32, i32))>);
-
-/// Run condition: a building is being placed.
-pub fn is_placing(placement: Option<Res<Placement>>) -> bool {
-    placement.is_some_and(|p| p.0.is_some())
-}
 
 /// Whether the local player can place `kind` now: a ready one waits in a queue, or, for a
 /// wall, they own a building that makes it.
@@ -220,7 +209,8 @@ pub fn ghost(world: &World, kind: BuildingKind, origin: (i32, i32)) -> Ghost {
 }
 
 /// Follows the cursor, places on left click (walls: on releasing a drag), cancels on right
-/// click or Esc (see the module docs for how the buttons are consumed).
+/// click or Esc (see the module docs for how the buttons are consumed). Ends placing when the
+/// building can no longer be placed ([`can_start`]).
 #[expect(
     clippy::too_many_arguments,
     reason = "a Bevy system: one parameter per resource it reads"
@@ -230,25 +220,34 @@ fn place(
     mut buttons: ResMut<ButtonInput<MouseButton>>,
     pointer: Res<Pointer>,
     sim: Res<Sim>,
-    mut placement: ResMut<Placement>,
+    mut mode: ResMut<CursorMode>,
     mut preview: ResMut<Preview>,
     mut drag: ResMut<WallDrag>,
     mut pending: ResMut<PendingCommands>,
 ) {
-    let Some(kind) = placement.0 else {
+    let Some(kind) = mode.placing() else {
         preview.set_if_neq(Preview(Vec::new()));
         drag.set_if_neq(WallDrag(None));
         return;
     };
-    // A new world (R) keeps the rules, so the kind stays valid; guard anyway.
-    let Some(ty) = sim.world().rules().building(kind) else {
-        placement.0 = None;
+    let mut stop = |mode: &mut CursorMode| {
+        *mode = CursorMode::Select;
+        preview.set_if_neq(Preview(Vec::new()));
+        drag.set_if_neq(WallDrag(None));
+    };
+    // No longer ready: cancelled from the panel, or placed by an earlier click. (A new world,
+    // R, keeps the rules, so the kind stays valid; guard anyway.)
+    let world = sim.world();
+    let Some(ty) = world
+        .rules()
+        .building(kind)
+        .filter(|_| can_start(world, kind))
+    else {
+        stop(&mut mode);
         return;
     };
     if keys.clear_just_pressed(KeyCode::Escape) || buttons.clear_just_pressed(MouseButton::Right) {
-        placement.0 = None;
-        preview.set_if_neq(Preview(Vec::new()));
-        drag.set_if_neq(WallDrag(None));
+        stop(&mut mode);
         info!("placement cancelled");
         return;
     }
@@ -308,7 +307,7 @@ fn place(
                 kind,
                 origin: ghost.origin,
             });
-            placement.0 = None;
+            *mode = CursorMode::Select;
             preview.set_if_neq(Preview(Vec::new()));
         }
         Err(error) => info!("cannot build at {:?}: {error}", ghost.origin),
@@ -316,7 +315,7 @@ fn place(
 }
 
 fn preview_on_screen(
-    screen: Res<ScreenGhost>,
+    screen: Res<ShotGhost>,
     sim: Res<Sim>,
     mut preview: ResMut<Preview>,
     mut logged: Local<bool>,
@@ -508,9 +507,25 @@ mod tests {
         });
     }
 
-    /// What a click on a ready building in the panel does.
+    /// What a click on a ready building (or a wall) in the panel does. Produces `kind` at the
+    /// yard first if it is not ready yet (in a fresh world, with credits to pay for it).
     fn start_placing(app: &mut App, kind: BuildingKind) {
-        app.world_mut().resource_mut::<Placement>().0 = Some(kind);
+        let sim = app.world().resource::<Sim>();
+        if !can_start(sim.world(), kind) {
+            let mut world = sim.world().clone();
+            world.set_credits(LOCAL_PLAYER, 100_000);
+            let yard = world.buildings()[0].id;
+            world.step(&[Command::Queue {
+                player: LOCAL_PLAYER,
+                producer: yard,
+                item: game_core::Item::Building(kind),
+            }]);
+            while !can_start(&world, kind) {
+                world.step(&[]);
+            }
+            app.insert_resource(Sim::new(world, 0));
+        }
+        *app.world_mut().resource_mut::<CursorMode>() = CursorMode::Place(kind);
     }
 
     fn click(app: &mut App, button: MouseButton) {
@@ -536,7 +551,7 @@ mod tests {
         assert_eq!(preview.verdict, Err(Refusal::Rule(PlaceError::TooFar)));
         click(&mut app, MouseButton::Left);
         assert!(app.world().resource::<PendingCommands>().0.is_empty());
-        assert!(app.world().resource::<Placement>().0.is_some());
+        assert!(app.world().resource::<CursorMode>().placing().is_some());
 
         // Next to it: green; the click becomes a command and is consumed.
         aim(&mut app, 7.0, 3.5);
@@ -549,7 +564,27 @@ mod tests {
                 origin: (6, 3),
             }]
         );
-        assert_eq!(app.world().resource::<Placement>().0, None);
+        assert_eq!(app.world().resource::<CursorMode>().placing(), None);
+        assert!(app.world().resource::<Preview>().0.is_empty());
+    }
+
+    #[test]
+    fn placing_ends_when_the_building_is_no_longer_ready() {
+        let mut app = app();
+        let plant = BuildingKind(2);
+        start_placing(&mut app, plant);
+        app.update();
+        assert_eq!(app.world().resource::<CursorMode>().placing(), Some(plant));
+        // Cancelled from the panel: nothing is ready to place any more.
+        let mut sim = app.world_mut().resource_mut::<Sim>();
+        let yard = sim.world().buildings()[0].id;
+        sim.step(&[Command::Cancel {
+            player: LOCAL_PLAYER,
+            producer: yard,
+            item: game_core::Item::Building(plant),
+        }]);
+        app.update();
+        assert_eq!(*app.world().resource::<CursorMode>(), CursorMode::Select);
         assert!(app.world().resource::<Preview>().0.is_empty());
     }
 
@@ -619,7 +654,7 @@ mod tests {
             .collect();
         assert_eq!(sent, expected);
         // Still placing walls, ready for the next line.
-        assert_eq!(app.world().resource::<Placement>().0, Some(wall));
+        assert_eq!(app.world().resource::<CursorMode>().placing(), Some(wall));
         assert_eq!(app.world().resource::<WallDrag>().0, None);
     }
 
@@ -664,7 +699,7 @@ mod tests {
         let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
         keys.press(KeyCode::Escape);
         app.update();
-        assert_eq!(app.world().resource::<Placement>().0, None);
+        assert_eq!(app.world().resource::<CursorMode>().placing(), None);
         let keys = app.world().resource::<ButtonInput<KeyCode>>();
         assert!(
             !keys.just_pressed(KeyCode::Escape),
@@ -675,7 +710,7 @@ mod tests {
         let mut buttons = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
         buttons.press(MouseButton::Right);
         app.update();
-        assert_eq!(app.world().resource::<Placement>().0, None);
+        assert_eq!(app.world().resource::<CursorMode>().placing(), None);
         let buttons = app.world().resource::<ButtonInput<MouseButton>>();
         assert!(
             !buttons.just_pressed(MouseButton::Right),

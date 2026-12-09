@@ -4,8 +4,9 @@
 use bevy::prelude::*;
 use game_core::{Ai, AiConfig, PlayerId};
 
-use crate::scenario::{LOCAL_PLAYER, PLAYERS};
-use crate::sim::{PendingCommands, Sim, step_world};
+use game_setup::PLAYERS;
+
+use crate::sim::{LOCAL_PLAYER, PendingCommands, Sim, step_world};
 
 /// The computer players, in player order.
 #[derive(Resource, Default)]
@@ -54,7 +55,6 @@ fn think(sim: Res<Sim>, mut ais: ResMut<AiPlayers>, mut pending: ResMut<PendingC
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scenario;
     use game_core::{Command, Outcome, World};
 
     fn shipped() -> (game_core::Rules, AiConfig) {
@@ -109,7 +109,7 @@ mod tests {
         let (rules, config) = shipped();
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, crate::sim::SimPlugin, AiPlugin))
-            .insert_resource(Sim::new(scenario::start(0, rules), 0))
+            .insert_resource(Sim::new(game_setup::start(0, &rules).world, 0))
             .insert_resource(AiPlayers::for_opponents(&config));
         assert_eq!(app.world().resource::<AiPlayers>().0.len(), 1);
         // Player 1 thinks on ticks 9, 19, …: its first decision queues a building.
@@ -143,7 +143,7 @@ mod tests {
     /// Every player played by the AI on the shipped data, from the starting setup of `seed`,
     /// for [`SOAK_TICKS`] ticks (on past an outcome: a finished game keeps stepping).
     fn soak(seed: u64, rules: &game_core::Rules, config: &AiConfig) -> SoakRun {
-        let mut world = scenario::start(seed, rules.clone());
+        let mut world = game_setup::start(seed, rules).world;
         let mut ais: Vec<Ai> = (0..PLAYERS)
             .map(|p| Ai::new(PlayerId(p), config.clone()))
             .collect();
@@ -250,7 +250,7 @@ mod tests {
         let patience = TEN_MINUTES / 10;
         let mut stalls = Vec::new();
         for seed in 0..=5 {
-            let mut world = scenario::start(seed, rules.clone());
+            let mut world = game_setup::start(seed, &rules).world;
             let mut ais: Vec<Ai> = (0..PLAYERS)
                 .map(|p| Ai::new(PlayerId(p), config.clone()))
                 .collect();
@@ -293,7 +293,7 @@ mod tests {
             // M3-15 checked here that seed 3's player 0, which used to start with no ore of its
             // own, finishes its build order. Since M3-18 its base stands near the centre, 23
             // tiles from the enemy's, and it loses the opening tank fight; that every player
-            // starts with ore of its own is `scenario`'s `every_players_nearest_ore_is_its_own`.
+            // starts with ore of its own is `game_setup`'s `every_players_nearest_ore_is_its_own`.
         }
         assert!(stalls.is_empty(), "AIs stalled:\n{}", stalls.join("\n"));
     }
@@ -306,10 +306,10 @@ mod tests {
         let (rules, config) = shipped();
         for seed in [
             0,
-            scenario::next_seed(0),
-            scenario::next_seed(scenario::next_seed(0)),
+            game_setup::next_seed(0),
+            game_setup::next_seed(game_setup::next_seed(0)),
         ] {
-            let mut world = scenario::start(seed, rules.clone());
+            let mut world = game_setup::start(seed, &rules).world;
             let mut ais = [Ai::new(PlayerId(1), config.clone())];
             // Thirty minutes: on the third seed the passive base stands in a far corner, and
             // its tanks below a plateau rim are found last (won after about 23 minutes).

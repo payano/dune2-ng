@@ -16,7 +16,7 @@ use bevy::render::diagnostic::RenderDiagnosticsPlugin;
 use bevy::render::renderer::RenderAdapterInfo;
 use bevy::window::PrimaryWindow;
 
-use crate::diag::Toggles;
+use crate::app::debug::diag::Toggles;
 use crate::terrain::{ForceLevel, LEVELS, TerrainStats};
 
 /// Seconds before the first step, for the terrain to mesh and the shaders to compile.
@@ -132,7 +132,7 @@ struct Bench {
     results: Vec<(Step, StepResult)>,
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "a Bevy system's parameters")]
 fn run(
     time: Res<Time<Real>>,
     mut bench: ResMut<Bench>,

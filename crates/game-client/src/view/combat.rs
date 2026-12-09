@@ -1,11 +1,11 @@
 //! Draws combat (M3-01): shells in flight, a flash where each lands, and health bars.
 //!
 //! - **Shells**: one small glowing ball per sim projectile, placed between ticks like units
-//!   ([`crate::units::interpolate`]) at muzzle height over the ground, with a short streak
+//!   ([`crate::view::units::interpolate`]) at muzzle height over the ground, with a short streak
 //!   behind it.
 //! - **Impacts**: when a projectile is gone from the sim (it hit, or its target was destroyed
 //!   first), a puff of fire bursts where it was heading: it swells quickly, turns from white
-//!   hot to dark orange and fades out over [`FLASH_SECONDS`] of game time.
+//!   hot to dark orange and fades out over `FLASH_SECONDS` of game time.
 //! - **Health bars**: over every damaged unit and building and every selected unit: a dark
 //!   back and a fill (green, amber below half, red below a quarter), lying along the
 //!   screen's horizontal so they read from any view angle. Drawn as gizmos over everything.
@@ -14,7 +14,7 @@
 //!   speed ([`slowed_guns`]). Only the owner sees it.
 //!
 //! All of it only where the local player sees it (see `fog/mod.rs`). Explosions on
-//! destruction and wrecks are in `wrecks.rs` (M3-03); sounds come later.
+//! destruction and wrecks are in [`wrecks`](crate::view::wrecks) (M3-03); sounds come later.
 
 use std::collections::BTreeMap;
 
@@ -23,11 +23,12 @@ use game_core::{Building, PlayerId, ProjectileId, Target, World};
 
 use crate::camera::MapView;
 use crate::fog::{self, Fog};
-use crate::scenario::LOCAL_PLAYER;
-use crate::selection::Selection;
+use crate::input::selection::Selection;
+use crate::sim::LOCAL_PLAYER;
 use crate::sim::{self, Sim};
-use crate::terrain::STEP_HEIGHT;
-use crate::units::interpolate;
+use crate::terrain::{self};
+use crate::view::buildings::footprint_centre;
+use crate::view::units::interpolate;
 
 /// How high over the ground shells fly, in world units (about a turret's height).
 const MUZZLE: f32 = 0.42;
@@ -77,7 +78,7 @@ impl Plugin for CombatViewPlugin {
                     draw_health_bars,
                     draw_slowed_guns,
                 )
-                    .after(crate::units::UnitsSet)
+                    .after(crate::view::units::UnitsSet)
                     .after(crate::camera::apply),
             );
     }
@@ -144,11 +145,7 @@ struct Flash {
 
 /// A map point at `lift` world units over the sim's ground.
 fn over_ground(world: &World, p: Vec2, lift: f32) -> Vec3 {
-    Vec3::new(
-        p.x,
-        sim::ground_steps(world, p.x, p.y) * STEP_HEIGHT + lift,
-        p.y,
-    )
+    Vec3::new(p.x, terrain::ground_height(world, p) + lift, p.y)
 }
 
 /// The radius and colour of an impact flash `age` seconds old: it swells fast and slows,
@@ -186,8 +183,7 @@ fn sync_shells(
     };
     let world = sim.world();
     let (generation, heading) = &mut *last;
-    let fresh = *generation != Some(sim.generation());
-    *generation = Some(sim.generation());
+    let fresh = sim.world_replaced(generation);
     if fresh {
         heading.clear();
     }
@@ -305,7 +301,7 @@ fn animate_flashes(
 }
 
 /// The fill colour of a health bar `fraction` full.
-pub fn bar_color(fraction: f32) -> Color {
+pub fn bar_colour(fraction: f32) -> Color {
     if fraction < 0.25 {
         Color::srgb(0.95, 0.2, 0.15)
     } else if fraction < 0.5 {
@@ -346,7 +342,7 @@ fn draw_health_bars(
         let (a, b) = (centre - right * half, centre + right * half);
         back.line(a, b, Color::srgba(0.05, 0.05, 0.05, 0.85));
         if f > 0.0 {
-            fill.line(a, a.lerp(b, f), bar_color(f));
+            fill.line(a, a.lerp(b, f), bar_colour(f));
         }
     };
     for unit in world.units() {
@@ -430,11 +426,7 @@ fn draw_slowed_guns(
     let (right, up) = (camera.right().as_vec3(), camera.up().as_vec3());
     let alpha = bolt_alpha(time.elapsed_secs());
     for building in guns {
-        #[expect(clippy::cast_precision_loss, reason = "map coordinates are small")]
-        let centre = Vec2::new(
-            building.origin.0 as f32 + building.size.0 as f32 / 2.0,
-            building.origin.1 as f32 + building.size.1 as f32 / 2.0,
-        );
+        let centre = footprint_centre(building.origin, building.size);
         let middle = over_ground(world, centre, BOLT.0);
         let points = BOLT_SHAPE.map(|(x, y)| middle + (right * x + up * y) * BOLT.1);
         back.linestrip(points, Color::srgba(0.05, 0.05, 0.05, 0.85 * alpha));
@@ -499,8 +491,8 @@ mod tests {
         assert_eq!(fraction(50, 200), 0.25);
         assert_eq!(fraction(300, 200), 1.0);
         assert_eq!(fraction(1, 0), 0.0);
-        assert_eq!(bar_color(0.9), bar_color(0.5));
-        assert_ne!(bar_color(0.49), bar_color(0.5));
-        assert_ne!(bar_color(0.24), bar_color(0.49));
+        assert_eq!(bar_colour(0.9), bar_colour(0.5));
+        assert_ne!(bar_colour(0.49), bar_colour(0.5));
+        assert_ne!(bar_colour(0.24), bar_colour(0.49));
     }
 }

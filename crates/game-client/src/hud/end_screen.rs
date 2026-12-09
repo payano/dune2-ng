@@ -11,9 +11,10 @@ use game_core::{Outcome, PlayerId, Standing, World};
 
 use super::style::{self, BAD, BUTTON_BG, BUTTON_HOVER, DIM, GOOD, PANEL_BG, TEXT};
 use super::top_bar::clock;
-use super::{HudBlock, HudInput, HudPanels};
-use crate::ai::AiPlayers;
-use crate::scenario::{self, LOCAL_PLAYER};
+use super::{HudBlock, HudInputSet, HudPanelsSet};
+use crate::app::ai::AiPlayers;
+use crate::app::scenario;
+use crate::sim::LOCAL_PLAYER;
 use crate::sim::{PendingCommands, Sim};
 
 /// Dims the map behind the panel.
@@ -29,8 +30,8 @@ impl Plugin for EndScreenPlugin {
             .add_systems(
                 Update,
                 (
-                    input.in_set(HudInput).in_set(HudPanels),
-                    refresh.after(HudInput),
+                    input.in_set(HudInputSet).in_set(HudPanelsSet),
+                    refresh.after(HudInputSet),
                 ),
             );
     }
@@ -227,7 +228,9 @@ fn input(
         return;
     };
     match action {
-        Action::NewMap => scenario::new_map(&mut sim, &mut pending, ais.map(ResMut::into_inner)),
+        Action::NewMap => {
+            scenario::restart_on_new_map(&mut sim, &mut pending, ais.map(ResMut::into_inner))
+        }
         Action::Watch => dismissed.0 = Some(sim.generation()),
         Action::Quit => {
             exit.write(AppExit::Success);

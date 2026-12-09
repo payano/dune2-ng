@@ -8,14 +8,14 @@
 //! continuous, linear function of time (one tick behind the sim), whatever the frame rate.
 //!
 //! # Height and facing
-//! Height is the sim's ground under the drawn position ([`crate::sim::ground_steps`]); the
+//! Height is the sim's ground under the drawn position ([`crate::terrain::ground_height`]); the
 //! model tilts with the ground's slope (ramps). Units have no heading in the sim, so it is
 //! derived here from the last tick's movement and eased (game time, so turning pauses with
 //! the game).
 //!
 //! # Turrets
 //! A unit's turret turns toward what it aims at ([`game_core::Unit::aim`]), and back to the
-//! front when it aims at nothing, at [`TURRET_RATE`] (game time).
+//! front when it aims at nothing, at `TURRET_RATE` (game time).
 //!
 //! The model comes from the unit's kind and its colour from its owner, through the
 //! [`Roster`].
@@ -23,10 +23,10 @@
 use bevy::prelude::*;
 use game_core::{UnitId, World};
 
+use crate::models::Roster;
 use crate::models::{ModelLibrary, TurretYaw, spawn_model};
-use crate::scenario::Roster;
-use crate::sim::{self, Sim};
-use crate::terrain::STEP_HEIGHT;
+use crate::sim::{self, PiecesSeen, Sim};
+use crate::terrain::{self};
 
 /// How fast a unit's drawn heading turns toward its movement, in radians per second of game
 /// time.
@@ -38,12 +38,13 @@ const START_YAW: f32 = std::f32::consts::PI;
 /// Half the distance over which the ground's slope is measured for a unit's tilt, in tiles.
 const TILT_REACH: f32 = 0.35;
 
+/// Draws the sim's units with the models the [`Roster`] gives them (inserted with the model
+/// recipes by [`scene`](crate::app::scene)).
 pub struct UnitsPlugin;
 
 impl Plugin for UnitsPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Roster>()
-            .add_systems(Update, sync_units.in_set(UnitsSet));
+        app.add_systems(Update, sync_units.in_set(UnitsSet));
     }
 }
 
@@ -94,7 +95,7 @@ pub fn ground_normal(height: impl Fn(Vec2) -> f32, p: Vec2, reach: f32) -> Vec3 
 
 /// A unit's model placement at map point `p` with heading `yaw`, tilted with the ground.
 pub fn placement(world: &World, p: Vec2, yaw: f32) -> Transform {
-    let height = |q: Vec2| sim::ground_steps(world, q.x, q.y) * STEP_HEIGHT;
+    let height = |q: Vec2| terrain::ground_height(world, q);
     let up = ground_normal(height, p, TILT_REACH);
     Transform::from_xyz(p.x, height(p), p.y)
         .with_rotation(Quat::from_rotation_arc(Vec3::Y, up) * Quat::from_rotation_y(yaw))
@@ -114,16 +115,14 @@ fn sync_units(
     fixed: Res<Time<Fixed>>,
     time: Res<Time<Virtual>>,
     mut views: Query<(Entity, &mut UnitView, &mut Transform, &mut TurretYaw)>,
-    mut generation: Local<Option<(u32, u32)>>,
+    mut drawn: Local<PiecesSeen>,
 ) {
     let Some(library) = library else {
         return;
     };
     let world = sim.world();
     // A new world, or units changed in the editor: all drawn again.
-    let key = (sim.generation(), sim.pieces());
-    let fresh = *generation != Some(key);
-    *generation = Some(key);
+    let fresh = sim.pieces_replaced(&mut drawn);
     let alpha = fixed.overstep_fraction();
     let max_turn = TURN_RATE * time.delta_secs();
 
@@ -179,7 +178,7 @@ mod tests {
     use game_core::{FxVec, Map, PlayerId};
 
     use super::*;
-    use crate::models::{Model, ModelRecipes, ModelsPlugin, TeamColor};
+    use crate::models::{Model, ModelRecipes, ModelsPlugin, TeamColour};
 
     fn close(a: f32, b: f32) -> bool {
         (a - b).abs() < 1e-4
@@ -312,29 +311,34 @@ mod tests {
     #[test]
     fn a_unit_type_added_in_data_shows_with_its_own_model() {
         // X-01: a new unit needs an entry in units.ron and a recipe in models.ron, no code.
+        use crate::models::recipe::{self, MODELS_FILE};
+
         let dir = game_data::find_data_dir().unwrap();
         let read = |name| std::fs::read_to_string(dir.join(name)).unwrap();
-        let units = read(game_data::UNITS_FILE).replacen(
-            "    units: [",
-            r#"    units: [
-        (name: "scout", speed: "4", health: 80, armour: "heavy", sight: 9),"#,
-            1,
-        );
-        let rules = game_data::rules_from_str(
+        // The shipped files with a scout added to each, as values.
+        let mut units = game_data::parse_units(&read(game_data::UNITS_FILE)).unwrap();
+        let scout = game_data::parse_units(
+            r#"(units: [(name: "scout", speed: "4", health: 80, armour: "heavy", sight: 9)])"#,
+        )
+        .expect("a scout");
+        units.units.extend(scout.units);
+        let rules = game_data::to_rules(
             &units,
-            &read(game_data::BUILDINGS_FILE),
-            &read(game_data::WEAPONS_FILE),
+            &game_data::parse_buildings(&read(game_data::BUILDINGS_FILE)).unwrap(),
+            &game_data::parse_weapons(&read(game_data::WEAPONS_FILE)).unwrap(),
         )
         .expect("rules with a scout");
-        let models = read(crate::models::recipe::MODELS_FILE).replacen(
-            "    models: [",
-            r#"    models: [
-        (name: "scout", ring: 0.4, parts: [(name: Body, shapes: [
-            (form: Box(size: (0.4, 0.2, 0.6)), at: (0.0, 0.1, 0.0), paint: "team"),
-        ])]),"#,
-            1,
-        );
-        let recipes = ModelRecipes::parse(&models).expect("recipes with a scout");
+        let mut models = recipe::parse_file(&read(MODELS_FILE)).unwrap();
+        let scout = recipe::parse_file(
+            r#"(colours: {}, models: [
+                (name: "scout", ring: 0.4, parts: [(name: Body, shapes: [
+                    (form: Box(size: (0.4, 0.2, 0.6)), at: (0.0, 0.1, 0.0), paint: "team"),
+                ])]),
+            ])"#,
+        )
+        .expect("a scout model");
+        models.models.extend(scout.models);
+        let recipes = ModelRecipes::new(models).expect("recipes with a scout");
         let roster = Roster::new(&rules, &recipes);
         let scout = rules.unit_kind("scout").unwrap();
         let tank = rules.unit_kind("tank").unwrap();
@@ -366,10 +370,10 @@ mod tests {
         assert_eq!(shown.len(), 2);
         assert_eq!(shown[0].0.id, a);
         assert_eq!(shown[0].1.kind, roster.model(tank));
-        assert_eq!(shown[0].1.team, TeamColor::Blue);
+        assert_eq!(shown[0].1.team, TeamColour::Blue);
         assert_eq!(shown[1].1.kind, roster.model(harvester));
         assert_ne!(roster.model(tank), roster.model(harvester));
-        assert_eq!(shown[1].1.team, TeamColor::Red);
+        assert_eq!(shown[1].1.team, TeamColour::Red);
         assert!(close(shown[0].2.translation.x, 2.5) && close(shown[0].2.translation.z, 3.5));
 
         // A new world: the old models go, the new world's come.
