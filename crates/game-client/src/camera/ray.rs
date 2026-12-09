@@ -97,9 +97,9 @@ impl<F: Fn(Vec2) -> f32> Ground<F> {
     /// The first point where `ray` meets the ground over the map, or `None` if it leaves the
     /// map first (or misses it altogether).
     ///
-    /// Marches along the ray in steps of [`MARCH_STEP`] tiles across the part of the ray over
+    /// Marches along the ray in steps of `MARCH_STEP` tiles across the part of the ray over
     /// the map and within the height range, until it is at or below the ground, then bisects
-    /// the last step: the hit lands on the ground to [`REFINE_TOLERANCE`] on slopes and cliff
+    /// the last step: the hit lands on the ground to `REFINE_TOLERANCE` on slopes and cliff
     /// faces as on flat ground. A ray that enters the map's box through a side below the
     /// ground there hits that side.
     pub fn hit(&self, ray: Ray) -> Option<TerrainHit> {

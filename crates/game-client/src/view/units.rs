@@ -15,7 +15,7 @@
 //!
 //! # Turrets
 //! A unit's turret turns toward what it aims at ([`game_core::Unit::aim`]), and back to the
-//! front when it aims at nothing, at [`TURRET_RATE`] (game time).
+//! front when it aims at nothing, at `TURRET_RATE` (game time).
 //!
 //! The model comes from the unit's kind and its colour from its owner, through the
 //! [`Roster`].

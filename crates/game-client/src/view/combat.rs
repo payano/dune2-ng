@@ -5,7 +5,7 @@
 //!   behind it.
 //! - **Impacts**: when a projectile is gone from the sim (it hit, or its target was destroyed
 //!   first), a puff of fire bursts where it was heading: it swells quickly, turns from white
-//!   hot to dark orange and fades out over [`FLASH_SECONDS`] of game time.
+//!   hot to dark orange and fades out over `FLASH_SECONDS` of game time.
 //! - **Health bars**: over every damaged unit and building and every selected unit: a dark
 //!   back and a fill (green, amber below half, red below a quarter), lying along the
 //!   screen's horizontal so they read from any view angle. Drawn as gizmos over everything.

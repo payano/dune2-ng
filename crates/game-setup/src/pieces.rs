@@ -24,6 +24,15 @@ impl std::fmt::Display for PieceProblem {
     }
 }
 
+impl std::error::Error for PieceProblem {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            PieceProblem::DoesNotFit(error) => Some(error),
+            PieceProblem::Unknown | PieceProblem::NotOpen => None,
+        }
+    }
+}
+
 /// The type of a unit a map places, if it can stand where it is placed in `world`.
 ///
 /// # Errors

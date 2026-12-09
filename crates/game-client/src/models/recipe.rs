@@ -226,7 +226,7 @@ impl ModelRecipes {
     /// Parses and checks a models file.
     ///
     /// # Errors
-    /// The text is not a models file, or a recipe is invalid ([`ModelRecipes::check`]).
+    /// The text is not a models file, or a recipe is invalid (`ModelRecipes::check`).
     pub fn parse(text: &str) -> Result<ModelRecipes, RecipeError> {
         ModelRecipes::new(parse_file(text)?)
     }
@@ -234,7 +234,7 @@ impl ModelRecipes {
     /// Checks `file`'s recipes.
     ///
     /// # Errors
-    /// A recipe is invalid ([`ModelRecipes::check`]).
+    /// A recipe is invalid (`ModelRecipes::check`).
     pub fn new(file: ModelsFile) -> Result<ModelRecipes, RecipeError> {
         let recipes = ModelRecipes { file };
         recipes.check()?;
@@ -283,7 +283,9 @@ impl ModelRecipes {
                 if matches!(shape.form, Form::Piece(_)) {
                     return Err(invalid("a piece cannot hold pieces".into()));
                 }
-                self.check_shape(shape).map_err(invalid)?;
+                if let Some(problem) = self.shape_problem(shape) {
+                    return Err(invalid(problem));
+                }
             }
         }
         if file.models.is_empty() {
@@ -315,7 +317,9 @@ impl ModelRecipes {
                     mounts.push(mount);
                 }
                 for shape in &part.shapes {
-                    self.check_shape(shape).map_err(invalid)?;
+                    if let Some(problem) = self.shape_problem(shape) {
+                        return Err(invalid(problem));
+                    }
                 }
             }
             for (j, extra) in recipe.extras.iter().enumerate() {
@@ -329,32 +333,35 @@ impl ModelRecipes {
                     )));
                 }
                 for shape in &extra.shapes {
-                    self.check_shape(shape).map_err(invalid)?;
+                    if let Some(problem) = self.shape_problem(shape) {
+                        return Err(invalid(problem));
+                    }
                 }
             }
         }
         Ok(())
     }
 
-    fn check_shape(&self, shape: &Shape) -> Result<(), String> {
+    /// What is wrong with `shape`, if anything: for [`RecipeError::Invalid`].
+    fn shape_problem(&self, shape: &Shape) -> Option<String> {
         let negative = |v: &[f32]| v.iter().any(|&x| x.is_nan() || x < 0.0);
         match &shape.form {
             Form::Piece(name) => {
                 if !self.file.pieces.contains_key(name) {
-                    return Err(format!("unknown piece '{name}'"));
+                    return Some(format!("unknown piece '{name}'"));
                 }
                 if shape.paint.is_some() || shape.shading.is_some() {
-                    return Err(format!(
+                    return Some(format!(
                         "piece '{name}' takes no paint or shading (its shapes have their own)"
                     ));
                 }
-                return Ok(());
+                return None;
             }
             Form::Box { size, bevel } if negative(size) || negative(&[*bevel]) => {
-                return Err(format!("box size {size:?} or bevel {bevel} negative"));
+                return Some(format!("box size {size:?} or bevel {bevel} negative"));
             }
             Form::Wedge { size, low } if negative(size) || negative(&[*low]) => {
-                return Err(format!("wedge size {size:?} or low {low} negative"));
+                return Some(format!("wedge size {size:?} or low {low} negative"));
             }
             Form::Prism {
                 sides,
@@ -362,25 +369,25 @@ impl ModelRecipes {
                 top,
                 height,
             } if *sides < 3 || negative(&[*bottom, *top, *height]) => {
-                return Err(format!("prism with {sides} sides or a negative size"));
+                return Some(format!("prism with {sides} sides or a negative size"));
             }
             Form::Cylinder {
                 segments,
                 radius,
                 height,
             } if *segments < 3 || negative(&[*radius, *height]) => {
-                return Err(format!(
+                return Some(format!(
                     "cylinder with {segments} segments or a negative size"
                 ));
             }
             _ => {}
         }
         match &shape.paint {
-            None => Err("a shape needs a paint".into()),
+            None => Some("a shape needs a paint".into()),
             Some(name) if !self.file.colours.contains_key(name) => {
-                Err(format!("unknown colour '{name}'"))
+                Some(format!("unknown colour '{name}'"))
             }
-            Some(_) => Ok(()),
+            Some(_) => None,
         }
     }
 

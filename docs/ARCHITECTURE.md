@@ -84,15 +84,16 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   overlay), `camera/`, `picking/`, `terrain/`, `models/`, `fog/`.
 - `main.rs`: parses arguments and loads the data files (`game_data::load_shipped_rules`, exit 65 if they fail)
   before Bevy starts, builds the app, maps `AppExit` to the process exit code.
-- `args.rs`: the game's CLI, parsed into a `Command::Run { mode, game }`. `Mode` (play, `--bench`,
+- `args/`: the game's CLI, parsed into a `Command::Run { mode, game }`. `Mode` (play, `--bench`,
   `--screenshot <path> [--frames <n>]`) carries a `View` (`--zoom`, `--center`, `--yaw`, `--terrain-lod`,
   `--debug-panel`), the one part both programs share; `Game` holds the game's own options (`--map`, `--seed`,
   `--no-fog`, `--no-ai`); `Staging` holds the twelve screenshot-only flags (`--pick`, `--select`, `--ghost`,
   `--ticks`, `--ai`, `--produce`, `--rally`, `--ping`, `--place`, `--spawn`, `--construct`, `--order`) and only
-  `Mode::Screenshot` has one. Also `--save-map`, `--help`; exit 64 on bad usage. The value parsers are public
-  for the editor's own parser (`game-editor/src/args.rs`).
+  `Mode::Screenshot` has one (`args/staging.rs`: the flags, their values and which needs which). Also
+  `--save-map`, `--help`; exit 64 on bad usage. The value parsers (`args/values.rs`) are public for the editor's
+  own parser (`game-editor/src/args.rs`).
 - `staging.rs`: applies a screenshot's `Staging` to the starting world and the app (`stage`), checking every
-  name and tile against the rules and the map; errors name the flag.
+  name and tile against the rules and the map; a `StagingError` names the flag and keeps its cause.
 - `app.rs`: builds the Bevy app per mode (play: winit window; screenshot: no window, `WinitPlugin` disabled,
   schedule runner); takes the starting world `main` built (`game_setup::start` or `start_on_map`) and logs its notes, inserts the `Sim`, spawns terrain, camera and
   a basic sun; R (new map) in play mode only.

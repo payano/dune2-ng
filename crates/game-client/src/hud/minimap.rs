@@ -493,7 +493,7 @@ fn redraw(
     }
 }
 
-/// Fogs the terrain layer as the local player knows it: unexplored pixels [`SHROUD`],
+/// Fogs the terrain layer as the local player knows it: unexplored pixels `SHROUD`,
 /// explored ones out of sight darkened and greyed (as on the ground).
 pub fn fog_pixels(canvas: &mut Canvas, vision: &Vision, map_width: i32, scale: f32) {
     let tiles = vision.tiles();

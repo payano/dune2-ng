@@ -1,6 +1,6 @@
 //! 3D picking: mouse ray → terrain point and → unit, screen-space box select (M1-25).
 //!
-//! The maths lives in [`ray`] (pure and tested). This module holds the Bevy side:
+//! The maths lives in `ray` (pure and tested). This module holds the Bevy side:
 //! - [`Picker`], a system parameter that turns a cursor position into a ray, a terrain hit and
 //!   a hovered unit, and selects the units inside a screen rectangle ([`Picker::box_select`]).
 //! - [`Pointer`], the cursor's picks, updated every frame after the camera has moved.

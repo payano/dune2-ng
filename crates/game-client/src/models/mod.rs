@@ -1,10 +1,10 @@
 //! Low-poly models built from primitives (M1-24): unit models from the recipes in
-//! `assets/data/models.ron` ([`recipe`], X-01), building models in code ([`structures`]).
+//! `assets/data/models.ron` ([`recipe`], X-01), building models in code (`structures`).
 //!
 //! # The model interface
 //! Everything outside this module sees models only through:
 //! - [`ModelKind`]: which model (one per recipe, found by name with
-//!   [`ModelLibrary::kind`]), and [`TeamColour`]: whose.
+//!   `ModelLibrary::kind`), and [`TeamColour`]: whose.
 //! - [`spawn_model`]: spawns a model from the [`ModelLibrary`] as a hierarchy. The root
 //!   carries [`Model`] and the placement on the map; each child is a named part
 //!   ([`PartName`]), mounted where the model's [`Blueprint`] puts it, holding that part's
@@ -14,7 +14,7 @@
 //!
 //! Buildings work the same way: [`spawn_building`] spawns the model of a sim building type
 //! ([`BuildingKind`]); the library builds one per type in the sim's rules at startup, from
-//! its [`structures::Design`] and footprint ([`structures::blueprint`]). Their root carries [`BuildingModel`],
+//! its `structures::Design` and footprint (`structures::blueprint`). Their root carries [`BuildingModel`],
 //! not [`Model`], so picking does not take them for units. A building can be spawned under
 //! construction: then it also gets its [`PartName::Scaffold`], and [`set_construction`] poses
 //! its parts for how far along it is ([`construction_pose`]).
@@ -29,7 +29,7 @@
 //! Either way the sim is unaffected: models are only a view.
 //!
 //! Where the meshes come from is the library's business. Today [`ModelRecipes::blueprint`]
-//! and [`structures::blueprint`] build them with the [`kit`]; a loaded higher-poly glTF model can later fill the same
+//! and `structures::blueprint` build them with the [`kit`]; a loaded higher-poly glTF model can later fill the same
 //! [`Blueprint`] (one mesh per named part and material slot) and nothing that spawns or
 //! animates models changes.
 //!

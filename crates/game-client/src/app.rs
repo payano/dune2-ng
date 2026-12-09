@@ -32,6 +32,8 @@ use crate::view::buildings::BuildingsPlugin;
 use crate::view::units::UnitsPlugin;
 use crate::{staging, terrain};
 
+pub use crate::staging::StagingError;
+
 /// Sky colour behind the map until M1-23 brings a real sky.
 const SKY: Color = Color::srgb(0.72, 0.62, 0.50);
 
@@ -39,10 +41,10 @@ const SKY: Color = Color::srgb(0.72, 0.62, 0.50);
 /// [`game_setup::start`] or [`game_setup::start_on_map`]; its notes are logged once the app
 /// runs) whose simulation was seeded with `seed`. In play mode the
 /// computer opponents play by `ai` (unless `--no-ai`); a screenshot's [`Staging`] is applied
-/// to the world first ([`staging::stage`]), its `--ai` players also playing by `ai`.
+/// to the world first (`staging::stage`), its `--ai` players also playing by `ai`.
 ///
 /// # Errors
-/// The screenshot's staging cannot be applied: see [`staging::stage`].
+/// The screenshot's staging cannot be applied ([`StagingError`]).
 pub fn build(
     mode: Mode,
     game: &Game,
@@ -50,7 +52,7 @@ pub fn build(
     seed: u64,
     ai: &game_core::AiConfig,
     recipes: ModelRecipes,
-) -> Result<App, String> {
+) -> Result<App, StagingError> {
     let mut app = App::new();
     let game_setup::Started { mut world, notes } = started;
     // Once the log is set up.

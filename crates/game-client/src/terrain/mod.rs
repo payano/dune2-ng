@@ -1,20 +1,20 @@
 //! The terrain: the map's height layer as chunked meshes with a blended ground material, and
 //! ore as crystal clusters.
 //!
-//! - [`surface`]: heights and blend weights on a vertex grid ([`surface::SUB`] per tile),
+//! - `surface`: heights and blend weights on a vertex grid (`surface::SUB` per tile),
 //!   exact on walkable ground, reshaped on cliffs and mountains.
-//! - [`mesh`]: chunk meshes with smooth normals and sharp cliff edges, at [`mesh::LEVELS`]
+//! - `mesh`: chunk meshes with smooth normals and sharp cliff edges, at `mesh::LEVELS`
 //!   levels of detail, with skirts that hide cracks between levels.
-//! - [`lod`]: which level each chunk is drawn at, from its distance to the camera.
-//! - [`material`]: the terrain material and its shader.
-//! - [`ore`]: crystal clusters on ore tiles.
+//! - `lod`: which level each chunk is drawn at, from its distance to the camera.
+//! - `material`: the terrain material and its shader.
+//! - `ore`: crystal clusters on ore tiles.
 //!
 //! The map is split into chunks of [`CHUNK_TILES`]² tiles (plus a ring of margin chunks
-//! around it). [`spawn`] meshes them all, at the start and again for a new world (R). Each
-//! frame after a tick, [`sync`] compares the map with what was last meshed
+//! around it). `spawn` meshes them all, at the start and again for a new world (R). Each
+//! frame after a tick, `sync` compares the map with what was last meshed
 //! and rebuilds only the chunks a change can reach.
 //!
-//! Every chunk keeps a mesh per level; each frame [`choose_levels`] points it at the level its
+//! Every chunk keeps a mesh per level; each frame `choose_levels` points it at the level its
 //! distance to the camera calls for. Shadow passes draw the same mesh, so they use the same
 //! level.
 

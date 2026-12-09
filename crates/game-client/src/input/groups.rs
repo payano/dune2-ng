@@ -43,7 +43,7 @@ impl Plugin for GroupsPlugin {
     }
 }
 
-/// The ten control groups, indexed like [`KEYS`], and the last recall (group and time) for
+/// The ten control groups, indexed like `KEYS`, and the last recall (group and time) for
 /// double taps.
 #[derive(Resource, Debug, Default, Clone, PartialEq)]
 pub struct ControlGroups {

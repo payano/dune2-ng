@@ -7,9 +7,8 @@
 //!
 //! Errors: what loads or checks something a caller may act on returns a typed error that
 //! implements [`std::error::Error`] and keeps its source ([`args::ArgError`],
-//! [`models::recipe::RecipeError`], `reload::ReloadError`, and `game-setup`'s and
-//! `game-data`'s errors). `String` is only for a message that goes straight to the person
-//! running the program, such as a screenshot's staging (`staging::stage`, [`app::build`]).
+//! [`models::recipe::RecipeError`], [`app::StagingError`], `reload::ReloadError`, and
+//! `game-setup`'s and `game-data`'s errors).
 
 // Bevy system parameters (`Res<T>`, `Query<..>`, `Commands`) are written without their
 // lifetimes everywhere in Bevy code; spelling out `'_` on each would only add noise.

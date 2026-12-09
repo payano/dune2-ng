@@ -11,7 +11,7 @@ use game_core::{Command, Event, Fx, FxVec, PlayerId, TICKS_PER_SECOND, World};
 pub const LOCAL_PLAYER: PlayerId = PlayerId(0);
 
 /// The simulation. Read it freely; it changes only by [`Sim::step`] (the game's
-/// [`step_world`], the designer's test fight), by [`Sim::replace`]: starting over with a fresh
+/// `step_world`, the designer's test fight), by [`Sim::replace`]: starting over with a fresh
 /// world (a new map), and, in the map editor, by [`Sim::show_edit`]: the same map edited.
 #[derive(Resource)]
 pub struct Sim {

@@ -1,7 +1,7 @@
 //! The RTS camera: a perspective view of a focus point on the terrain, from a distance and a
 //! compass direction.
 //!
-//! The maths lives in [`rig`] (pure and tested). This module holds the Bevy side: the
+//! The maths lives in `rig` (pure and tested). This module holds the Bevy side: the
 //! [`MapView`] component wrapping a [`Rig`], the input system that sets its target, and the
 //! system that eases it and places the Bevy camera.
 //!
