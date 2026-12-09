@@ -200,6 +200,10 @@ pub fn build(
 pub fn build_editor(mode: Mode, start: EditorStart, rules: game_core::Rules) -> App {
     let mut app = App::new();
     let view = base(&mut app, mode);
+    if let Some((x, y)) = view.pick {
+        // Where the brush outline shows in a screenshot.
+        app.insert_resource(ScreenPick(Vec2::new(x, y)));
+    }
     let editor = Editor::new(start, rules);
     let sim = Sim::new(editor.world(), editor.seed());
     app.insert_resource(editor)

@@ -17,7 +17,10 @@ use game_data::MapData;
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "the editor's tools (M4-07 to M4-10) make these")
+    expect(
+        dead_code,
+        reason = "the height and start tools (M4-09, M4-10) make these"
+    )
 )]
 pub enum Op {
     /// Sets the terrain of these tiles. Tiles turned into rock or mountain lose their ore,
@@ -166,10 +169,6 @@ impl Doc {
     }
 
     /// Starts a stroke: the operations until [`Doc::end_stroke`] are one undo step.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the brush tools (M4-07 on) make strokes")
-    )]
     pub fn begin_stroke(&mut self) {
         self.stroke = true;
         self.stroke_changed = false;

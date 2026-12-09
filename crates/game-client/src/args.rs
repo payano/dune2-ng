@@ -390,6 +390,9 @@ Keys:
   Esc                   Stop placing a building or choosing a rally point; otherwise quit
 
 Map editor keys (--editor; the camera keys above work too):
+  Left drag             Paint with the tool in hand (one undo step per stroke)
+  1 to 6                Tools: sand, dunes, rock, mountain, ore, clear ore
+  [ / ]                 Smaller / larger brush
   Ctrl+Z                Undo
   Ctrl+Y, Ctrl+Shift+Z  Redo
   Ctrl+S                Save to the file named in the panel

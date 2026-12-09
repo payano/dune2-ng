@@ -7,12 +7,14 @@
 //! one ([`Sim::replace`]) and a new camera. No sim state is ever changed by the editor
 //! (determinism rule 4): a game on the map starts from the map file.
 //!
-//! The side panel (egui) holds the map's file, New (size), Open, Generate (seed), Save, Undo,
+//! The side panel (egui) starts with the toolbox ([`tools`]): terrain, ore and clear-ore
+//! brushes painted with the left mouse button, a brush outline under the cursor. Below it, the map's file, New (size), Open, Generate (seed), Save, Undo,
 //! Redo and "Play this map", which saves the map to a scratch file and starts the game on it
 //! in a process of its own, so the editor stays open behind it. Buttons and keys queue an
 //! [`Action`]; [`perform`] carries them out in `Update`.
 
 pub mod edit;
+pub mod tools;
 
 use std::path::{Path, PathBuf};
 use std::process::Child;
@@ -25,10 +27,12 @@ use game_data::MapData;
 use crate::camera::MapView;
 use crate::hud::HudHover;
 use crate::models::TeamColor;
+use crate::picking::PickingSet;
 use crate::scenario;
 use crate::sim::{self, Sim};
 use crate::terrain::STEP_HEIGHT;
 use edit::{Doc, NEW_MAX_SIDE, NEW_MIN_SIDE, Op};
+use tools::{Brush, MAX_RADIUS, ORE_RANGE, TOOL_KEYS, TOOLS};
 
 /// Where the editor offers map files and names new ones: `assets/maps`, beside the data files.
 fn maps_dir() -> PathBuf {
@@ -73,6 +77,10 @@ pub struct Editor {
     maps: Vec<PathBuf>,
     /// The [`Doc::revision`] the [`Sim`] shows.
     shown: u64,
+    /// The tool in hand.
+    brush: Brush,
+    /// While a stroke is painted: the tile it last painted at.
+    stroke: Option<(i32, i32)>,
 }
 
 /// The last thing worth telling: what an action did, or why it could not.
@@ -125,6 +133,8 @@ impl Editor {
             quit_armed: false,
             maps: list_maps(&maps_dir()),
             shown: 0,
+            brush: Brush::default(),
+            stroke: None,
         }
     }
 
@@ -172,6 +182,7 @@ impl Plugin for EditorPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Actions>()
             .init_resource::<HudHover>()
+            .insert_gizmo_config(tools::BrushGizmos, tools::brush_gizmos())
             .add_systems(
                 Update,
                 (
@@ -182,6 +193,13 @@ impl Plugin for EditorPlugin {
                     draw_starts,
                 )
                     .chain(),
+            )
+            .add_systems(
+                Update,
+                (tools::tool_keys, tools::paint, tools::draw_brush)
+                    .chain()
+                    .after(perform)
+                    .after(PickingSet),
             )
             .add_systems(EguiPrimaryContextPass, panel);
     }
@@ -217,6 +235,8 @@ pub fn perform(
         if action != Action::Quit {
             editor.quit_armed = false;
         }
+        // Undo, Open and the like end a stroke: painting on needs a new press.
+        editor.stroke = None;
         if let Some(code) = run(&mut editor, action) {
             exit.write(code);
         }
@@ -412,7 +432,10 @@ fn panel(
         .show(&mut root, |ui| {
             panel_contents(ui, &mut editor, &mut actions.0)
         });
-    hover.set_if_neq(HudHover(ctx.is_pointer_over_egui()));
+    // Also while a drag that began on the panel (a slider) goes on over the map.
+    hover.set_if_neq(HudHover(
+        ctx.is_pointer_over_egui() || ctx.egui_is_using_pointer(),
+    ));
     Ok(())
 }
 
@@ -426,6 +449,8 @@ fn panel_contents(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<Acti
         "{w} × {h} tiles, {} starts",
         ed.data().starts.len()
     ));
+    ui.separator();
+    toolbox(ui, &mut ed.brush);
     ui.separator();
 
     ui.label("File");
@@ -533,6 +558,52 @@ fn panel_contents(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<Acti
         };
         ui.colored_label(color, &ed.status.text);
     }
+}
+
+/// The toolbox: a button per tool (number keys 1 to 6), the brush size and the ore amount.
+fn toolbox(ui: &mut egui::Ui, brush: &mut Brush) {
+    ui.strong("Toolbox");
+    egui::Grid::new("toolbox")
+        .num_columns(2)
+        .spacing([4.0, 4.0])
+        .show(ui, |ui| {
+            for (i, (tool, key)) in TOOLS.into_iter().zip(TOOL_KEYS).enumerate() {
+                let [r, g, b] = tool.swatch();
+                let text = egui::RichText::new(format!("{}  {}", i + 1, tool.label()));
+                let swatch = egui::RichText::new("■").color(egui::Color32::from_rgb(r, g, b));
+                ui.horizontal(|ui| {
+                    ui.label(swatch);
+                    if ui
+                        .selectable_label(brush.tool == tool, text)
+                        .on_hover_text(format!("{key:?}"))
+                        .clicked()
+                    {
+                        brush.tool = tool;
+                    }
+                });
+                if i % 2 == 1 {
+                    ui.end_row();
+                }
+            }
+        });
+    ui.horizontal(|ui| {
+        ui.label("Brush");
+        ui.add(
+            egui::Slider::new(&mut brush.radius, 0..=MAX_RADIUS).custom_formatter(|r, _| {
+                let side = 2.0 * r + 1.0;
+                format!("{side:.0}")
+            }),
+        )
+        .on_hover_text("Tiles across  ([ and ])");
+    });
+    ui.add_enabled_ui(brush.tool == tools::Tool::Ore, |ui| {
+        ui.horizontal(|ui| {
+            ui.label("Ore");
+            ui.add(egui::Slider::new(&mut brush.ore, ORE_RANGE).step_by(50.0))
+                .on_hover_text("Ore per tile; 300 shows as one crystal cluster");
+        });
+    });
+    ui.weak("Left drag paints · middle drag moves the view");
 }
 
 /// The file name of `path`, for labels.

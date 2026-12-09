@@ -259,6 +259,11 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   into the `Sim` (`Sim::show_edit` bumps `Sim::revision`, so the terrain re-meshes only changed chunks; a new
   size goes through `Sim::replace` and gets a new camera); start rings drawn with gizmos. Play this map saves to
   a scratch file and runs the game as a child process (`--map`), the editor staying open.
+  `tools.rs` (M4-07): the toolbox at the top of the panel (sand, dunes, rock, mountain, ore, clear ore; keys 1 to
+  6; brush size `[`/`]`; ore amount). `Brush` gives the round patch a brush covers and `swept` the tiles of a drag
+  (a line of patches, so fast drags leave no gaps); `stroke` turns one frame of the left button and the picked
+  tile (`Pointer`, after `PickingSet`) into `Op`s inside one `Doc` stroke. `draw_brush` outlines the patch on
+  the sim's ground in its own gizmo group drawn over everything (`--pick` places it in a screenshot).
 - `bench.rs`: `--bench` runs the game in a window with vsync off, steps through the same settings on its own, records frame times and per-pass GPU times (Bevy's `RenderDiagnosticsPlugin`, timestamp
   queries), prints one table and exits.
 - `noise.rs`: float value noise and fBm (optionally tileable) for client visuals only.
