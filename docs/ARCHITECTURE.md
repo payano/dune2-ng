@@ -49,7 +49,7 @@
 ## The core contract
 ```rust
 // input
-enum Command { Order { order: Order::{Move, Harvest, Unload, Attack, AttackMove, Guard}, queue, .. }, PlaceBuilding { .. }, Queue { .. }, Cancel { .. }, SetRally { .. }, ... }
+enum Command { Order { order: Order::{Move, Harvest, Unload, Attack, AttackMove, Guard}, queue, .. }, PlaceBuilding { .. }, Queue { .. }, Cancel { .. }, SetRally { .. }, SetRules(Box<Rules>), ... }
 // advance
 world.step(&commands_for_this_tick);
 // output
@@ -250,6 +250,13 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   seed and checksum. bevy_egui's input absorbing is on: while egui wants the pointer or keyboard, Bevy's button
   state and input messages are cleared for the frame, so game input systems need no egui checks. Play and
   screenshot modes add it (not `--bench`); the editor's panels (M4-06 on) are further egui windows.
+- `reload.rs`: `ReloadPlugin` (M4-02, play mode only): hot reload of `units.ron`, `buildings.ron`,
+  `weapons.ron` and `ai.ron`. Polls the files' modification times twice a second (no file-watcher crate); on a
+  change loads the rules again and, if they differ and pass `Rules::check_change`, sends them as
+  `Command::SetRules` (first command of the next tick); `ai.ron` goes to every `AiPlayers` AI
+  (`Ai::set_config`). A small egui notice under the top bar says what was reloaded, or why a file was not
+  (parse error, or a change a running game cannot take). `models.ron` is not reloaded. Single-player only for
+  now: in multiplayer the AI config would have to reach every peer too.
 - `editor/`: the map editor (M4-06), `--editor [file]` (or the map generated from `--seed`); `app::build_editor`
   builds it in play or screenshot mode with the shared `base` (window, debug tools, egui) and `scene` (sim,
   terrain, camera, sun, picking, fog) but none of the game's plugins. `edit.rs` (no Bevy, tested): `Doc`, the
@@ -431,6 +438,12 @@ Today (`game-core`):
   more than they supply produces at the supplied share, floored at the rules' `low_power_min_speed` percent:
   their producers advance only on ticks where `⌊(t+1)·n/d⌋ > ⌊t·n/d⌋` (the world tick), evenly spread and
   with no extra state; each advance costs as at full power, so items cost the same and take longer.
+- Rule changes in a running game (M4-02): `Command::SetRules` replaces `World`'s rules at the start of a step
+  if `Rules::check_change` passes: valid rules with the same unit and building types in the same order
+  (weapons and armours may be appended), and per type the same footprint, harvester-ness, armed-ness,
+  refinery and wall roles, and recipe `made_at`. Units take their type's new speed, units and buildings keep
+  their share of full health (rounded up), harvesters' loads are cut to a smaller hold; the rules hash and the
+  sighting tables are rebuilt. Everything else reads the rules when used, so it follows at once.
 - `combat.rs` (M3-01, M3-02): units and buildings have `health` (from their type) and an armour type; weapon
   types (damage, range, reload ticks, projectile speed, percent against each armour type) and armour names
   come from `weapons.ron`. Each tick after the economy, armed units in id order settle their `aim` by their
@@ -583,7 +596,7 @@ before.
 | Game UI (heads-up interface, menus) | Bevy UI | Minimal modern RTS interface |
 | Audio | **kira** (via bevy_kira_audio or directly) | Music crossfades, sound-effect mixing, 3D-positioned sounds |
 | Data formats | **serde** + **RON** (JSON where tools need it) | Units, buildings, maps, missions, campaign |
-| Hot reload | **notify** (file watcher) | Data and asset changes apply without restart |
+| Hot reload | Polled modification times (`reload.rs`); **notify** if assets need it later | Data changes apply without restart |
 | Mission scripting (if needed) | **Rhai** (`no_float`) | Deterministic embedded scripting |
 | Networking (later) | **quinn** (QUIC/UDP) or **matchbox** (WebRTC) | Lockstep command exchange |
 | Map editing | In-game editor (egui) + procedural generator | Tiled import optional |

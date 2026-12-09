@@ -153,6 +153,12 @@ impl Ai {
         &self.config
     }
 
+    /// Plays by `config` from now on (edited data files loaded into a running game), keeping
+    /// its wave under way and the count of waves sent.
+    pub fn set_config(&mut self, config: AiConfig) {
+        self.config = config;
+    }
+
     /// The units of the attack wave under way, by id (some may have died since the last
     /// decision).
     #[must_use]

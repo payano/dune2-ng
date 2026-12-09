@@ -69,6 +69,7 @@ pub fn build(
         if !view.no_ai {
             app.insert_resource(AiPlayers::for_opponents(ai));
         }
+        app.add_plugins(crate::reload::ReloadPlugin);
     }
     app.insert_resource(crate::fog::Fog {
         enabled: !view.no_fog,

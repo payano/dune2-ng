@@ -93,7 +93,7 @@ pub struct Unit {
 #[derive(Clone, Debug)]
 pub struct World {
     tick: u64,
-    /// The balance tables; never change after construction.
+    /// The balance tables; changed only by [`Command::SetRules`].
     pub(crate) rules: Rules,
     /// [`Rules::hash`] of `rules`, computed once.
     rules_hash: u64,
@@ -846,7 +846,44 @@ impl World {
                     b.production.rally = rally;
                 }
             }
+            Command::SetRules(rules) => {
+                if self.rules.check_change(rules).is_ok() {
+                    self.set_rules((**rules).clone());
+                }
+            }
         }
+    }
+
+    /// Puts `rules` in force (they passed [`Rules::check_change`]): units take their type's
+    /// new speed, units and buildings keep their share of full health (rounded up, so none
+    /// dies of it), harvesters keep at most a full hold; derived tables are rebuilt.
+    fn set_rules(&mut self, rules: Rules) {
+        let share = |health: u32, old: u32, new: u32| {
+            let scaled = (u64::from(health) * u64::from(new)).div_ceil(u64::from(old.max(1)));
+            u32::try_from(scaled).unwrap_or(new).clamp(1, new)
+        };
+        for unit in &mut self.units {
+            let (Some(old), Some(new)) = (self.rules.unit(unit.kind), rules.unit(unit.kind)) else {
+                continue;
+            };
+            unit.speed = new.speed;
+            unit.health = share(unit.health, old.health, new.health);
+            if let (Some(harvest), Some(hold)) = (&mut unit.harvest, new.harvester) {
+                harvest.cargo = harvest.cargo.min(hold.capacity);
+            }
+        }
+        for building in &mut self.buildings {
+            let (Some(old), Some(new)) = (
+                self.rules.building(building.kind),
+                rules.building(building.kind),
+            ) else {
+                continue;
+            };
+            building.health = share(building.health, old.health, new.health);
+        }
+        self.sighting = Sighting::new(&rules, &self.map);
+        self.rules_hash = rules.hash();
+        self.rules = rules;
     }
 
     /// Orders `ids` (existing units, in any order, duplicates allowed) to `target`, as one
@@ -1844,6 +1881,7 @@ mod tests {
     use super::*;
     use crate::map::Terrain;
     use crate::rules::tests::rules;
+    use alloc::boxed::Box;
     use alloc::{format, vec};
 
     // ---------------------------------------------------------------------------------------
@@ -3284,5 +3322,73 @@ mod tests {
             moved |= a.units().iter().any(|u| u.pos != u.prev_pos);
         }
         assert!(moved);
+    }
+
+    #[test]
+    fn new_rules_retune_a_running_world() {
+        let mut map = Map::new(16, 16);
+        for (x, y) in (1..4).flat_map(|x| (1..4).map(move |y| (x, y))) {
+            map.set_terrain(x, y, Terrain::Rock);
+        }
+        let mut world = World::new(rules(), map, 1);
+        let tank = world.spawn_unit(
+            PlayerId(0),
+            UnitKind(0),
+            FxVec::new(Fx::from_int(8), Fx::from_int(8)),
+        );
+        let harvester = world.spawn_unit(
+            PlayerId(0),
+            UnitKind(1),
+            FxVec::new(Fx::from_int(9), Fx::from_int(9)),
+        );
+        let yard = world
+            .spawn_building(PlayerId(0), BuildingKind(0), (1, 1))
+            .expect("placed");
+        world.step(&[]);
+        world.unit_mut(tank).expect("tank").health = 31;
+        world
+            .unit_mut(harvester)
+            .expect("harvester")
+            .harvest
+            .as_mut()
+            .expect("hold")
+            .cargo = 90;
+        world.buildings[0].health = 250;
+        let before = world.checksum();
+        assert!(!world.sees_tile(PlayerId(0), 15, 8));
+
+        let mut tuned = rules();
+        tuned.units[0].speed = Fx::ONE;
+        tuned.units[0].health = 200;
+        tuned.units[1]
+            .harvester
+            .as_mut()
+            .expect("harvester")
+            .capacity = 60;
+        tuned.buildings[0].health = 100;
+        tuned.units[0].sight = 9;
+        world.step(&[Command::SetRules(Box::new(tuned.clone()))]);
+
+        assert_eq!(world.rules(), &tuned);
+        let unit = world.unit(tank).expect("tank");
+        assert_eq!(unit.speed, Fx::ONE);
+        // 31 of 100 is 62 of 200; a share rounds up so none dies of it.
+        assert_eq!(unit.health, 62);
+        let hold = world
+            .unit(harvester)
+            .expect("harvester")
+            .harvest
+            .expect("hold");
+        assert!(hold.cargo <= 60, "{}", hold.cargo);
+        assert_eq!(world.building(yard).expect("yard").health, 50);
+        assert_ne!(world.checksum(), before);
+        // The new sight is in use: the tank sees 7 tiles away (its old sight was 5).
+        assert!(world.sees_tile(PlayerId(0), 15, 8));
+
+        // Rules a running game cannot take are ignored.
+        let mut bad = tuned.clone();
+        bad.buildings[0].width = 2;
+        world.step(&[Command::SetRules(Box::new(bad))]);
+        assert_eq!(world.rules(), &tuned);
     }
 }

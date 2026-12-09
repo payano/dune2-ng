@@ -25,6 +25,7 @@ mod orders;
 mod perf;
 mod picking;
 mod placement;
+mod reload;
 mod scenario;
 mod screenshot;
 mod selection;

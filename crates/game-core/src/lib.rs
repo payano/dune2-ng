@@ -58,8 +58,8 @@ pub use production::{Item, Production, QUEUE_LIMIT};
 pub use relief::{Ramp, Relief};
 pub use rng::Rng;
 pub use rules::{
-    ArmourKind, BuildingKind, BuildingType, HarvesterStats, PlayerId, Recipe, Rules, RulesError,
-    UnitKind, UnitType, WeaponKind, WeaponType,
+    ArmourKind, BuildingKind, BuildingType, HarvesterStats, PlayerId, Recipe, Rules,
+    RulesChangeError, RulesError, UnitKind, UnitType, WeaponKind, WeaponType,
 };
 pub use vision::{Remembered, Sight, Vision};
 pub use world::{TICKS_PER_SECOND, Unit, UnitId, World};

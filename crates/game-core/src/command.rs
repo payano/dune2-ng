@@ -4,13 +4,14 @@
 //! network layer exchanges them between peers. A command is the shared truth once issued: it
 //! carries only integers and fixed-point values, never floats.
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use crate::building::BuildingId;
 use crate::combat::Target;
 use crate::fx::FxVec;
 use crate::production::Item;
-use crate::rules::{BuildingKind, PlayerId};
+use crate::rules::{BuildingKind, PlayerId, Rules};
 use crate::world::UnitId;
 
 /// What a player orders a unit to do ([`Command::Order`]). A unit carries out one order at
@@ -131,6 +132,14 @@ pub enum Command {
         /// Where its finished units go, in tile units; `None` clears it.
         rally: Option<FxVec>,
     },
+    /// The game's rules are replaced by these, from the start of this step: edited data files
+    /// loaded into a running game. Ignored unless they pass
+    /// [`Rules::check_change`](crate::Rules::check_change) against the rules in force.
+    /// Existing units take their type's new speed; units and buildings keep their share of
+    /// full health; harvesters' loads are cut to a smaller hold. Everything else follows
+    /// the new tables as it is next used (in `World::set_rules`).
+    /// Every peer must receive it like any command.
+    SetRules(Box<Rules>),
 }
 
 impl Command {
