@@ -41,9 +41,12 @@
 ┌───────────┴──────────────────────────────────────────────────────────┐
 │ game-data  serde types + loading/validation of RON/JSON files        │
 └──────────────────────────────────────────────────────────────────────┘
+  game-setup (no engine, deterministic): maps → starting world (bases,
+  units), map checks, blank maps; used by the client and the editor
 ```
 
-**Dependency direction:** `game-editor → game-client → game-net → game-core ← game-data`.
+**Dependency direction:** `game-editor → game-client → game-setup → game-data → game-core`, and
+`game-client → game-net → game-core`.
 `game-core` depends on nothing project-external except tiny pure crates (if any).
 
 ## The core contract
@@ -75,8 +78,7 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
 `sim_sync`, `selection`, `hud`, `effects`, `audio`, `debug`.
 
 ## Client modules today (`crates/game-client/src`)
-- `lib.rs`: the modules below, public, for the game program and `game-editor`. `blank.rs`: `new_map`, a
-  blank playable map (the editor's New, and tests).
+- `lib.rs`: the modules below, public, for the game program and `game-editor`.
 - `main.rs`: parses arguments and loads the data files (`game_data::load_shipped_rules`, exit 65 if they fail)
   before Bevy starts, builds the app, maps `AppExit` to the process exit code.
 - `args.rs`: the game's CLI, parsed into a `Command::Run { mode, game }`. `Mode` (play, `--bench`,
@@ -89,7 +91,7 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
 - `staging.rs`: applies a screenshot's `Staging` to the starting world and the app (`stage`), checking every
   name and tile against the rules and the map; errors name the flag.
 - `app.rs`: builds the Bevy app per mode (play: winit window; screenshot: no window, `WinitPlugin` disabled,
-  schedule runner); builds the starting world (`scenario::start`), inserts the `Sim`, spawns terrain, camera and
+  schedule runner); takes the starting world `main` built (`game_setup::start` or `start_on_map`) and logs its notes, inserts the `Sim`, spawns terrain, camera and
   a basic sun; R (new map) in play mode only.
 - `sim.rs`: `Sim` resource holding the `game-core` `World` (read-only to everyone else) with its seed and a
   generation counter (`Sim::replace` starts over with a fresh world; views rebuild when the generation changes),
@@ -98,30 +100,10 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   terrain watches as it watches ticks. `ground_steps` asks
   the sim for the ground height under a float point; `to_fx_vec`/`to_vec2` convert map points (input-side float →
   fixed, fixed → float for rendering).
-- `scenario.rs`: the starting setup until missions exist: map and simulation from one seed; two players, each
-  with a construction yard on its own half of the map, at least 6 tiles from the centre line (rock sites are
-  scored by the drive to ore on the player's side of the centre line plus one sand step of cost per tile from
-  the site nearest a point 10 tiles west or east of the centre), a refinery beside it (the allowed site closest
-  to that ore by drive),
-  1000 credits (`World::set_credits`) and six units (tanks, harvesters) on the open tiles around the yard that
-  can drive to the refinery (`World::spawn_building`, `World::spawn_unit` before the first step). The best 24
-  yard sites are tried on a copy of the world; a trial counts if the refinery fits and every base still touches
-  the walkable region richest in ore (buildings can wall in a ramp or a neck). Of those, the kept one has room
-  for one of each building the yard makes (`room`), then gives every base ore of its own (each player's
-  nearest ore field by path nearer its refinery than any enemy's, `without_own_ore`), then the most room (up to
-  a proper base: 4 of each, walls aside, each with a free tile around it, where the AI's `find_site` puts them),
-  then the best score. Until a trial has both room for one of each and ore of its own, the search goes on (up to
-  240 sites, guided by `OwnOreGuess`); if a player still lacks ore of its own, setup starts over with that player
-  placed last. A base still short of room for a proper base gets rock grown around its yard (`pave_cramped_bases`:
-  flat sand and dunes at least 3 tiles from ore become rock in a circle widened until it fits, at most 16 tiles)
-  and the setup runs again on that map (up to 3 rounds); about a third of starts are paved. Setup takes about
-  0.6 to 2 s. `LOCAL_PLAYER` is player 0. The `Roster` resource maps unit kinds to models (by name) and players to team
-  colours. R (`new_map_on_key`) replaces the world with the next seed of a fixed SplitMix64 sequence.
-  `--seed` picks the first seed (`START_SEED`, 0, by default). On a map file (`--map`, `start_on_map`) none of
-  the site search runs: every yard is centred on its start, then each refinery placed beside it toward its own
-  ore (ore nearer its start than any other start), then credits and units; a yard or refinery that does not fit
-  is an error naming the player and start. `start_map` is what `--save-map` writes: the map a seed sets up on
-  (paved, without buildings) with each yard's centre as the start, so the same bases come back when it is played.
+- `scenario.rs`: the client's side of the starting setup (`game-setup`): `log_notes` logs what a setup noted
+  (warnings for what a player went without); R (`restart_on_key`, `restart_on_new_map`) replaces the world with
+  the next seed. `LOCAL_PLAYER` (player 0) lives in `sim.rs`; the `Roster` resource (`models/roster.rs`) maps unit
+  kinds to models (by name) and players to team colours.
 - `units.rs`: `UnitsPlugin` (M1-12): one model per sim unit (`UnitView { id, yaw }` on the model root), spawned,
   placed and despawned by unit id each frame. Drawn at `lerp(prev_pos, pos, Time<Fixed>::overstep_fraction)`, so
   motion is linear in time at any refresh rate (one tick behind the sim); height from the sim's ground, tilted with
@@ -202,7 +184,7 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   click queues (`Command::Queue`) or, on a ready building, starts placing; right click cancels
   (`Command::Cancel`); Rally, then a ground click, sets the rally point (`Command::SetRally`, right click on
   Rally clears it); flags mark rally points. Hover comes from Bevy's UI picking (`Hovered`). `--produce`
-  and `--rally` set up production for screenshots (`scenario::produce_orders`).
+  and `--rally` set up production for screenshots (`game_setup::produce_orders`).
 - `speed.rs`: `SpeedPlugin` (M1-14): P pauses, −/+ (and keypad) step through 0.5×–8× by scaling Bevy's virtual
   time, which feeds the fixed-timestep accumulator: more or fewer ticks per real second, same tick contents. The
   camera and the frame-time overlay use real time, so they keep working while paused.
@@ -267,16 +249,52 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   (`Ai::set_config`). A small egui notice under the top bar says what was reloaded, or why a file was not
   (parse error, or a change a running game cannot take). `models.ron` is not reloaded. Single-player only for
   now: in multiplayer the AI config would have to reach every peer too.
-- `scenario/check.rs` (M4-10): the map checks, on the start setup's own code: `build_start_bases` (shared with
-  `start_on_map`) builds every start's yard and refinery, then per start `room` against `full_room`, own ore
-  (`field_drives`, `without_own_ore`), and whether it stands on the main ground (the largest `Pathfinder`
-  region; every other region is reported closed). `MapCheck::plays` says whether a game can start on the map.
 - `bench.rs`: `--bench` runs the game in a window with vsync off, steps through the same settings on its own, records frame times and per-pass GPU times (Bevy's `RenderDiagnosticsPlugin`, timestamp
   queries), prints one table and exits.
 - `noise.rs`: float value noise and fBm (optionally tileable) for client visuals only.
 - `screenshot.rs`: renders into an offscreen 1600×900 image, waits until the render world has no pipelines
   compiling, then `--frames` more frames, captures with Bevy's `Screenshot`, writes an opaque PNG and exits
   (code 1 with a message on failure or after a 300 s timeout). Works without a display server.
+
+## Starting setup (`crates/game-setup`)
+Engine-free: depends on `game-core` and `game-data` only, and follows `game-core`'s determinism rules (no floats,
+no randomness but the seeds given, no hash-map iteration), since every machine of a game builds its starting
+world here. Entry points take `&Rules`, return `Started { world, notes }` and typed errors (`StartError`,
+`ProduceError`), and do not log: `Note`s say what is worth telling (a paved base, a reordered setup, a player
+without a yard site) and the program logs them.
+- `lib.rs`: the starting setup until missions exist: map and simulation from one seed; two players, each
+  with a construction yard on its own half of the map, at least 6 tiles from the centre line (rock sites are
+  scored by the drive to ore on the player's side of the centre line plus one sand step of cost per tile from
+  the site nearest a point 10 tiles west or east of the centre), a refinery beside it (the allowed site closest
+  to that ore by drive),
+  1000 credits (`World::set_credits`) and six units (tanks, harvesters) on the open tiles around the yard that
+  can drive to the refinery (`World::spawn_building`, `World::spawn_unit` before the first step). The best 24
+  yard sites are tried on a copy of the world; a trial counts if the refinery fits and every base still touches
+  the walkable region richest in ore (buildings can wall in a ramp or a neck). Of those, the kept one has room
+  for one of each building the yard makes (`room`), then gives every base ore of its own (each player's
+  nearest ore field by path nearer its refinery than any enemy's, `without_own_ore`), then the most room (up to
+  a proper base: 4 of each, walls aside, each with a free tile around it, where the AI's `find_site` puts them),
+  then the best score. Until a trial has both room for one of each and ore of its own, the search goes on (up to
+  240 sites, guided by `OwnOreGuess`); if a player still lacks ore of its own, setup starts over with that player
+  placed last. A base still short of room for a proper base gets rock grown around its yard (`pave_cramped_bases`:
+  flat sand and dunes at least 3 tiles from ore become rock in a circle widened until it fits, at most 16 tiles)
+  and the setup runs again on that map (up to 3 rounds); about a third of starts are paved. Setup takes about
+  0.6 to 2 s.
+  R moves on to the next seed of a fixed SplitMix64 sequence (`next_seed`).
+  `--seed` picks the first seed (`START_SEED`, 0, by default). On a map file (`--map`, `start_on_map`) none of
+  the site search runs: every yard is centred on its start, then each refinery placed beside it toward its own
+  ore (ore nearer its start than any other start), then credits and units; a yard or refinery that does not fit
+  is an error naming the player and start. `start_map` is what `--save-map` writes: the map a seed sets up on
+  (paved, without buildings) with each yard's centre as the start, so the same bases come back when it is played.
+- `siting.rs`: the generated-map base search above (`set_up_players`, `place_base` with its `Rank`,
+  `pave_cramped_bases`, `room`, the ore measures).
+- `bases.rs`: `build_start_bases`, the bases on a map file's starts (`start_on_map`, `editor_world`, the checks).
+- `pieces.rs`: `check_placed_unit` / `check_placed_building` (whether a piece a map places can be) and placing it.
+- `blank.rs`: `new_map`, a blank playable map (the editor's New, and tests).
+- `check.rs` (M4-10): the map checks, on the start setup's own code: `build_start_bases` (shared with
+  `start_on_map`) builds every start's yard and refinery, then per start `room` against `full_room`, own ore
+  (`field_drives`, `without_own_ore`), and whether it stands on the main ground (the largest `Pathfinder`
+  region; every other region is reported closed). `MapCheck::plays` says whether a game can start on the map.
 
 ## Editor program (`crates/game-editor`)
 The game and the editor are two programs (split 2026-12-09). `game-client` is a library (`src/lib.rs`: every
@@ -290,7 +308,7 @@ and `View`. `cargo build --release` builds both into `target/release`.
   (in `main.rs`) builds it in play or screenshot mode with the shared `base` (window, debug tools, egui) and `scene` (sim,
   terrain, camera, sun, picking, fog) but none of the game's plugins. `edit.rs` (no Bevy, tested): `Doc`, the
   `MapData` being edited, changed only by `Op`s turned into invertible `Change`s (undo/redo, strokes as one step,
-  dirty since save); `new_map` (from the client's `blank.rs`); `check` (would the file load). `mod.rs`: `Editor` resource, egui side panel,
+  dirty since save); `new_map` (`game_setup::blank`); `check` (would the file load). `mod.rs`: `Editor` resource, egui side panel,
   keys and buttons queue `Action`s that `perform` runs; `show_doc` puts an unstepped `World` on the edited map
   into the `Sim` (`Sim::show_edit` bumps `Sim::revision`, so the terrain re-meshes only changed chunks; a new
   size goes through `Sim::replace` and gets a new camera); start rings drawn with gizmos. Play this map saves to
@@ -316,7 +334,7 @@ and `View`. `cargo build --release` builds both into `target/release`.
   rock, mountain, dune and ore shares, seed with Next). Two stages, because the terrain alone takes
   milliseconds (12 ms at 128 tiles) and the start setup seconds (2 s at 128, 3.5 s at 256; up to a minute at
   512, hence the cap): while a slider is dragged `Action::Preview` makes the terrain without starts, letting
-  go (or a click, Generate) `Action::Generate` makes the full map (`scenario::start_map_with`). One job at a
+  go (or a click, Generate) `Action::Generate` makes the full map (`game_setup::start_map_with`). One job at a
   time on the `AsyncComputeTaskPool`; a newer job replaces a waiting one and a running full setup. Every map
   of one drag joins one `Doc` stroke, where repeated `Op::Replace`s merge into one step (first map to last).
   Any other action or a paint stroke cancels the generator; the checks wait while it is busy.
@@ -324,7 +342,7 @@ and `View`. `cargo build --release` builds both into `target/release`.
   centred on the cursor or a unit on the tile where it fits, `piece_fits` on the game's own placement rules; a drag
   that begins on a placed piece moves it; a right click removes it; `Op::Buildings`, `Op::Units`, and
   `Op::RemoveStart` takes a start's pieces with it and renumbers the later players). The editor's world is
-  `scenario::editor_world`: a yard on every start and every placed piece that fits, drawn by the game's
+  `game_setup::editor_world`: a yard on every start and every placed piece that fits, drawn by the game's
   `BuildingsPlugin` and `UnitsPlugin` (added to the editor app with the `Roster`); `Sim::show_edit` bumps
   `Sim::pieces` when the buildings or units differ, and those views draw everything again then (an edited world
   numbers them afresh). The checks report each placed piece the game would refuse as a problem of its player's
@@ -616,8 +634,8 @@ writes version 3. Version 3 (M4-11) adds `buildings` and `units` placed before t
 files); the loader checks the player has a start and the tile is on the map, the game the rest. Version 2 files
 load with none. Version 1 files (corner heights as base-36 digits) still load: `Relief::recover` gives levels
 (a tile's highest corner ÷ 4) and ramps (the generator's exact wedge), and the file is refused (`NotLevels`) if
-they do not give the stored corners back. `scenario::start_map` (`--save-map`; `start_map_with` for the editor's generator) carries the
-generator's own levels and ramps. The client builds the world from a loaded map (`scenario::start_on_map`): a
+they do not give the stored corners back. `game_setup::start_map` (`--save-map`; `start_map_with` for the editor's generator) carries the
+generator's own levels and ramps. The client builds the world from a loaded map (`game_setup::start_on_map`): a
 yard centred on each played start, then the placed buildings of played players, then a refinery for each player
 not given one; then the placed units of a player, or the starting group if it was given none. A placed piece of
 an unknown type or that does not fit stops the game with the reason (`PieceProblem`); pieces of starts not played

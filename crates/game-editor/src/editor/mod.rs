@@ -39,7 +39,6 @@ use game_client::camera::MapView;
 use game_client::hud::HudHover;
 use game_client::models::TeamColor;
 use game_client::picking::PickingSet;
-use game_client::scenario;
 use game_client::sim::Sim;
 use game_client::terrain::{self};
 use tools::{Brush, MAX_RADIUS, ORE_RANGE, TOOL_KEYS, TOOLS};
@@ -158,7 +157,7 @@ impl Editor {
             stroke: None,
             checks,
             placer: None,
-            generator: generator::Generator::new(scenario::default_params(start.seed)),
+            generator: generator::Generator::new(game_setup::default_params(start.seed)),
         }
     }
 
@@ -174,9 +173,9 @@ impl Editor {
 
     /// A world on the edited map, as the views show it: never stepped, with a construction
     /// yard on every start and the buildings and units the map places
-    /// ([`scenario::editor_world`]).
+    /// ([`game_setup::editor_world`]).
     pub fn world(&self) -> World {
-        scenario::editor_world(self.data(), self.seed, &self.rules)
+        game_setup::editor_world(self.data(), self.seed, &self.rules)
     }
 
     /// The [`Sim`] was given another world: show the map's again when the map editor or
@@ -405,7 +404,7 @@ fn save(data: &MapData, path: &Path) -> Result<(), String> {
 fn play(editor: &Editor) -> Result<Child, String> {
     let data = editor.data();
     edit::check(data).map_err(|error| format!("cannot play: {error}"))?;
-    scenario::start_on_map(data, editor.seed, editor.rules.clone())
+    game_setup::start_on_map(data, editor.seed, &editor.rules)
         .map_err(|error| format!("cannot play: {error}"))?;
     let path = std::env::temp_dir().join(format!("map-editor-play-{}.ron", std::process::id()));
     game_data::save_map(&path, data).map_err(|error| format!("cannot play: {error}"))?;
@@ -997,7 +996,7 @@ pub(crate) mod tests {
         click(&mut ed, Tool::Start, (49, 17));
         assert_eq!(ed.data().starts, [(14, 46), (49, 17)], "{:?}", ed.status);
 
-        let found = scenario::check::check(ed.data(), ed.seed, &ed.rules);
+        let found = game_setup::check::check(ed.data(), ed.seed, &ed.rules);
         assert!(found.clean(), "{found:#?}");
         // It saves, opens again unchanged, and a game starts on it.
         let path = scratch("from_scratch.ron");
@@ -1006,7 +1005,9 @@ pub(crate) mod tests {
         assert!(!ed.status.error, "{:?}", ed.status);
         let loaded = game_data::load_map(&path).expect("loads");
         assert_eq!(&loaded, ed.data());
-        let world = scenario::start_on_map(&loaded, ed.seed, ed.rules.clone()).expect("plays");
+        let world = game_setup::start_on_map(&loaded, ed.seed, &ed.rules)
+            .expect("plays")
+            .world;
         assert_eq!(world.buildings().len(), 4);
     }
 
@@ -1043,7 +1044,7 @@ pub(crate) mod tests {
         place(&mut ed, 1, building("gun_turret"), (43, 43));
         assert_eq!(ed.data().buildings.len(), 4);
 
-        let found = scenario::check::check(ed.data(), ed.seed, &ed.rules);
+        let found = game_setup::check::check(ed.data(), ed.seed, &ed.rules);
         assert!(found.plays(), "{found:#?}");
         let path = scratch("pre_placed.ron");
         ed.file = path.display().to_string();
@@ -1053,12 +1054,14 @@ pub(crate) mod tests {
         assert_eq!(&loaded, ed.data());
         assert_eq!(loaded.units[1], Placed::new(0, "tank", (23, 17)));
 
-        let world = scenario::start_on_map(&loaded, ed.seed, ed.rules.clone()).expect("plays");
+        let world = game_setup::start_on_map(&loaded, ed.seed, &ed.rules)
+            .expect("plays")
+            .world;
         let owned = |p: u8| world.buildings().iter().filter(|b| b.owner.0 == p).count();
         // Player 1: yard and its 3 placed; player 2: yard, turret and its own refinery.
         assert_eq!((owned(0), owned(1)), (4, 3));
         let units = |p: u8| world.units().iter().filter(|u| u.owner.0 == p).count();
-        assert_eq!((units(0), units(1)), (2, scenario::GROUP.len()));
+        assert_eq!((units(0), units(1)), (2, game_setup::GROUP.len()));
         // And the game runs on it.
         let mut world = world;
         for _ in 0..40 {

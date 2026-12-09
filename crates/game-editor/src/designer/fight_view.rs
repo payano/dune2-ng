@@ -11,8 +11,8 @@
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};
 use game_client::camera::MapView;
+use game_client::models::Roster;
 use game_client::models::{LibrarySet, ModelRecipes};
-use game_client::scenario::Roster;
 use game_client::sim::{Sim, SimEvents};
 use game_core::{Rules, TICKS_PER_SECOND};
 

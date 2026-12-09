@@ -7,7 +7,7 @@
 use std::process::ExitCode;
 
 use bevy::app::AppExit;
-use game_client::{app, args, models, scenario};
+use game_client::{app, args, models};
 
 /// Exit code for invalid command-line arguments (BSD `EX_USAGE`).
 const EXIT_USAGE: u8 = 64;
@@ -38,11 +38,11 @@ fn main() -> ExitCode {
         Ok(loaded) => loaded,
         Err(code) => return code,
     };
-    let seed = game.seed.unwrap_or(scenario::START_SEED);
-    let world = match &game.map {
+    let seed = game.seed.unwrap_or(game_setup::START_SEED);
+    let started = match &game.map {
         Some(path) => match load_map(path) {
-            Ok(data) => match scenario::start_on_map(&data, seed, rules) {
-                Ok(world) => world,
+            Ok(data) => match game_setup::start_on_map(&data, seed, &rules) {
+                Ok(started) => started,
                 Err(err) => {
                     eprintln!("error: {}: {err}", path.display());
                     return ExitCode::from(EXIT_DATA);
@@ -50,9 +50,9 @@ fn main() -> ExitCode {
             },
             Err(code) => return code,
         },
-        None => scenario::start(seed, rules),
+        None => game_setup::start(seed, &rules),
     };
-    let mut app = match app::build(mode, &game, world, seed, &ai, recipes) {
+    let mut app = match app::build(mode, &game, started, seed, &ai, recipes) {
         Ok(app) => app,
         Err(err) => {
             eprintln!("error: {err}");
@@ -86,7 +86,7 @@ fn load_map(path: &std::path::Path) -> Result<game_data::MapData, ExitCode> {
 }
 
 /// `--save-map`: writes the map the game would start on to `path`: the map file `map` as it
-/// loads, or the map generated from `seed` with its starts ([`scenario::start_map`]).
+/// loads, or the map generated from `seed` with its starts ([`game_setup::start_map`]).
 fn save_map(
     path: &std::path::Path,
     map: Option<std::path::PathBuf>,
@@ -102,7 +102,7 @@ fn save_map(
                 Ok(rules) => rules,
                 Err(code) => return code,
             };
-            match scenario::start_map(seed.unwrap_or(scenario::START_SEED), rules) {
+            match game_setup::start_map(seed.unwrap_or(game_setup::START_SEED), &rules) {
                 Ok(data) => data,
                 Err(err) => {
                     eprintln!("error: {err}");

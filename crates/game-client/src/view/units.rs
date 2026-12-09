@@ -23,8 +23,8 @@
 use bevy::prelude::*;
 use game_core::{UnitId, World};
 
+use crate::models::Roster;
 use crate::models::{ModelLibrary, TurretYaw, spawn_model};
-use crate::scenario::Roster;
 use crate::sim::{self, PiecesSeen, Sim};
 use crate::terrain::{self};
 
@@ -38,12 +38,13 @@ const START_YAW: f32 = std::f32::consts::PI;
 /// Half the distance over which the ground's slope is measured for a unit's tilt, in tiles.
 const TILT_REACH: f32 = 0.35;
 
+/// Draws the sim's units with the models the [`Roster`] gives them (inserted with the model
+/// recipes by [`scene`](crate::app::scene)).
 pub struct UnitsPlugin;
 
 impl Plugin for UnitsPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Roster>()
-            .add_systems(Update, sync_units.in_set(UnitsSet));
+        app.add_systems(Update, sync_units.in_set(UnitsSet));
     }
 }
 

@@ -21,8 +21,8 @@ use bevy::prelude::*;
 use game_core::{Event, TICKS_PER_SECOND, UnitId, World, Wreck, WreckId, Wrecked};
 
 use crate::fog::{self, Fog};
+use crate::models::Roster;
 use crate::models::{ModelLibrary, spawn_ruin, spawn_wreck};
-use crate::scenario::Roster;
 use crate::sim::{self, Sim, SimEvents};
 use crate::terrain::{self};
 use crate::view::buildings::{footprint_centre, footprint_placement};

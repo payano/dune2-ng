@@ -27,7 +27,7 @@ use super::style::{self, BUTTON_BG, BUTTON_HOVER, DIM, MARGIN, PANEL_BG, TEXT};
 use super::{HudBlock, HudInput, HudPanels, display_name};
 use crate::input::{CursorInput, CursorMode};
 use crate::picking::{PickingSet, Pointer};
-use crate::scenario::LOCAL_PLAYER;
+use crate::sim::LOCAL_PLAYER;
 use crate::sim::{self, PendingCommands, Sim};
 use crate::terrain::{self};
 

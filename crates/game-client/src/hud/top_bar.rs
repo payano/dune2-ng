@@ -11,7 +11,7 @@ use game_core::{Power, TICKS_PER_SECOND};
 use super::HudBlock;
 use super::style::{BAD, DIM, GOOD, PANEL_BG, TEXT, TOP_BAR_HEIGHT, TRACK, WARN, set_text, text};
 use crate::input::speed::GameSpeed;
-use crate::scenario::LOCAL_PLAYER;
+use crate::sim::LOCAL_PLAYER;
 use crate::sim::Sim;
 use crate::view::combat::armed_buildings;
 

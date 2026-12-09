@@ -32,7 +32,7 @@ use super::formation::{SPACING, formation, open_ground};
 use super::selection::{Selection, selectable};
 use super::{CursorInput, CursorMode, cursor_free};
 use crate::picking::Pointer;
-use crate::scenario::LOCAL_PLAYER;
+use crate::sim::LOCAL_PLAYER;
 use crate::sim::{self, PendingCommands, Sim};
 use crate::terrain::{self};
 use crate::view::units::UnitView;

@@ -23,8 +23,9 @@ use crate::camera::{Lens, MapView};
 use crate::fog::{self, Fog};
 use crate::input::orders::move_orders;
 use crate::input::selection::Selection;
+use crate::models::Roster;
 use crate::models::TeamColor;
-use crate::scenario::{LOCAL_PLAYER, Roster};
+use crate::sim::LOCAL_PLAYER;
 use crate::sim::{self, PendingCommands, Sim};
 
 /// The minimap's longest side, logical pixels; the image has as many pixels.

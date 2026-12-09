@@ -5,7 +5,10 @@
 //! changes it is [`World::step`], fed from [`PendingCommands`].
 
 use bevy::prelude::*;
-use game_core::{Command, Event, Fx, FxVec, TICKS_PER_SECOND, World};
+use game_core::{Command, Event, Fx, FxVec, PlayerId, TICKS_PER_SECOND, World};
+
+/// The player at this computer: the only one whose units can be selected and ordered.
+pub const LOCAL_PLAYER: PlayerId = PlayerId(0);
 
 /// The simulation. Read it freely; it changes only by [`Sim::step`] (the game's
 /// [`step_world`], the designer's test fight), by [`Sim::replace`]: starting over with a fresh
@@ -225,7 +228,7 @@ mod tests {
             .resource_mut::<PendingCommands>()
             .0
             .push(Command::move_to(
-                game_core::PlayerId(0),
+                PlayerId(0),
                 Vec::new(),
                 FxVec::new(Fx::ONE, Fx::ONE),
             ));

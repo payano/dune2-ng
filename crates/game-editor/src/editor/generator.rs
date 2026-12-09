@@ -5,7 +5,7 @@
 //! Making a map is two stages of very different cost. The terrain alone (the generator, with
 //! its levels and ramps) takes milliseconds: 12 ms for 128 × 128, about 50 ms for 256 × 256.
 //! The start setup a game does on it (bases sought, rock paved around cramped ones, the starts
-//! read back: [`scenario::start_map_with`]) takes seconds: about 2 s for 128 × 128, 3.5 s
+//! read back: [`game_setup::start_map_with`]) takes seconds: about 2 s for 128 × 128, 3.5 s
 //! for 256 × 256 (and up to a minute for 512 × 512, which is why the generator stops at
 //! [`GEN_MAX_SIDE`]). So while a slider is held the map shows the terrain alone, with no
 //! starts; letting go (or a click, a typed value, Generate) runs the whole setup. Both run on
@@ -22,7 +22,6 @@ use game_data::MapData;
 
 use super::edit::{NEW_MIN_SIDE, Op};
 use super::{Action, Editor, Status};
-use game_client::scenario;
 
 /// The largest side the generator makes: the start setup on a 512-tile map takes up to a
 /// minute.
@@ -33,7 +32,7 @@ pub const GEN_MAX_SIDE: i32 = 256;
 pub enum Stage {
     /// The terrain alone, with no starts: quick enough to follow a slider.
     Terrain,
-    /// The map a game would start on, with its starts ([`scenario::start_map_with`]).
+    /// The map a game would start on, with its starts ([`game_setup::start_map_with`]).
     Full,
 }
 
@@ -133,7 +132,9 @@ pub fn make(job: &Job, rules: &Rules) -> Result<MapData, String> {
             let relief = report.relief(&map);
             Ok(MapData::new(map, relief, Vec::new()))
         }
-        Stage::Full => scenario::start_map_with(&job.params, rules.clone()),
+        Stage::Full => {
+            game_setup::start_map_with(&job.params, rules).map_err(|error| error.to_string())
+        }
     }
 }
 
@@ -265,7 +266,7 @@ pub fn generator_ui(ui: &mut egui::Ui, generator: &mut Generator, actions: &mut 
             ui.end_row();
         });
     if new_seed {
-        p.seed = scenario::next_seed(p.seed);
+        p.seed = game_setup::next_seed(p.seed);
         changed = true;
     }
     generator.held = held;
@@ -331,21 +332,23 @@ mod tests {
             };
             let data = make(&job, &rules).expect("a map");
             assert_eq!((data.map.width(), data.map.height()), (side, side));
-            assert_eq!(data.starts.len(), usize::from(scenario::PLAYERS));
-            assert_eq!(data, scenario::start_map_with(&p, rules.clone()).unwrap());
+            assert_eq!(data.starts.len(), usize::from(game_setup::PLAYERS));
+            assert_eq!(data, game_setup::start_map_with(&p, &rules).unwrap());
             // It plays, and the checks pass on the default mix.
-            let world = scenario::start_on_map(&data, seed, rules.clone()).expect("plays");
+            let world = game_setup::start_on_map(&data, seed, &rules)
+                .expect("plays")
+                .world;
             assert_eq!(world.map().width(), side);
             assert!(crate::editor::edit::check(&data).is_ok());
         }
         // The default settings give the map of `--seed`.
         let job = Job {
-            params: scenario::default_params(3),
+            params: game_setup::default_params(3),
             stage: Stage::Full,
         };
         assert_eq!(
             make(&job, &rules).unwrap(),
-            scenario::start_map(3, rules.clone()).unwrap()
+            game_setup::start_map(3, &rules).unwrap()
         );
     }
 
@@ -414,7 +417,7 @@ mod tests {
         work(&mut ed, true);
         assert!(!ed.status.error, "{:?}", ed.status);
         assert!(!ed.generator.busy());
-        let full = scenario::start_map_with(&p, ed.rules.clone()).unwrap();
+        let full = game_setup::start_map_with(&p, &ed.rules).unwrap();
         assert_eq!(ed.data(), &full);
         assert_eq!(ed.seed, 4);
         assert_eq!(ed.doc.undo_count(), 1);

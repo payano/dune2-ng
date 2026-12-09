@@ -23,9 +23,9 @@ use crate::input::orders::OrdersPlugin;
 use crate::input::placement::PlacementPlugin;
 use crate::input::selection::SelectionPlugin;
 use crate::input::speed::SpeedPlugin;
-use crate::models::{ModelRecipes, ModelsPlugin};
+use crate::models::{ModelRecipes, ModelsPlugin, Roster};
 use crate::picking::PickingPlugin;
-use crate::scenario::{self, Roster};
+use crate::scenario;
 use crate::screenshot::{ScreenshotPlugin, ScreenshotTarget};
 use crate::sim::{self, Sim, SimPlugin};
 use crate::view::buildings::BuildingsPlugin;
@@ -35,22 +35,26 @@ use crate::{staging, terrain};
 /// Sky colour behind the map until M1-23 brings a real sky.
 const SKY: Color = Color::srgb(0.72, 0.62, 0.50);
 
-/// The app for `mode`, playing `game` from `world` (set up by `main`: [`scenario::start`] or
-/// [`scenario::start_on_map`]) whose simulation was seeded with `seed`. In play mode the
+/// The app for `mode`, playing `game` from the `started` world (set up by `main`:
+/// [`game_setup::start`] or [`game_setup::start_on_map`]; its notes are logged once the app
+/// runs) whose simulation was seeded with `seed`. In play mode the
 /// computer opponents play by `ai` (unless `--no-ai`); a screenshot's [`Staging`] is applied
-/// to `world` first ([`staging::stage`]), its `--ai` players also playing by `ai`.
+/// to the world first ([`staging::stage`]), its `--ai` players also playing by `ai`.
 ///
 /// # Errors
 /// The screenshot's staging cannot be applied: see [`staging::stage`].
 pub fn build(
     mode: Mode,
     game: &Game,
-    world: game_core::World,
+    started: game_setup::Started,
     seed: u64,
     ai: &game_core::AiConfig,
     recipes: ModelRecipes,
 ) -> Result<App, String> {
     let mut app = App::new();
+    let game_setup::Started { mut world, notes } = started;
+    // Once the log is set up.
+    app.add_systems(Startup, move || scenario::log_notes(&notes));
     let staging: Option<Staging> = mode.staging().cloned();
     let playing = matches!(mode, Mode::Play { .. });
     let view = base(&mut app, mode);
@@ -60,7 +64,7 @@ pub fn build(
             (
                 // Esc cancels building placement or a rally point first.
                 display::quit_on_escape.after(CursorInput),
-                scenario::new_map_on_key,
+                scenario::restart_on_key,
             ),
         );
         if !game.no_ai {
@@ -71,10 +75,6 @@ pub fn build(
     app.insert_resource(crate::fog::Fog {
         enabled: !game.no_fog,
     });
-    let roster = Roster::new(world.rules(), &recipes);
-    // Before the models plugin, which otherwise loads the shipped recipes itself.
-    app.insert_resource(recipes);
-    let mut world = world;
     if let Some(staging) = &staging {
         staging::stage(&mut app, staging, &mut world, ai)?;
     }
@@ -93,9 +93,8 @@ pub fn build(
         GroupsPlugin,
         crate::view::combat::CombatViewPlugin,
         crate::view::wrecks::WrecksPlugin,
-    ))
-    .insert_resource(roster);
-    scene(&mut app, Sim::new(world, seed), view);
+    ));
+    scene(&mut app, Sim::new(world, seed), recipes, view);
     Ok(app)
 }
 
@@ -156,9 +155,14 @@ pub fn base(app: &mut App, mode: Mode) -> View {
     view
 }
 
-/// What shows the map: the `sim`, terrain, camera, sun and light, picking and the fog.
-pub fn scene(app: &mut App, sim: Sim, view: View) {
+/// What shows the map: the `sim`, terrain, camera, sun and light, picking and the fog, and the
+/// models units and buildings are drawn with: the `recipes` and the [`Roster`] matching them to
+/// the sim's unit types.
+pub fn scene(app: &mut App, sim: Sim, recipes: ModelRecipes, view: View) {
+    let roster = Roster::new(sim.world().rules(), &recipes);
     app.insert_resource(sim)
+        .insert_resource(recipes)
+        .insert_resource(roster)
         .insert_resource(StartView(view))
         .insert_resource(ClearColor(SKY))
         .insert_resource(GlobalAmbientLight {

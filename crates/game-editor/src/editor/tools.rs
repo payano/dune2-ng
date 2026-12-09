@@ -32,9 +32,9 @@ use super::edit::Op;
 use super::{Editor, Status};
 use game_client::hud::HudHover;
 use game_client::picking::Pointer;
-use game_client::scenario::{self, PieceProblem, START_BUILDING};
 use game_client::sim::Sim;
 use game_client::terrain::{self};
+use game_setup::{PieceProblem, START_BUILDING};
 
 /// A tool in the toolbox.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -578,7 +578,7 @@ pub fn piece_fits(
         }
         _ => {}
     }
-    let world = scenario::editor_world(&others, editor.seed, &editor.rules);
+    let world = game_setup::editor_world(&others, editor.seed, &editor.rules);
     fits_on(&world, piece, building)
 }
 
@@ -588,9 +588,9 @@ pub fn piece_fits(
 /// Why not.
 pub fn fits_on(world: &World, piece: &Placed, building: bool) -> Result<(), String> {
     let fits = if building {
-        scenario::placed_building(world, piece).map(drop)
+        game_setup::check_placed_building(world, piece).map(drop)
     } else {
-        scenario::placed_unit(world, piece).map(drop)
+        game_setup::check_placed_unit(world, piece).map(drop)
     };
     fits.map_err(|why: PieceProblem| why.to_string())
 }

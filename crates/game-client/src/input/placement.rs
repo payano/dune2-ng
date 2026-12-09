@@ -39,7 +39,7 @@ use game_core::{BuildingKind, Command, PlaceError, World};
 
 use super::{CursorInput, CursorMode};
 use crate::picking::{PickingSet, Pointer};
-use crate::scenario::LOCAL_PLAYER;
+use crate::sim::LOCAL_PLAYER;
 use crate::sim::{PendingCommands, Sim};
 use crate::terrain::STEP_HEIGHT;
 use crate::view::buildings::footprint_placement;

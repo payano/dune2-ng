@@ -29,7 +29,7 @@ use game_core::{UnitId, World};
 use super::{CursorInput, cursor_free};
 use crate::models::Model;
 use crate::picking::{Picker, Pointer};
-use crate::scenario::LOCAL_PLAYER;
+use crate::sim::LOCAL_PLAYER;
 use crate::sim::Sim;
 use crate::view::units::{UnitView, UnitsSet};
 

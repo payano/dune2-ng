@@ -26,7 +26,7 @@ use bevy::render::render_resource::{AsBindGroup, Extent3d, TextureDimension, Tex
 use bevy::shader::ShaderRef;
 use game_core::{Remembered, Sight, Target, World};
 
-use crate::scenario::LOCAL_PLAYER;
+use crate::sim::LOCAL_PLAYER;
 use crate::sim::Sim;
 use crate::view::units::UnitView;
 

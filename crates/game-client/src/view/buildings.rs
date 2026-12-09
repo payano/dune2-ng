@@ -27,11 +27,11 @@ use bevy::prelude::*;
 use game_core::{BuildingId, Target, World};
 
 use crate::fog::{self, Fog};
+use crate::models::Roster;
 use crate::models::{
     BuildingModel, ModelLibrary, PartName, TurretYaw, set_construction, spawn_building,
     spawn_wall_join,
 };
-use crate::scenario::Roster;
 use crate::sim::{self, PiecesSeen, Sim};
 use crate::terrain::{self};
 use crate::view::units::{facing_yaw, turn_towards};
@@ -314,7 +314,7 @@ mod tests {
     use game_core::{Command, Map, PlayerId, Terrain};
 
     use super::*;
-    use crate::models::{BuildingModel, ModelsPlugin, PartName, TeamColor};
+    use crate::models::{BuildingModel, ModelRecipes, ModelsPlugin, PartName, TeamColor};
     use crate::sim::{PendingCommands, SimEvents, step_world};
 
     #[test]
@@ -408,6 +408,7 @@ mod tests {
             .insert_resource(Sim::new(world, 0))
             .init_resource::<PendingCommands>()
             .init_resource::<SimEvents>()
+            .insert_resource(ModelRecipes::load_shipped().expect("shipped recipes"))
             .add_plugins((ModelsPlugin, BuildingsPlugin));
         app.update();
         app.update();
@@ -468,6 +469,7 @@ mod tests {
             .insert_resource(Sim::new(rock_world(), 0))
             .init_resource::<PendingCommands>()
             .init_resource::<SimEvents>()
+            .insert_resource(ModelRecipes::load_shipped().expect("shipped recipes"))
             .add_plugins((ModelsPlugin, BuildingsPlugin));
         app.update();
         let wall = app
@@ -546,6 +548,7 @@ mod tests {
             .insert_resource(Sim::new(rock_world(), 0))
             .init_resource::<PendingCommands>()
             .init_resource::<SimEvents>()
+            .insert_resource(ModelRecipes::load_shipped().expect("shipped recipes"))
             .add_plugins((ModelsPlugin, BuildingsPlugin));
         app.update();
         app.update();

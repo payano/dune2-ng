@@ -20,7 +20,7 @@ use std::time::SystemTime;
 
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
-use game_core::{AiConfig, Command, Rules, World};
+use game_core::{AiConfig, Command, Rules, RulesChangeError, World};
 
 use crate::ai::AiPlayers;
 use crate::sim::{PendingCommands, Sim};
@@ -103,18 +103,45 @@ pub struct Reload {
     pub ai: AiConfig,
 }
 
+/// Why the data files cannot be put into play.
+#[derive(Debug)]
+pub enum ReloadError {
+    /// A file does not load.
+    Data(game_data::DataError),
+    /// The rules load, but the running game cannot take them ([`Rules::check_change`]).
+    Refused(RulesChangeError),
+}
+
+impl std::fmt::Display for ReloadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ReloadError::Data(error) => write!(f, "{error}"),
+            ReloadError::Refused(error) => write!(f, "not applied: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for ReloadError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            ReloadError::Data(error) => Some(error),
+            ReloadError::Refused(_) => None,
+        }
+    }
+}
+
 /// Loads the data files in `dir` and checks them against `world`.
 ///
 /// # Errors
 /// Why the files cannot be used: one that does not load, or rules the running game cannot
 /// take ([`Rules::check_change`]).
-pub fn load(dir: &Path, world: &World) -> Result<Reload, String> {
-    let rules = game_data::load_rules(dir).map_err(|e| e.to_string())?;
+pub fn load(dir: &Path, world: &World) -> Result<Reload, ReloadError> {
+    let rules = game_data::load_rules(dir).map_err(ReloadError::Data)?;
     world
         .rules()
         .check_change(&rules)
-        .map_err(|e| format!("not applied: {e}"))?;
-    let ai = game_data::load_ai(dir, &rules).map_err(|e| e.to_string())?;
+        .map_err(ReloadError::Refused)?;
+    let ai = game_data::load_ai(dir, &rules).map_err(ReloadError::Data)?;
     let rules = (rules != *world.rules()).then_some(rules);
     Ok(Reload { rules, ai })
 }
@@ -286,13 +313,15 @@ mod tests {
             "speed: \"2.5\",",
             "speed: 2.5,",
         );
-        let why = load(&dir, &world).expect_err("does not parse");
+        let why = load(&dir, &world).expect_err("does not parse").to_string();
         assert!(why.contains(game_data::UNITS_FILE), "{why}");
         std::fs::remove_dir_all(dir).ok();
 
         let dir = data_copy("refused");
         edit(&dir, game_data::UNITS_FILE, "\"tank\"", "\"heavy_tank\"");
         let why = load(&dir, &world).expect_err("a renamed type");
+        assert!(matches!(why, ReloadError::Refused(_)), "{why}");
+        let why = why.to_string();
         assert!(
             why.starts_with("not applied: the unit types changed"),
             "{why}"

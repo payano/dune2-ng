@@ -15,7 +15,7 @@ use bevy::prelude::*;
 use crate::debug::diag::{self, Toggles};
 use crate::input::selection::Selection;
 use crate::input::speed::GameSpeed;
-use crate::scenario::LOCAL_PLAYER;
+use crate::sim::LOCAL_PLAYER;
 use crate::sim::Sim;
 use crate::terrain::{ForceLevel, TerrainStats};
 

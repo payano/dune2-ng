@@ -1,6 +1,12 @@
 [workspace]
 resolver = "3"
-members = ["crates/game-core", "crates/game-data", "crates/game-client", "crates/game-editor"]
+members = [
+    "crates/game-core",
+    "crates/game-data",
+    "crates/game-setup",
+    "crates/game-client",
+    "crates/game-editor",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -10,6 +16,7 @@ publish = false
 [workspace.dependencies]
 game-core = { path = "crates/game-core" }
 game-data = { path = "crates/game-data" }
+game-setup = { path = "crates/game-setup" }
 game-client = { path = "crates/game-client" }
 # Data files: RON through serde. Versions already in the lock file via Bevy.
 serde = { version = "1", features = ["derive"] }

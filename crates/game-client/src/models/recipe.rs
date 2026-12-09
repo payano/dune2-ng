@@ -166,11 +166,13 @@ pub enum Form {
 }
 
 /// What is wrong with a models file.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug)]
 pub enum RecipeError {
     NoDataDir,
-    Io(String),
-    Parse(String),
+    Io(std::io::Error),
+    Parse(ron::error::SpannedError),
+    /// The file parses but has no models: units would have nothing to be drawn with.
+    NoModels,
     /// In which model (or piece), and what.
     Invalid {
         model: String,
@@ -184,9 +186,20 @@ impl fmt::Display for RecipeError {
             RecipeError::NoDataDir => write!(f, "no data directory with {MODELS_FILE}"),
             RecipeError::Io(e) => write!(f, "{MODELS_FILE}: {e}"),
             RecipeError::Parse(e) => write!(f, "{MODELS_FILE}: {e}"),
+            RecipeError::NoModels => write!(f, "{MODELS_FILE}: no models"),
             RecipeError::Invalid { model, problem } => {
                 write!(f, "{MODELS_FILE}: model '{model}': {problem}")
             }
+        }
+    }
+}
+
+impl std::error::Error for RecipeError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            RecipeError::Io(e) => Some(e),
+            RecipeError::Parse(e) => Some(e),
+            RecipeError::NoDataDir | RecipeError::NoModels | RecipeError::Invalid { .. } => None,
         }
     }
 }
@@ -199,7 +212,7 @@ pub fn parse_file(text: &str) -> Result<ModelsFile, RecipeError> {
     ron::Options::default()
         .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
         .from_str(text)
-        .map_err(|e| RecipeError::Parse(e.to_string()))
+        .map_err(RecipeError::Parse)
 }
 
 /// The checked recipes, ready to build: the client's resource for them.
@@ -237,8 +250,7 @@ impl ModelRecipes {
     /// # Errors
     /// Unreadable, or see [`ModelRecipes::parse`].
     pub fn load(dir: &Path) -> Result<ModelRecipes, RecipeError> {
-        let text = std::fs::read_to_string(dir.join(MODELS_FILE))
-            .map_err(|e| RecipeError::Io(e.to_string()))?;
+        let text = std::fs::read_to_string(dir.join(MODELS_FILE)).map_err(RecipeError::Io)?;
         ModelRecipes::parse(&text)
     }
 
@@ -274,7 +286,7 @@ impl ModelRecipes {
             }
         }
         if file.models.is_empty() {
-            return Err(RecipeError::Parse("no models".into()));
+            return Err(RecipeError::NoModels);
         }
         for (i, recipe) in file.models.iter().enumerate() {
             let invalid = |problem: String| RecipeError::Invalid {

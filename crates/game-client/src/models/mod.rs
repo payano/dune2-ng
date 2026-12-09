@@ -31,9 +31,11 @@
 
 pub mod kit;
 pub mod recipe;
+mod roster;
 mod structures;
 
 pub use recipe::ModelRecipes;
+pub use roster::Roster;
 
 use bevy::prelude::*;
 use game_core::BuildingKind;
@@ -45,17 +47,14 @@ use crate::fog::{FoggedMaterial, fogged};
 use crate::sim::Sim;
 
 /// Registers model building and the systems that animate model parts. Unit models are built
-/// from the [`ModelRecipes`] resource, or the shipped recipes if the app has none; replacing
-/// the resource builds the library again (the designer's test fight shows unsaved models)
-/// before units are drawn, and models already drawn keep their old meshes.
+/// from the [`ModelRecipes`] resource, which the app inserts ([`scene`](crate::app::scene)
+/// does, with the [`Roster`]); replacing it builds the library again (the designer's test fight
+/// shows unsaved models) before units are drawn, and models already drawn keep their old
+/// meshes.
 pub struct ModelsPlugin;
 
 impl Plugin for ModelsPlugin {
     fn build(&self, app: &mut App) {
-        if !app.world().contains_resource::<ModelRecipes>() {
-            let recipes = ModelRecipes::load_shipped().expect("the shipped models.ron loads");
-            app.insert_resource(recipes);
-        }
         app.add_systems(Startup, build_library).add_systems(
             Update,
             (
@@ -70,7 +69,7 @@ impl Plugin for ModelsPlugin {
 }
 
 /// Where the library is built again after [`ModelRecipes`] changed: systems replacing the
-/// recipes (and the [`Roster`](crate::scenario::Roster) that goes with them) run before it.
+/// recipes (and the [`Roster`] that goes with them) run before it.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct LibrarySet;
 

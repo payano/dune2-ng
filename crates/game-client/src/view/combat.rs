@@ -24,7 +24,7 @@ use game_core::{Building, PlayerId, ProjectileId, Target, World};
 use crate::camera::MapView;
 use crate::fog::{self, Fog};
 use crate::input::selection::Selection;
-use crate::scenario::LOCAL_PLAYER;
+use crate::sim::LOCAL_PLAYER;
 use crate::sim::{self, Sim};
 use crate::terrain::{self};
 use crate::view::buildings::footprint_centre;

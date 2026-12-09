@@ -17,6 +17,7 @@ Prefer solutions Claude can verify itself (tests, headless runs, screenshots) ov
 ```
 crates/game-core/    deterministic simulation (NO engine, NO floats, NO I/O)
 crates/game-data/    data formats + loading (units, maps, missions; serde/RON)
+crates/game-setup/   starting worlds: maps → bases and units, map checks (NO engine; deterministic like game-core)
 crates/game-net/     lockstep networking (later)
 crates/game-client/  Bevy 3D frontend: render, input, UI, audio → library + the game executable
 crates/game-editor/  map editor and unit designer → the editor executable (on game-client's library)

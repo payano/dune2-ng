@@ -13,8 +13,8 @@ use crate::input::orders::ScreenOrders;
 use crate::input::placement::ScreenGhost;
 use crate::input::selection::ScreenSelect;
 use crate::picking::ScreenPick;
-use crate::scenario::{self, LOCAL_PLAYER};
 use crate::sim;
+use crate::sim::LOCAL_PLAYER;
 use crate::view::buildings::ScreenConstruct;
 use crate::view::wrecks::StartEvents;
 
@@ -92,7 +92,7 @@ fn spawn(world: &mut World, units: &[(String, u8, (i32, i32))]) -> Result<(), St
     for (name, player, at) in units {
         unit_kind(world.rules(), "--spawn", name)?;
         let piece = game_data::map_file::Placed::new(*player, name.as_str(), *at);
-        let kind = scenario::placed_unit(world, &piece)
+        let kind = game_setup::check_placed_unit(world, &piece)
             .map_err(|problem| format!("--spawn {name} at {at:?}: {problem}"))?;
         world.spawn_unit(PlayerId(*player), kind, FxVec::tile_center(at.0, at.1));
     }
@@ -101,7 +101,7 @@ fn spawn(world: &mut World, units: &[(String, u8, (i32, i32))]) -> Result<(), St
 
 /// `--produce`: queues each type at the local player's first producer that makes it.
 fn produce(world: &mut World, names: &[String]) -> Result<(), String> {
-    let orders = scenario::produce_orders(world, LOCAL_PLAYER, names)
+    let orders = game_setup::produce_orders(world, LOCAL_PLAYER, names)
         .map_err(|error| format!("--produce: {error}"))?;
     for order in &orders {
         if let Command::Queue { producer, item, .. } = order
@@ -181,7 +181,7 @@ mod tests {
     use crate::args::GhostSpec;
 
     fn world() -> World {
-        scenario::start(0, game_data::load_shipped_rules().expect("shipped data"))
+        game_setup::start(0, &game_data::load_shipped_rules().expect("shipped data")).world
     }
 
     fn stage_on(staging: &Staging, world: &mut World) -> Result<App, String> {
@@ -213,7 +213,7 @@ mod tests {
             }),
             ..Staging::default()
         };
-        let error = stage_on(&ghost, &mut world).err().expect("refused");
+        let error = stage_on(&ghost, &mut world).map(drop).expect_err("refused");
         assert!(
             error.starts_with("--ghost: no building type 'castle'"),
             "{error}"
@@ -223,7 +223,7 @@ mod tests {
             spawn: vec![("dragon".into(), 0, (1, 1))],
             ..Staging::default()
         };
-        let error = stage_on(&spawn, &mut world).err().expect("refused");
+        let error = stage_on(&spawn, &mut world).map(drop).expect_err("refused");
         assert!(
             error.starts_with("--spawn: no unit type 'dragon'"),
             "{error}"
@@ -240,14 +240,16 @@ mod tests {
             spawn: vec![(unit.clone(), 0, yard)],
             ..Staging::default()
         };
-        let error = stage_on(&blocked, &mut world).err().expect("refused");
+        let error = stage_on(&blocked, &mut world)
+            .map(drop)
+            .expect_err("refused");
         assert!(error.contains("not on open ground"), "{error}");
         let units = world.units().len();
         let open = Staging {
             spawn: vec![(unit, 1, open_tile(&world))],
             ..Staging::default()
         };
-        stage_on(&open, &mut world).expect("staged");
+        let _staged = stage_on(&open, &mut world).expect("staged");
         assert_eq!(world.units().len(), units + 1);
     }
 
