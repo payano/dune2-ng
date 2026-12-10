@@ -1,0 +1,280 @@
+//! The serde form of the data files in `assets/data` and their parsing: the files as written,
+//! before any name is looked up or value converted (see `rules` and `ai` for that).
+
+use std::collections::BTreeMap;
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
+use crate::{DataError, Decimal};
+
+/// File name of the unit types in the data directory.
+pub const UNITS_FILE: &str = "units.ron";
+/// File name of the building types in the data directory.
+pub const BUILDINGS_FILE: &str = "buildings.ron";
+/// File name of the armour and weapon types in the data directory.
+pub const WEAPONS_FILE: &str = "weapons.ron";
+/// File name of the computer players' settings in the data directory.
+pub const AI_FILE: &str = "ai.ron";
+
+/// `ai.ron` (see [`AiConfig`](game_core::AiConfig)).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AiFile {
+    /// Seconds between decisions at 1× game speed; rounded down to whole ticks, at least one.
+    pub think_interval: Decimal,
+    /// Building type names, in the order they are built.
+    pub build_order: Vec<String>,
+    pub harvesters_per_refinery: u32,
+    pub first_wave: u32,
+    pub wave_growth: u32,
+    pub max_wave: u32,
+    /// Tiles.
+    pub defence_radius: i32,
+    /// Tiles.
+    pub rally_distance: i32,
+}
+
+/// `units.ron`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UnitsFile {
+    pub units: Vec<UnitDef>,
+}
+
+/// One unit type in `units.ron`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UnitDef {
+    /// Identifier used by maps, missions and the client.
+    pub name: String,
+    /// Top speed in tiles per second at 1× game speed.
+    pub speed: Decimal,
+    /// Present for units that harvest ore.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harvester: Option<HarvesterDef>,
+    /// How it is produced; absent for units only placed by a map or mission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<BuildDef>,
+    /// Hit points.
+    pub health: u32,
+    /// Name of its armour type in `weapons.ron`.
+    pub armour: String,
+    /// Name of the weapon it fires, from `weapons.ron`; absent for unarmed units.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weapon: Option<String>,
+    /// How far it sees, in tiles.
+    pub sight: i32,
+}
+
+/// How a unit or building type is produced (see [`Recipe`](game_core::Recipe)).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BuildDef {
+    /// Name of the building type that makes it.
+    pub at: String,
+    /// Credits.
+    pub cost: u32,
+    /// Production time in seconds at 1× game speed; rounded down to whole ticks, at least one.
+    /// Left out for walls, which are placed at once and never produced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time: Option<Decimal>,
+}
+
+/// A harvester's hold and rates in `units.ron` (see [`HarvesterStats`](game_core::HarvesterStats)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HarvesterDef {
+    /// Ore units carried when full.
+    pub capacity: u32,
+    /// Ore units gathered per second.
+    pub gather_rate: u32,
+    /// Ore units unloaded per second (one credit each).
+    pub unload_rate: u32,
+}
+
+/// `buildings.ron`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BuildingsFile {
+    /// The most tiles of gap between a new building and its owner's nearest building.
+    pub build_distance: i32,
+    /// Production speed in percent that a player short of power never drops below.
+    pub low_power_min_speed: u32,
+    pub buildings: Vec<BuildingDef>,
+}
+
+/// One building type in `buildings.ron`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BuildingDef {
+    /// Identifier used by maps, missions and the client.
+    pub name: String,
+    /// Footprint `(width, height)` in tiles.
+    pub size: (i32, i32),
+    /// Harvesters unload here.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub refinery: bool,
+    /// Power supplied (positive) or used (negative) while it stands.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub power: i32,
+    /// How it is produced; absent for buildings only placed by a map or mission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<BuildDef>,
+    /// Hit points.
+    pub health: u32,
+    /// Name of its armour type in `weapons.ron`.
+    pub armour: String,
+    /// How far it sees from the middle of its footprint, in tiles.
+    pub sight: i32,
+    /// Name of the weapon it fires, from `weapons.ron`; absent for unarmed buildings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weapon: Option<String>,
+    /// A wall segment: 1×1, placed at once from its `build.at` building and paid then
+    /// (`build` without a `time`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub wall: bool,
+}
+
+/// `weapons.ron`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WeaponsFile {
+    /// How far beyond its weapon's range a unit on an attack-move or guard order chases an
+    /// enemy, in tiles.
+    pub chase_range: Decimal,
+    /// Seconds the wreck of a destroyed unit stays, at 1× game speed; rounded down to whole
+    /// ticks, `"0"` for none.
+    pub wreck_time: Decimal,
+    /// Seconds the ruin of a destroyed building stays, like `wreck_time`.
+    pub ruin_time: Decimal,
+    /// How far beyond an armed enemy's weapon range harvesters keep away, in tiles.
+    pub threat_margin: Decimal,
+    /// Seconds harvesters remember where they met an armed enemy, like `wreck_time`.
+    pub threat_time: Decimal,
+    /// Armour type names.
+    pub armours: Vec<String>,
+    pub weapons: Vec<WeaponDef>,
+}
+
+/// One weapon type in `weapons.ron` (see [`WeaponType`](game_core::WeaponType)).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WeaponDef {
+    /// Identifier units name it by.
+    pub name: String,
+    /// Hit points a hit takes before armour.
+    pub damage: u32,
+    /// Range in tiles.
+    pub range: Decimal,
+    /// Seconds between shots at 1× game speed; rounded down to whole ticks, at least one.
+    pub reload: Decimal,
+    /// Projectile speed in tiles per second at 1× game speed.
+    pub projectile_speed: Decimal,
+    /// Percent of `damage` dealt to each armour type, by name; armour types left out take
+    /// 100%.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub versus: BTreeMap<String, u32>,
+}
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's signature")]
+fn is_zero(value: &i32) -> bool {
+    *value == 0
+}
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's signature")]
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// Parses the RON text of the data file named `file`.
+fn parse<T: DeserializeOwned>(file: &str, text: &str) -> Result<T, DataError> {
+    ron::from_str(text).map_err(|error| DataError::Parse {
+        file: file.into(),
+        error: Box::new(error),
+    })
+}
+
+/// Parses `units.ron` text.
+///
+/// # Errors
+/// The RON error with its position.
+pub fn parse_units(text: &str) -> Result<UnitsFile, DataError> {
+    parse(UNITS_FILE, text)
+}
+
+/// Parses `buildings.ron` text.
+///
+/// # Errors
+/// The RON error with its position.
+pub fn parse_buildings(text: &str) -> Result<BuildingsFile, DataError> {
+    parse(BUILDINGS_FILE, text)
+}
+
+/// Parses `weapons.ron` text.
+///
+/// # Errors
+/// The RON error with its position.
+pub fn parse_weapons(text: &str) -> Result<WeaponsFile, DataError> {
+    parse(WEAPONS_FILE, text)
+}
+
+/// Parses `ai.ron` text.
+///
+/// # Errors
+/// The RON error with its position.
+pub fn parse_ai(text: &str) -> Result<AiFile, DataError> {
+    parse(AI_FILE, text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data_dir::read_shipped;
+
+    #[test]
+    fn the_shipped_files_parse() {
+        assert!(
+            !parse_units(&read_shipped(UNITS_FILE))
+                .expect("units")
+                .units
+                .is_empty()
+        );
+        let buildings = parse_buildings(&read_shipped(BUILDINGS_FILE)).expect("buildings");
+        assert!(!buildings.buildings.is_empty());
+        assert!(
+            !parse_weapons(&read_shipped(WEAPONS_FILE))
+                .expect("weapons")
+                .armours
+                .is_empty()
+        );
+        assert!(
+            !parse_ai(&read_shipped(AI_FILE))
+                .expect("ai")
+                .build_order
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn float_literals_are_refused() {
+        let error = parse_units(r#"(units: [(name: "tank", speed: 2.5)])"#).unwrap_err();
+        assert!(matches!(error, DataError::Parse { .. }), "{error}");
+        let error = parse_units(r#"(units: [(name: "tank", speed: "2.5x")])"#).unwrap_err();
+        assert!(error.to_string().contains("decimal"), "{error}");
+    }
+
+    #[test]
+    fn a_parse_error_names_its_file() {
+        let error = parse_weapons("(").unwrap_err();
+        assert!(
+            matches!(&error, DataError::Parse { file, .. } if file == WEAPONS_FILE),
+            "{error}"
+        );
+        let error = parse_ai("(").unwrap_err();
+        assert!(
+            matches!(&error, DataError::Parse { file, .. } if file == AI_FILE),
+            "{error}"
+        );
+    }
+}
