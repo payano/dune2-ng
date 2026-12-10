@@ -14,13 +14,13 @@
 //!    room. Among equally deep tiles, a *ridge* field that peaks along winding lines, plus
 //!    elevation, decides, so mountains form ridges through the plateaus rather than filling them.
 //!    Where ridges close a ring around room for a base, a pass is kept open through them (see
-//!    [`passes`](self::passes)).
+//!    `passes`).
 //! 3. **Dunes** are the lowland tiles highest on a *dune* field whose lattice is stretched along
 //!    a map diagonal, which draws elongated belts.
 //! 4. **Heights**: solid highland becomes plateaus with cliff edges, mountains rise above them,
 //!    and ramps join the walkable regions, with more on large plateaus. A plateau no ramp fits
 //!    that has room for a base is sunk to the ground around it (see
-//!    [`elevation`](self::elevation) for the rules).
+//!    `elevation` for the rules).
 //! 5. **Ore** lies on the lowland (sand and dune) tiles highest on a finer *ore* field, which
 //!    makes compact fields. Tiles deep inside a field carry more ore than its rim. Where a base
 //!    area would be more than a short drive from ore, the field is raised near it (see
@@ -60,12 +60,12 @@ pub struct MapGenParams {
     pub height: i32,
     /// Seed for all randomness in generation. Independent of the world's simulation seed.
     pub seed: u64,
-    /// Share of tiles that are [`Terrain::Rock`](crate::Terrain::Rock), in percent.
+    /// Share of tiles that are [`Terrain::Rock`], in percent.
     pub rock_pct: u8,
-    /// Share of tiles that are [`Terrain::Mountain`](crate::Terrain::Mountain), in percent.
+    /// Share of tiles that are [`Terrain::Mountain`], in percent.
     /// Mountains sit inside rock regions where the rock share allows, not in open sand.
     pub mountain_pct: u8,
-    /// Share of tiles that are [`Terrain::Dunes`](crate::Terrain::Dunes), in percent.
+    /// Share of tiles that are [`Terrain::Dunes`], in percent.
     pub dunes_pct: u8,
     /// Share of tiles that carry ore, in percent. Ore lies only on sand and dunes, in clustered
     /// fields rather than scattered single tiles.
@@ -131,8 +131,8 @@ const ORE_RAMP: u32 = 4096;
 /// - Each terrain's share and the ore share land within one percentage point (or one tile on
 ///   tiny maps) of the requested value: thresholds come from the noise distribution, not from
 ///   fixed cut-offs.
-/// - Every ore tile is [`Terrain::Sand`](crate::Terrain::Sand) or
-///   [`Terrain::Dunes`](crate::Terrain::Dunes) with a non-zero amount; all other tiles have none.
+/// - Every ore tile is [`Terrain::Sand`] or
+///   [`Terrain::Dunes`] with a non-zero amount; all other tiles have none.
 /// - Heights: lowland lies at level 0, solid highland at level 1 with a ring of cliff tiles,
 ///   mountains at level 2. Ramps join every walkable region to the largest one, except the
 ///   regions [`generate_with_report`] lists as closed.

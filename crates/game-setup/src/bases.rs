@@ -8,7 +8,7 @@ use crate::pieces::{PieceProblem, spawn_placed_building};
 use crate::siting::{distance_sq, footprint, place_refinery};
 use crate::{START_BUILDING, START_REFINERY};
 
-/// What [`build_start_bases`] built.
+/// What `build_start_bases` built.
 pub(crate) struct StartSetup {
     /// Per start, its base or why it got none.
     pub bases: Vec<Result<StartBase, BaseProblem>>,
@@ -16,7 +16,7 @@ pub(crate) struct StartSetup {
     pub buildings: Vec<(usize, PieceProblem)>,
 }
 
-/// Where a base set up on a start of a map file stands ([`build_start_bases`]): each building
+/// Where a base set up on a start of a map file stands (`build_start_bases`): each building
 /// as its origin and size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StartBase {
@@ -25,7 +25,7 @@ pub struct StartBase {
     pub refinery: Option<((i32, i32), (i32, i32))>,
 }
 
-/// Why a start of a map file gets no base ([`build_start_bases`]).
+/// Why a start of a map file gets no base (`build_start_bases`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BaseProblem {
     /// The construction yard does not fit centred on the start.

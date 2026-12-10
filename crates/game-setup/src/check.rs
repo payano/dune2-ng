@@ -5,10 +5,10 @@
 //! walkable region apart from the largest (the main ground) is closed, so no ground unit gets
 //! there or out ([`Pathfinder::region`]: plateaus without a ramp, pockets walled in by
 //! mountains). Then the bases are built as [`start_on_map`](crate::start_on_map) builds them
-//! ([`build_start_bases`]), on every start (a game plays the first [`PLAYERS`]), and for each
-//! start: its yard fits and its refinery has a site; its base has room to grow ([`room`], as
+//! (`build_start_bases`), on every start (a game plays the first [`PLAYERS`]), and for each
+//! start: its yard fits and its refinery has a site; its base has room to grow (`room`, as
 //! the generated starts are paved to have); its harvesters reach ore, and the nearest field
-//! they reach is nearer this base than any other ([`without_own_ore`]); it stands on the main
+//! they reach is nearer this base than any other (`without_own_ore`); it stands on the main
 //! ground; every building and unit the map places for its player has a known type and fits
 //! where it stands.
 

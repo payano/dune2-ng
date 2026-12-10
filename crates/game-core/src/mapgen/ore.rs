@@ -5,9 +5,9 @@
 //! field. Once the heights and ramps are final, the generator therefore measures, for every
 //! *base area* ([`base_areas`]), the cheapest drive from it to ore with the pathfinder's costs.
 //! For each area further than [`MAX_ORE_DRIVE`] it raises the ore field around a lowland tile
-//! a short drive from the area ([`bump_centre`]), then selects ore again: the same number of
+//! a short drive from the area (`bump_centre`), then selects ore again: the same number of
 //! tiles, now including a field near the area, with the fields elsewhere a little smaller.
-//! That repeats until every area is close enough, for at most [`MAX_ROUNDS`] rounds.
+//! That repeats until every area is close enough, for at most `MAX_ROUNDS` rounds.
 
 use alloc::collections::BinaryHeap;
 use alloc::vec;

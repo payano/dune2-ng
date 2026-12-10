@@ -193,7 +193,7 @@ impl std::fmt::Display for StartError {
 impl std::error::Error for StartError {}
 
 /// Builds the starting world from `seed` (map and simulation alike) with `rules`. Where a base
-/// lacks room for a proper base, rock is grown around it ([`pave_cramped_bases`]) and the
+/// lacks room for a proper base, rock is grown around it (`pave_cramped_bases`) and the
 /// bases are placed again on that map. A player without a site for its yard is a [`Note`],
 /// not an error: the game still plays.
 pub fn start(seed: u64, rules: &Rules) -> Started {

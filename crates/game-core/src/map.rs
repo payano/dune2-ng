@@ -92,7 +92,7 @@ pub struct Map {
 
 impl Map {
     /// The largest accepted width and height. Well above the planned 256×256 maximum, and small
-    /// enough that any position or offset on the map fits comfortably in an [`Fx`](crate::Fx).
+    /// enough that any position or offset on the map fits comfortably in an [`Fx`].
     pub const MAX_SIDE: i32 = 1024;
 
     /// Height steps per plateau level: the height of one cliff, and the length in tiles of a

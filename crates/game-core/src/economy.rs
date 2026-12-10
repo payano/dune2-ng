@@ -1,7 +1,7 @@
 //! The economy: credits and the harvester loop.
 //!
 //! Every player has a credit balance ([`World::credits`](crate::World::credits)). Credits come
-//! from ore: harvesters (units whose type has [`HarvesterStats`]) gather it from the map's ore
+//! from ore: harvesters (units whose type has [`HarvesterStats`](crate::HarvesterStats)) gather it from the map's ore
 //! layer and unload it at their owner's refineries (building types with
 //! [`BuildingType::refinery`](crate::BuildingType::refinery)), one credit per ore unit.
 //!
@@ -14,7 +14,7 @@
 //!   drives to the nearest ore tile by path ([`nearest_ore`]); with no ore in reach it brings
 //!   what it carries to a refinery, or rests if empty.
 //! - **Return** to a refinery: drives to the nearest tile, by path, beside one of its owner's
-//!   refineries ([`nearest_dock`]). As soon as it touches the footprint it stops
+//!   refineries (`nearest_dock`). As soon as it touches the footprint it stops
 //!   and unloads. If the refinery is gone it goes back to gathering, which sends it to another.
 //! - **Unload**: moves [`per_tick`] of its unload rate from its hold to its owner's credits,
 //!   then gathers again.
@@ -54,7 +54,7 @@
 //!   [`ore_route`]). Harvesters unloading or under a player's order carry on.
 //!
 //! "Nearest" is by path cost, the pathfinder's, found by a bounded Dijkstra flood
-//! ([`flood`]), so a field just below a cliff counts as far if the ramp is far. Everything
+//! (`flood`), so a field just below a cliff counts as far if the ramp is far. Everything
 //! here is integer maths on the tile grid with explicit tie-breaks, so it is deterministic.
 
 use alloc::collections::BinaryHeap;
@@ -176,7 +176,7 @@ pub fn nearest_ore(
 }
 
 /// The way to the ore tile a harvester at `from` should drive to, if any, from `from` to that
-/// tile: the nearest tile with ore by path cost ([`flood`]), among the first
+/// tile: the nearest tile with ore by path cost (`flood`), among the first
 /// [`ORE_SEARCH_TILES`] tiles reached, that can be reached without coming near a threat in
 /// `avoid`. The search enters no tile whose centre lies within a threat's reach plus
 /// [`THREAT_CLEARANCE`], except inside threats that come that near `from` itself, where it
@@ -232,7 +232,7 @@ pub(crate) fn distance_sq(a: FxVec, b: FxVec) -> i64 {
 
 /// The refinery of `owner` a harvester at `from` should unload at, and the way to the tile to
 /// drive to (from `from` to that tile): the passable tile touching one of `owner`'s
-/// refineries (edge or corner) that is nearest by path cost ([`flood`]); ties to the lower
+/// refineries (edge or corner) that is nearest by path cost (`flood`); ties to the lower
 /// building id. A harvester already touching a refinery gets its own tile. The search keeps
 /// away from the threats in `avoid` as [`ore_route`] does, if it can; if no dock can be
 /// reached that way, it ignores them. `None` if no dock is in `from`'s region, which is
