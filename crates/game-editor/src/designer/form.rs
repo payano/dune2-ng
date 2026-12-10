@@ -167,12 +167,17 @@ impl Form<'_> {
 
 /// A text field for a decimal: the value changes once the text reads as one; text that does
 /// not stays (in red) while it is typed.
+///
+/// The text is kept with the value it was typed for, and shown again until the value changes
+/// some other way (Revert, another entry). Comparing the text with the value instead would
+/// drop half-typed text such as `1.` at the next frame, and `2.50` too: a `Decimal` keeps its
+/// scale.
 fn decimal_field(ui: &mut egui::Ui, salt: &str, value: &mut Decimal) {
     let id = ui.make_persistent_id(("decimal", salt));
     let mut text: String = ui
-        .data_mut(|d| d.get_temp::<String>(id))
-        .filter(|t| t.parse::<Decimal>().ok() == Some(*value))
-        .unwrap_or_else(|| value.to_string());
+        .data_mut(|d| d.get_temp::<(String, Decimal)>(id))
+        .filter(|(_, typed_for)| typed_for == value)
+        .map_or_else(|| value.to_string(), |(text, _)| text);
     let valid = text.parse::<Decimal>().is_ok();
     let edit = egui::TextEdit::singleline(&mut text)
         .desired_width(80.0)
@@ -182,7 +187,7 @@ fn decimal_field(ui: &mut egui::Ui, salt: &str, value: &mut Decimal) {
     {
         *value = parsed;
     }
-    ui.data_mut(|d| d.insert_temp(id, text));
+    ui.data_mut(|d| d.insert_temp(id, (text, *value)));
 }
 
 #[cfg(test)]
@@ -225,5 +230,40 @@ mod tests {
         // Left unchanged (spaces aside): nothing to rename.
         typed(&ctx, "harvester", " harvester ");
         assert!(name_row(&ctx, "tank").is_none());
+    }
+
+    #[test]
+    fn a_decimal_field_keeps_half_typed_text_until_the_value_changes_elsewhere() {
+        let ctx = egui::Context::default();
+        let decimal = |text: &str| text.parse::<Decimal>().expect("a decimal");
+        // One frame of the field; `typed`: text as the field stored it last frame, for the
+        // value it then had.
+        let frame = |value: &mut Decimal, typed: Option<(&str, Decimal)>| {
+            let mut shown = String::new();
+            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let id = ui.make_persistent_id(("decimal", "speed"));
+                if let Some((text, typed_for)) = typed {
+                    ui.data_mut(|d| d.insert_temp(id, (text.to_owned(), typed_for)));
+                }
+                decimal_field(ui, "speed", value);
+                shown = (ui.data_mut(|d| d.get_temp::<(String, Decimal)>(id)))
+                    .map(|(text, _)| text)
+                    .unwrap_or_default();
+            });
+            shown
+        };
+        let mut value = decimal("1.5");
+        assert_eq!(frame(&mut value, None), "1.5");
+        // Half typed: it stays, and so does the value.
+        let was = value;
+        assert_eq!(frame(&mut value, Some(("1.", was))), "1.");
+        assert_eq!(frame(&mut value, None), "1.", "and the frame after");
+        assert_eq!(value, decimal("1.5"));
+        // A trailing zero is text of its own, not the value shown again.
+        assert_eq!(frame(&mut value, Some(("1.50", was))), "1.50");
+        // Reverted meanwhile: the field shows the new value.
+        let typed_for = value;
+        value = decimal("3");
+        assert_eq!(frame(&mut value, Some(("1.", typed_for))), "3");
     }
 }
