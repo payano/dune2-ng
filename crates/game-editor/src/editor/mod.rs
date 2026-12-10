@@ -7,7 +7,7 @@
 //! one ([`Sim::replace`](game_client::sim::Sim::replace)) and a new camera. No sim state is ever changed by the editor
 //! (determinism rule 4): a game on the map starts from the map file.
 //!
-//! The side panel (egui, [`panel`]) starts with the toolbox ([`tools`]): terrain, ore and
+//! The side panel (egui, [`panel`](mod@panel)) starts with the toolbox ([`tools`]): terrain, ore and
 //! clear-ore brushes painted with the left mouse button, a Height tool that raises and lowers
 //! plateau levels, a Ramp tool that puts ramps down cliffs, a brush outline (or ramp ghost)
 //! under the cursor, and a Start tool that places, moves and takes away start positions. Below
@@ -81,9 +81,9 @@ pub struct Editor {
     quit_armed: bool,
     /// The map files offered under Open.
     maps: Vec<PathBuf>,
-    /// The [`Doc::revision`] the [`Sim`] shows.
+    /// The [`Doc::revision`] the [`Sim`](game_client::sim::Sim) shows.
     shown: u64,
-    /// The [`Sim`] shows another world (the designer's test fight): the map's goes back in
+    /// The [`Sim`](game_client::sim::Sim) shows another world (the designer's test fight): the map's goes back in
     /// as a new world, with a new camera.
     away: bool,
     /// The tool in hand.
@@ -175,7 +175,7 @@ impl Editor {
         game_setup::editor_world(self.data(), self.seed, &self.rules)
     }
 
-    /// The [`Sim`] was given another world: show the map's again when the map editor or
+    /// The [`Sim`](game_client::sim::Sim) was given another world: show the map's again when the map editor or
     /// designer shows.
     pub fn sim_taken(&mut self) {
         self.away = true;
@@ -214,8 +214,8 @@ impl Plugin for EditorPlugin {
             .add_systems(
                 Update,
                 (
-                    tools::tool_keys.run_if(map_view),
-                    tools::paint.run_if(map_view),
+                    tools::input::tool_keys.run_if(map_view),
+                    tools::input::paint.run_if(map_view),
                     generator::run_generator,
                     checks::run_checks,
                     tools::draw::draw_brush.run_if(map_view),

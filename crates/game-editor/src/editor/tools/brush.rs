@@ -66,7 +66,7 @@ impl Brush {
     }
 
     /// The edit painting `tiles` makes; `None` for the height and ramp tools, which work
-    /// differently ([`stroke`]).
+    /// differently ([`stroke`](super::stroke)).
     pub fn op(&self, tiles: Vec<(i32, i32)>) -> Option<Op> {
         match self.tool {
             Tool::Terrain(terrain) => Some(Op::Terrain { tiles, terrain }),
@@ -110,6 +110,10 @@ pub fn line(a: (i32, i32), b: (i32, i32)) -> Vec<(i32, i32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::editor::edit;
+    use crate::editor::tests::editor;
+    use crate::editor::tools::tests::held;
+    use crate::editor::tools::{Press, stroke};
 
     fn brush(radius: i32) -> Brush {
         Brush {
@@ -207,5 +211,52 @@ mod tests {
         );
         b.tool = Tool::Height;
         assert_eq!(b.op(tiles), None);
+    }
+
+    #[test]
+    fn ore_paints_only_on_sand_and_dunes() {
+        let mut ed = editor();
+        let rock = ed.data().starts[0];
+        ed.brush = Brush {
+            tool: Tool::Ore,
+            radius: MAX_RADIUS,
+            ore: 450,
+            ..Brush::default()
+        };
+        stroke(
+            &mut ed,
+            Press {
+                started: true,
+                ..held(rock)
+            },
+        );
+        stroke(&mut ed, Press::default());
+        let map = &ed.data().map;
+        let mut sand = 0;
+        for (x, y) in ed.brush.tiles(rock) {
+            let tile = map.get(x, y).unwrap();
+            match tile.terrain {
+                Terrain::Rock | Terrain::Mountain => assert_eq!(tile.ore, 0),
+                _ => {
+                    assert_eq!(tile.ore, 450);
+                    sand += 1;
+                }
+            }
+        }
+        assert!(sand > 0, "the brush reached past the pad");
+        edit::check(ed.data()).expect("saves");
+        // Clear ore takes it away again.
+        ed.brush.tool = Tool::ClearOre;
+        stroke(
+            &mut ed,
+            Press {
+                started: true,
+                ..held(rock)
+            },
+        );
+        stroke(&mut ed, Press::default());
+        for (x, y) in ed.brush.tiles(rock) {
+            assert_eq!(ed.data().map.get(x, y).unwrap().ore, 0);
+        }
     }
 }

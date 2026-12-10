@@ -12,10 +12,11 @@ use game_client::terrain::{self};
 use game_core::World;
 use game_data::map_file::{MAX_STARTS, Placed};
 
+use super::Tool;
+use super::input::hovered;
 use super::place::{Piece, PlacedRef, building_size, fits_on, piece_at, placed_under};
 use super::ramp::{ramp_at, ramp_under};
 use super::start::{start_fits, start_under, yard_at};
-use super::{Tool, hovered};
 use crate::editor::Editor;
 
 /// A tile side, as its two corners (corner `(x, y)` is the top left of tile `(x, y)`).
