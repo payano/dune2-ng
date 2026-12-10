@@ -1,31 +1,40 @@
-//! The bases on a map file's starts: as a game sets them up ([`start_on_map`](crate::start_on_map)),
-//! and as the editor draws and checks them.
+//! The standard base on a map file's start: a construction yard centred on it, a refinery
+//! beside it toward its own ore and the starting group (`build_start_bases`,
+//! `add_standard_bases`); as a game adds it to a map of [`StartBases::Standard`], and as the
+//! map editor places it as ordinary pieces ([`standard_bases`]).
 
-use game_core::{BuildingKind, PlaceError, PlayerId, World};
+use game_core::{BuildingKind, PlaceError, PlayerId, Rules, World};
 use game_data::map_file::Placed;
+use game_data::{MapData, StartBases};
 
 use crate::pieces::{PieceProblem, spawn_placed_building};
-use crate::siting::{distance_sq, footprint, place_refinery};
-use crate::{START_BUILDING, START_REFINERY};
+use crate::siting::{distance_sq, footprint, home_region, place_refinery, spawn_group};
+use crate::{Note, START_BUILDING, START_REFINERY, StartError};
 
 /// What `build_start_bases` built.
 pub(crate) struct StartSetup {
-    /// Per start, its base or why it got none.
-    pub bases: Vec<Result<StartBase, BaseProblem>>,
+    /// Per start of the map: the base it was given, if it was to get one and its yard fits.
+    pub bases: Vec<Option<StartBase>>,
+    /// The starts given a base that is not whole, and why.
+    pub problems: Vec<(usize, BaseProblem)>,
+    /// The yards it put up, in order.
+    pub yards: Vec<Placed>,
+    /// The refineries it put up beside the yards, in order.
+    pub refineries: Vec<Placed>,
     /// The placed buildings left out: their index in the list given, and why.
-    pub buildings: Vec<(usize, PieceProblem)>,
+    pub left_out: Vec<(usize, PieceProblem)>,
 }
 
-/// Where a base set up on a start of a map file stands (`build_start_bases`): each building
-/// as its origin and size.
+/// A standard base set up on a start (`build_start_bases`): each building as its origin and
+/// size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct StartBase {
+pub(crate) struct StartBase {
     pub yard: ((i32, i32), (i32, i32)),
-    /// `None` if the rules have no refinery.
+    /// The player's refinery, placed or put up beside the yard; `None` if it has none.
     pub refinery: Option<((i32, i32), (i32, i32))>,
 }
 
-/// Why a start of a map file gets no base (`build_start_bases`).
+/// Why a start does not get its whole standard base.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BaseProblem {
     /// The construction yard does not fit centred on the start.
@@ -59,72 +68,80 @@ impl std::error::Error for BaseProblem {
     }
 }
 
-/// Builds the bases on a map file's `starts`, player `i` on `starts[i]`: every yard (`yard`)
-/// centred on its start first, then the `placed` buildings (of players with a start), then a
-/// refinery (`refinery`, if the rules have one) beside each yard toward its own ore (ore
-/// nearer its start than any other, as [`place_refinery`] places it at a generated start),
-/// unless that player was placed a refinery. A start whose yard does not fit gets no refinery
-/// either. Nothing is moved or paved: the map is as its maker left it. Shared by
-/// [`start_on_map`](crate::start_on_map) and the editor's checks ([`check`](crate::check)).
+/// Builds the standard bases of the starts `based` (indices into `starts`, player `i` on
+/// `starts[i]`) with the `placed` buildings: every such yard (`yard`) centred on its start
+/// first, then the placed buildings (of players with a start), then a refinery (`refinery`,
+/// if the rules have one) beside each such yard toward its own ore (ore nearer its start than
+/// any other, as [`place_refinery`] places it at a generated start), unless that player was
+/// placed a refinery. A start whose yard does not fit gets no refinery either. Nothing is
+/// moved or paved: the map is as its maker left it.
 pub(crate) fn build_start_bases(
     world: &mut World,
     starts: &[(i32, i32)],
+    based: &[usize],
     placed: &[Placed],
     yard: BuildingKind,
     refinery: Option<BuildingKind>,
 ) -> StartSetup {
     let size = footprint(world, yard).expect("a building type");
     let (w, h) = size;
-    let mut bases: Vec<Result<StartBase, BaseProblem>> = Vec::new();
-    for (player, &(x, y)) in (0..).zip(starts) {
+    let mut setup = StartSetup {
+        bases: vec![None; starts.len()],
+        problems: Vec::new(),
+        yards: Vec::new(),
+        refineries: Vec::new(),
+        left_out: Vec::new(),
+    };
+    for &i in based {
+        let (x, y) = starts[i];
         let origin = (x - w / 2, y - h / 2);
-        let owner = PlayerId(player);
+        let owner = player_of(i);
         // A first building has no base to be near.
-        let placed = match world.can_place(owner, yard, origin) {
+        let built = match world.can_place(owner, yard, origin) {
             Ok(()) | Err(PlaceError::TooFar) => world.spawn_building(owner, yard, origin),
             Err(error) => Err(error),
         };
-        bases.push(
-            placed
-                .map(|_| StartBase {
+        match built {
+            Ok(_) => {
+                setup.bases[i] = Some(StartBase {
                     yard: (origin, size),
                     refinery: None,
-                })
-                .map_err(BaseProblem::Yard),
-        );
+                });
+                setup
+                    .yards
+                    .push(Placed::new(owner.0, START_BUILDING, origin));
+            }
+            Err(error) => setup.problems.push((i, BaseProblem::Yard(error))),
+        }
     }
-    let mut left_out = Vec::new();
     let mut has_refinery = vec![false; starts.len()];
-    for (i, building) in placed.iter().enumerate() {
+    for (index, building) in placed.iter().enumerate() {
         let player = usize::from(building.player);
         if player >= starts.len() {
             continue;
         }
         match spawn_placed_building(world, building) {
             Ok(id) => {
-                let kind = world.building(id).map(|b| b.kind);
-                if kind.is_some() && kind == refinery {
+                let b = world.building(id).expect("just built");
+                if Some(b.kind) == refinery {
                     has_refinery[player] = true;
-                    if let Ok(base) = &mut bases[player] {
-                        let b = world.building(id).expect("just built");
+                    if let Some(base) = &mut setup.bases[player] {
                         base.refinery = Some((b.origin, b.size));
                     }
                 }
             }
-            Err(problem) => left_out.push((i, problem)),
+            Err(problem) => setup.left_out.push((index, problem)),
         }
     }
     let Some(kind) = refinery else {
-        return StartSetup {
-            bases,
-            buildings: left_out,
-        };
+        return setup;
     };
-    for ((player, &start), base) in (0..).zip(starts).zip(&mut bases) {
-        let Ok(at) = base else {
+    for &i in based {
+        let start = starts[i];
+        let Some(base) = &mut setup.bases[i] else {
             continue;
         };
-        if has_refinery[usize::from(player)] {
+        if has_refinery[i] {
             continue;
         }
         let nearest = |tile: (i32, i32)| {
@@ -134,18 +151,245 @@ pub(crate) fn build_start_bases(
                 .filter(|&&other| other != start)
                 .all(|&other| own < distance_sq(tile, other))
         };
-        match place_refinery(world, PlayerId(player), kind, at.yard.0, &|x, y| {
-            nearest((x, y))
-        }) {
+        let owner = player_of(i);
+        match place_refinery(world, owner, kind, base.yard.0, &|x, y| nearest((x, y))) {
             Some(id) => {
                 let b = world.building(id).expect("just built");
-                at.refinery = Some((b.origin, b.size));
+                base.refinery = Some((b.origin, b.size));
+                setup
+                    .refineries
+                    .push(Placed::new(owner.0, START_REFINERY, b.origin));
             }
-            None => *base = Err(BaseProblem::Refinery),
+            None => setup.problems.push((i, BaseProblem::Refinery)),
         }
     }
-    StartSetup {
-        bases,
-        buildings: left_out,
+    setup
+}
+
+/// The player of start `i`.
+///
+/// # Panics
+/// If `i` is not a player number: map files have at most a handful of starts.
+fn player_of(i: usize) -> PlayerId {
+    PlayerId(u8::try_from(i).expect("a start index is a player number"))
+}
+
+/// A map with standard bases added to some of its starts (`add_standard_bases`).
+pub(crate) struct WithBases {
+    /// The map with the bases as placed pieces, [`StartBases::Placed`].
+    pub data: MapData,
+    /// The starts whose base is not whole, and why.
+    pub problems: Vec<(usize, BaseProblem)>,
+    /// What is worth telling about it.
+    pub notes: Vec<Note>,
+}
+
+/// `data` with the standard base of each start of `based` added as placed pieces, built as
+/// `build_start_bases` builds it on a world seeded with `seed`, and the starting group around
+/// it for every such player with a yard and no placed units. The pieces come in the order a
+/// game puts them up, so that the map plays as the bases would have been built: the new yards
+/// before the placed buildings, the new refineries after them, the groups after the placed
+/// units. The placed pieces are kept, those that do not fit too.
+///
+/// # Errors
+/// [`StartError::NoYardType`] if the rules have no construction yard.
+pub(crate) fn add_standard_bases(
+    data: &MapData,
+    based: &[usize],
+    seed: u64,
+    rules: &Rules,
+) -> Result<WithBases, StartError> {
+    let yard = rules
+        .building_kind(START_BUILDING)
+        .ok_or(StartError::NoYardType)?;
+    let refinery = rules.building_kind(START_REFINERY);
+    let mut world = World::new(rules.clone(), data.map.clone(), seed);
+    let setup = build_start_bases(
+        &mut world,
+        &data.starts,
+        based,
+        &data.buildings,
+        yard,
+        refinery,
+    );
+    let mut notes = Vec::new();
+    let mut groups = Vec::new();
+    for &i in based {
+        let Some(base) = setup.bases[i] else {
+            continue;
+        };
+        let owner = player_of(i);
+        if data.units.iter().any(|u| u.player == owner.0) {
+            continue;
+        }
+        // The group gathers by the refinery, or else the yard.
+        let (origin, size) = base.refinery.unwrap_or(base.yard);
+        let region = home_region(world.map(), origin, size);
+        let before = world.units().len();
+        if !spawn_group(&mut world, owner, data.starts[i], region) {
+            notes.push(Note::NoUnitTile(owner));
+        }
+        for unit in &world.units()[before..] {
+            let name = &rules.unit(unit.kind).expect("a unit type").name;
+            groups.push(Placed::new(owner.0, name.clone(), unit.pos.tile()));
+        }
+    }
+    let mut out = data.clone();
+    out.bases = StartBases::Placed;
+    out.buildings = (setup.yards.into_iter())
+        .chain(data.buildings.iter().cloned())
+        .chain(setup.refineries)
+        .collect();
+    out.units.extend(groups);
+    Ok(WithBases {
+        data: out,
+        problems: setup.problems,
+        notes,
+    })
+}
+
+/// `data` with the standard base of each start of `starts` (indices into `data.starts`) added
+/// as placed pieces, as a game would set it up with `seed`: a construction yard centred on the
+/// start, a refinery beside it toward its own ore unless the player has one, and the starting
+/// group unless the player has units. On a map of [`StartBases::Standard`] every start gets
+/// its base, as in a game. The map's bases are then [`StartBases::Placed`], so it plays as it
+/// is. What does not fit is left out; the placed pieces are kept as they are. The map editor
+/// turns a map of standard bases into pieces it edits with this, and gives a start it places
+/// its base.
+pub fn standard_bases(data: &MapData, starts: &[usize], seed: u64, rules: &Rules) -> MapData {
+    let starts: Vec<usize> = match data.bases {
+        StartBases::Standard => (0..data.starts.len()).collect(),
+        StartBases::Placed => (starts.iter().copied())
+            .filter(|&i| i < data.starts.len())
+            .collect(),
+    };
+    match add_standard_bases(data, &starts, seed, rules) {
+        Ok(with) => with.data,
+        // No yard type: there is no standard base to add.
+        Err(_) => MapData {
+            bases: StartBases::Placed,
+            ..data.clone()
+        },
+    }
+}
+
+/// `data` as a game plays it: its own pieces if its bases are [`StartBases::Placed`], else
+/// with the standard base of every start added (`add_standard_bases`).
+///
+/// # Errors
+/// [`StartError::NoYardType`] for standard bases with rules that have no construction yard.
+pub(crate) fn placed_bases(
+    data: &MapData,
+    seed: u64,
+    rules: &Rules,
+) -> Result<WithBases, StartError> {
+    match data.bases {
+        StartBases::Placed => Ok(WithBases {
+            data: data.clone(),
+            problems: Vec::new(),
+            notes: Vec::new(),
+        }),
+        StartBases::Standard => {
+            let all: Vec<usize> = (0..data.starts.len()).collect();
+            add_standard_bases(data, &all, seed, rules)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::rules;
+    use crate::{GROUP, blank};
+
+    fn names(list: &[Placed], player: u8) -> Vec<&str> {
+        (list.iter())
+            .filter(|p| p.player == player)
+            .map(|p| p.kind.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn standard_bases_become_placed_pieces() {
+        let data = blank::new_map(64, 64);
+        assert_eq!(data.bases, StartBases::Standard);
+        let placed = standard_bases(&data, &[0, 1], 1, &rules());
+        assert_eq!(placed.bases, StartBases::Placed);
+        for player in 0..2 {
+            assert_eq!(
+                names(&placed.buildings, player),
+                [START_BUILDING, START_REFINERY]
+            );
+            assert_eq!(names(&placed.units, player), GROUP);
+        }
+        // The yard centred on the start.
+        assert_eq!(
+            placed.buildings[0],
+            Placed::new(0, START_BUILDING, (15, 15))
+        );
+        // Yards first, refineries after: the order a game puts them up.
+        let kinds: Vec<&str> = placed.buildings.iter().map(|b| b.kind.as_str()).collect();
+        assert_eq!(
+            kinds,
+            [
+                START_BUILDING,
+                START_BUILDING,
+                START_REFINERY,
+                START_REFINERY
+            ]
+        );
+    }
+
+    #[test]
+    fn on_standard_bases_every_start_gets_its_base() {
+        let placed = standard_bases(&blank::new_map(64, 64), &[], 1, &rules());
+        assert_eq!(placed.bases, StartBases::Placed);
+        assert_eq!(placed.buildings.len(), 4);
+    }
+
+    #[test]
+    fn only_the_starts_named_get_a_base_and_placed_pieces_stay() {
+        let mut data = blank::new_map(64, 64);
+        data.bases = StartBases::Placed;
+        data.buildings = vec![Placed::new(0, "power_plant", (19, 12))];
+        data.units = vec![Placed::new(1, "tank", (40, 47))];
+        let placed = standard_bases(&data, &[1], 1, &rules());
+        assert_eq!(names(&placed.buildings, 0), ["power_plant"]);
+        assert_eq!(
+            names(&placed.buildings, 1),
+            [START_BUILDING, START_REFINERY]
+        );
+        // Player 1 has units: no group.
+        assert_eq!(names(&placed.units, 1), ["tank"]);
+        // A start that is not there is passed over.
+        assert_eq!(standard_bases(&data, &[5], 1, &rules()).buildings.len(), 1);
+    }
+
+    #[test]
+    fn a_placed_refinery_stands_for_the_standard_one() {
+        let mut data = blank::new_map(64, 64);
+        data.buildings = vec![Placed::new(0, START_REFINERY, (12, 19))];
+        let placed = standard_bases(&data, &[0, 1], 1, &rules());
+        assert_eq!(
+            names(&placed.buildings, 0),
+            [START_BUILDING, START_REFINERY]
+        );
+        assert!(
+            placed
+                .buildings
+                .contains(&Placed::new(0, START_REFINERY, (12, 19)))
+        );
+    }
+
+    #[test]
+    fn a_yard_that_does_not_fit_is_left_out_with_its_group() {
+        let mut data = blank::new_map(64, 64);
+        // Off the pads: sand.
+        data.starts[1] = (40, 20);
+        let with = add_standard_bases(&data, &[0, 1], 1, &rules()).unwrap();
+        assert!(matches!(with.problems[..], [(1, BaseProblem::Yard(_))]));
+        assert!(names(&with.data.buildings, 1).is_empty());
+        assert!(names(&with.data.units, 1).is_empty());
+        assert_eq!(names(&with.data.units, 0), GROUP);
     }
 }

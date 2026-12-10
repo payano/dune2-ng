@@ -4,7 +4,7 @@ use game_core::relief::DOWNHILL;
 use serde::{Deserialize, Serialize};
 
 use super::v1::MapFileV1;
-use super::{MAP_FORMAT_VERSION, MapError};
+use super::{MAP_FORMAT_VERSION, MapError, StartBases};
 
 /// The RON form of a map file. [`MapFile::to_data`] checks it; see the module docs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -16,6 +16,9 @@ pub struct MapFile {
     pub height: i32,
     /// Tiles `(x, y)`, player 0 first.
     pub starts: Vec<(i32, i32)>,
+    /// What players start with besides the placed pieces (`Standard` before version 4).
+    #[serde(default)]
+    pub bases: StartBases,
     /// `height` rows of `width` terrain letters.
     pub terrain: Vec<String>,
     /// `height` rows of `width` level digits.
@@ -91,8 +94,9 @@ pub fn parse_map(text: &str) -> Result<MapFile, MapError> {
     let syntax = |error: ron::error::SpannedError| MapError::Syntax(error.to_string());
     match ron::from_str::<VersionOnly>(text).map_err(syntax)?.version {
         MAP_FORMAT_VERSION => ron::from_str(text).map_err(syntax),
-        // The same fields, without buildings and units (which default to none).
-        2 => {
+        // The same fields, without bases (which default to Standard, as they played), and in
+        // version 2 without buildings and units (which default to none).
+        2 | 3 => {
             let mut file: MapFile = ron::from_str(text).map_err(syntax)?;
             file.version = MAP_FORMAT_VERSION;
             Ok(file)
@@ -104,7 +108,7 @@ pub fn parse_map(text: &str) -> Result<MapFile, MapError> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_maps::{SMALL, SMALL_V2};
+    use super::super::test_maps::{SMALL, SMALL_V2, SMALL_V3};
     use super::*;
 
     #[test]
@@ -112,13 +116,31 @@ mod tests {
         let file = parse_map(SMALL_V2).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(file.version, MAP_FORMAT_VERSION);
         assert!(file.buildings.is_empty() && file.units.is_empty());
+        assert_eq!(file.bases, StartBases::Standard);
         assert_eq!(parse_map(SMALL).unwrap().units.len(), 1);
+    }
+
+    #[test]
+    fn version_3_files_keep_their_standard_bases() {
+        let file = parse_map(SMALL_V3).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(file.version, MAP_FORMAT_VERSION);
+        assert_eq!(file.bases, StartBases::Standard);
+        let current = parse_map(SMALL).unwrap();
+        assert_eq!(current.bases, StartBases::Placed);
+        // Otherwise the same file.
+        assert_eq!(
+            MapFile {
+                bases: StartBases::Placed,
+                ..file
+            },
+            current
+        );
     }
 
     #[test]
     fn the_version_is_checked_before_the_fields() {
         let text = SMALL
-            .replace("version: 3", "version: 9")
+            .replace("version: 4", "version: 9")
             .replace("ramps", "slopes");
         assert_eq!(parse_map(&text), Err(MapError::Version(9)));
         let error = parse_map(&SMALL.replace("ramps", "slopes")).unwrap_err();

@@ -7,6 +7,21 @@ use super::{MapData, MapError, map_from_str};
 
 /// The example from the module docs.
 pub(super) const SMALL: &str = r#"(
+    version: 4,
+    width: 4,
+    height: 2,
+    starts: [(1, 0), (0, 1)],
+    bases: Placed,
+    terrain: ["rrsd", "rrsm"],
+    levels: ["0000", "0001"],
+    ramps: [],
+    ore: [(2, 0, [300, 450])],
+    buildings: [(0, "wall", 3, 0)],
+    units: [(1, "tank", 2, 1)],
+)"#;
+
+/// [`SMALL`] as a version 3 file: no `bases`.
+pub(super) const SMALL_V3: &str = r#"(
     version: 3,
     width: 4,
     height: 2,

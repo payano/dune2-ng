@@ -319,9 +319,10 @@ without a yard site) and the program logs them.
   R moves on to the next seed of a fixed SplitMix64 sequence (`next_seed`).
   `--seed` picks the first seed (`START_SEED`, 0, by default).
 - `on_map.rs` (`start_on_map`, `editor_world`): on a map file (`--map`) none of
-  the site search runs: every yard is centred on its start, then each refinery placed beside it toward its own
-  ore (ore nearer its start than any other start), then credits and units; a yard or refinery that does not fit
-  is an error naming the player and start. `start_map` is what `--save-map` writes: the map a seed sets up on
+  the site search runs: the placed buildings in order, then credits and each player's placed units. On a map of
+  `StartBases::Standard` (#64: files before version 4, generated maps) each played start first gets its
+  standard base as pieces (`bases.rs`); a yard or refinery of it that does not fit is an error naming the player
+  and start. `start_map` is what `--save-map` writes: the map a seed sets up on
   (paved, without buildings) with each yard's centre as the start, so the same bases come back when it is played.
 - `siting/`: the generated-map base search above. `mod.rs` sets up the players in turn (`set_up_players`);
   `base.rs` picks a yard's and refinery's sites (`place_base`: its `Plan` scores the sites and builds and ranks
@@ -331,11 +332,16 @@ without a yard site) and the program logs them.
 - `test_support.rs` (tests only): helpers the tests share (shipped rules, rock maps, the own-ore check).
 - `paving.rs`: rock grown around a cramped yard, `pave_cramped_bases` for a generated map and `room_to_build`
   for the editor's Start tool (one start of a map file, room measured as the checks measure it).
-- `bases.rs`: `build_start_bases`, the bases on a map file's starts (`start_on_map`, `editor_world`, the checks).
+- `bases.rs` (#64): the standard base on chosen starts of a map file: `build_start_bases` (every yard centred
+  on its start, the placed buildings, a refinery beside each yard toward its own ore unless one is placed),
+  `add_standard_bases` (those plus the starting group, as placed pieces in the order a game puts them up, so the
+  map plays bit for bit as the standard bases did), `standard_bases` (public: the editor turns a map's standard
+  bases into pieces, and gives a new start its base) and `placed_bases` (a map as a game plays it).
 - `pieces.rs`: `check_placed_unit` / `check_placed_building` (whether a piece a map places can be) and placing it.
 - `blank.rs`: `new_map`, a blank playable map (the editor's New, and tests).
-- `check.rs` (M4-10): the map checks, on the start setup's own code: `build_start_bases` (shared with
-  `start_on_map`) builds every start's yard and refinery, then per start `room` against `full_room`, own ore
+- `check.rs` (M4-10): the map checks, on the start setup's own code: standard bases become pieces as
+  `start_on_map` adds them (`placed_bases`), every placed building goes up, then per start whether its standard
+  base is whole, whether it has buildings at all (`NoBuildings`, a warning), `room` against `full_room`, own ore
   (`field_drives`, `without_own_ore`), and whether it stands on the main ground (the largest `Pathfinder`
   region; every other region is reported closed). `MapCheck::plays` says whether a game can start on the map.
 
@@ -372,12 +378,16 @@ and `View`. `cargo build --release` builds both into `target/release`.
   (`Relief::write_corners_at`), and a level edit that breaks a ramp takes the ramp away in the same undo step.
   M4-10 adds Start (key 9: a click places a start, up to 4, on sand too (#60): `start_spot` moves it in from
   the map's edge and lays a rock pad under the yard, refusing only a ramp or slope, a building, units or
-  another start's yard; then `game_setup::room_to_build` lays the rock its base needs, so the checks pass; all
-  one undo step. A drag that begins on a start moves it, onto flat rock only (`start_fits`), one undo step; a
-  right click removes it). `checks.rs`: the live checks, run
+  another start's yard; then `game_setup::room_to_build` lays the rock its base needs, so the checks pass, and
+  `game_setup::standard_bases` gives it its yard, refinery and starting group as placed pieces (#64); all
+  one undo step. A drag that begins on a start moves it with every piece of its player, onto flat rock only
+  (`start_fits`) and where every moved piece fits (`pieces_moved`), one undo step; a right click removes it).
+  The edited map always has `StartBases::Placed`: `Editor::new` and `Editor::replace_map` (New, Open, the
+  generator) turn standard bases into pieces, so the Place tool moves, removes and replaces a start's yard,
+  refinery and units like any piece. `checks.rs`: the live checks, run
   again on a background task (`AsyncComputeTaskPool`) once the map has changed and no stroke is open (a
   512-tile map takes ~0.3 s), listed under Checks in the panel per start, and drawn on the map: closed areas
-  outlined red, each start's yard and refinery where a game builds them, a ring around a start with a problem
+  outlined red, a ring around a start with a problem
   (red: stops play, orange: a warning).
   `generator.rs` (M4-03): the Generator section of the panel, sliders for `MapGenParams` (size 48 to 256,
   rock, mountain, dune and ore shares, seed with Next). Two stages, because the terrain alone takes
@@ -392,7 +402,7 @@ and `View`. `cargo build --release` builds both into `target/release`.
   centred on the cursor or a unit on the tile where it fits, `piece_fits` on the game's own placement rules; a drag
   that begins on a placed piece moves it; a right click removes it; `Op::Buildings`, `Op::Units`, and
   `Op::RemoveStart` takes a start's pieces with it and renumbers the later players). The editor's world is
-  `game_setup::editor_world`: a yard on every start and every placed piece that fits, drawn by the game's
+  `game_setup::editor_world`: every placed piece that fits, drawn by the game's
   `BuildingsPlugin` and `UnitsPlugin` (added to the editor app with the `Roster`); `Sim::show_edit` bumps
   `Sim::pieces` when the buildings or units differ, and those views draw everything again then (an edited world
   numbers them afresh). The checks report each placed piece the game would refuse as a problem of its player's
@@ -681,8 +691,8 @@ save fails. `implicit_some` is honoured when the old file enables it. In `ron_ed
 makes an entry's removal or insertion, `render.rs` writes values out, `lines.rs` finds lines and indents.
 
 ## Map files (`game-data`, M4-05, format v2 in M4-09, v3 in M4-11)
-`game_data::map_file`: RON files in `assets/maps/` holding a format version (3), the size, start positions (the
-tile each player's yard is centred on, 2 to 4), terrain as one string of letters per row, the relief as one
+`game_data::map_file`: RON files in `assets/maps/` holding a format version (4), the size, start positions (the
+tile each player's base is around, 2 to 4), `bases` (`Placed` or `Standard`, below), terrain as one string of letters per row, the relief as one
 string of level digits per row (`levels`, 0 to 8) and a list of ramps (`ramps: [(x, y, East)]`: the top tile of
 the first lane, on the cliff ring, and the way down; 3 lanes by 4 tiles; the level taken from the tile above),
 and ore as runs `(x, y, [amounts])` eastward. Rows keep the files readable and their diffs small. Corner heights
@@ -692,15 +702,19 @@ corners written from the relief) refuses a file of another version, a wrong size
 character, a ramp off the map, not climbing exactly one level or overlapping another, ore off the map, on rock or
 mountain, zero or given twice, and starts that are too few or many, off the map, shared or not on flat rock, each
 with a `MapError` naming what and where. Writing (`save_map`, `MapData::to_text`) is the exact inverse and always
-writes version 3. Version 3 (M4-11) adds `buildings` and `units` placed before the game starts, each
+writes version 4. Version 3 (M4-11) adds `buildings` and `units` placed before the game starts, each
 `(player, "type", x, y)` (a building by its north-west tile; types by name, so files survive changes to the data
 files); the loader checks the player has a start and the tile is on the map, the game the rest. Version 2 files
-load with none. Version 1 files (corner heights as base-36 digits) still load: `Relief::recover` gives levels
+load with none. Version 4 (#64) adds `bases`: `Placed`, the placed pieces are each player's whole base (what
+the editor saves), or `Standard`, the game adds a yard centred on each start, a refinery unless one is placed
+and the starting group unless units are placed (how every older file played; versions 2 and 3 load as it).
+Version 1 files (corner heights as base-36 digits) still load: `Relief::recover` gives levels
 (a tile's highest corner ÷ 4) and ramps (the generator's exact wedge), and the file is refused (`NotLevels`) if
 they do not give the stored corners back. `game_setup::start_map` (`--save-map`; `start_map_with` for the editor's generator) carries the
-generator's own levels and ramps. The client builds the world from a loaded map (`game_setup::start_on_map`): a
-yard centred on each played start, then the placed buildings of played players, then a refinery for each player
-not given one; then the placed units of a player, or the starting group if it was given none. A placed piece of
+generator's own levels and ramps. The client builds the world from a loaded map (`game_setup::start_on_map`): the placed
+buildings of played players, then their placed units; with standard bases, those are first added as pieces (a
+yard centred on each played start before the placed buildings, a refinery for each player not given one after
+them, the starting group for each player given no units). A placed piece of
 an unknown type or that does not fit stops the game with the reason (`PieceProblem`); pieces of starts not played
 are left out. Map contents reach the checksum through the world's map and its initial buildings and units, as
 before. In `map_file/`: `mod.rs` (`MapData`, `Placed`, `load_map`, `save_map`), `format.rs` (the RON form,

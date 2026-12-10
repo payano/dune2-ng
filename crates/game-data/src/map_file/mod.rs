@@ -6,10 +6,11 @@
 //!
 //! ```ron
 //! (
-//!     version: 3,
+//!     version: 4,
 //!     width: 4,
 //!     height: 2,
 //!     starts: [(1, 0), (0, 1)],
+//!     bases: Placed,                 // or Standard: see below
 //!     terrain: ["rrsd", "rrsm"],     // one letter per tile, west to east
 //!     levels: ["0000", "0001"],      // one plateau level per tile, 0 to 8
 //!     ramps: [],                     // (x, y, East): a ramp's top tile and its way down
@@ -27,15 +28,17 @@
 //! lanes lie to the right looking downhill, and it is four tiles long. Ore amounts are in ore
 //! units.
 //!
-//! A start position is the tile a player's construction yard is centred on, player 0 first.
-//! The game places the rest of a base around it; this module only checks that the tile can
-//! carry a building (flat rock).
+//! A start position is the tile a player's base is around, player 0 first; this module only
+//! checks that the tile can carry a building (flat rock).
 //!
 //! Buildings and units may be placed for a player before the game starts ([`Placed`]): a
 //! building by its north-west tile, a unit by its tile, each by its type's name in the data
 //! files. This module checks only that the player has a start and the tile is on the map; the
-//! game checks the names against its rules and that each fits where it stands. Version 2 files
-//! (before these lists) still load, with none.
+//! game checks the names against its rules and that each fits where it stands. What else a
+//! player starts with is the map's [`StartBases`]: with `Placed` nothing else, the placed
+//! pieces are each player's whole base; with `Standard` the game adds a standard base around
+//! every start. Version 2 files (before the placed lists) still load, with none; version 2 and
+//! 3 files (before `bases`) load as `Standard`, which is how they always played.
 //!
 //! Loading checks everything a [`Map`] would panic on or the game could not use: the format
 //! version, the size, every row's length, the characters, ramps (on the map, climbing exactly
@@ -61,6 +64,7 @@ mod write;
 use std::path::Path;
 
 use game_core::{Map, Relief};
+use serde::{Deserialize, Serialize};
 
 use crate::DataError;
 
@@ -70,7 +74,7 @@ pub use write::file_text;
 
 /// The format version this game reads and writes. Raised whenever the format changes in a way
 /// older games could misread; a file of any other version is refused.
-pub const MAP_FORMAT_VERSION: u32 = 3;
+pub const MAP_FORMAT_VERSION: u32 = 4;
 
 /// The oldest format version this game still reads (upgrading it on loading).
 pub const OLDEST_MAP_FORMAT_VERSION: u32 = 1;
@@ -89,12 +93,27 @@ pub struct MapData {
     pub map: Map,
     /// The levels and ramps the corner heights come from; what a file stores.
     pub relief: Relief,
-    /// Per player, player 0 first: the tile its construction yard is centred on.
+    /// Per player, player 0 first: the tile its base is around.
     pub starts: Vec<(i32, i32)>,
+    /// Whether the placed pieces are each player's whole base, or the game adds a standard one.
+    pub bases: StartBases,
     /// Buildings placed before the game starts, `at` their north-west tile.
     pub buildings: Vec<Placed>,
     /// Units placed before the game starts.
     pub units: Vec<Placed>,
+}
+
+/// What a player starts with besides the buildings and units a map places for it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum StartBases {
+    /// The game adds every start's standard base: a construction yard centred on the start, a
+    /// refinery beside it unless one is placed for the player, and the starting group of units
+    /// unless units are placed for it. Files from before the `bases` field, and generated maps.
+    #[default]
+    Standard,
+    /// The placed buildings and units are all each player starts with (besides its credits):
+    /// what the map editor saves.
+    Placed,
 }
 
 /// A building or unit a map places for a player before the game starts.
@@ -120,8 +139,8 @@ impl Placed {
 }
 
 impl MapData {
-    /// `map` (whose corner heights are replaced) with `relief` and `starts`, and nothing
-    /// placed.
+    /// `map` (whose corner heights are replaced) with `relief` and `starts`, nothing placed and
+    /// [`StartBases::Standard`].
     ///
     /// # Panics
     /// If `map` and `relief` differ in size, or a ramp leaves the map.
@@ -132,6 +151,7 @@ impl MapData {
             map,
             relief,
             starts,
+            bases: StartBases::Standard,
             buildings: Vec::new(),
             units: Vec::new(),
         }
@@ -195,7 +215,7 @@ mod tests {
         let data = map_from_str(SMALL).unwrap();
         save_map(&path, &data).unwrap();
         assert_eq!(load_map(&path).unwrap(), data);
-        std::fs::write(&path, SMALL.replace("version: 3", "version: 9")).unwrap();
+        std::fs::write(&path, SMALL.replace("version: 4", "version: 9")).unwrap();
         let error = load_map(&path).unwrap_err().to_string();
         assert!(
             error.contains("small.ron") && error.contains("version 9"),

@@ -21,7 +21,7 @@ use game_core::mapgen::{self, MapGenParams};
 use game_data::MapData;
 
 use super::actions::Action;
-use super::edit::{NEW_MIN_SIDE, Op};
+use super::edit::NEW_MIN_SIDE;
 use super::generate_error::{BadSettings, GenerateError};
 use super::{Editor, Status};
 
@@ -201,9 +201,9 @@ fn take(editor: &mut Editor, job: &Job, result: Result<MapData, GenerateError>) 
         editor.doc.begin_stroke();
         editor.generator.open = true;
     }
-    editor.doc.apply(Op::Replace(Box::new(data)));
     let p = &job.params;
     editor.seed = p.seed;
+    editor.replace_map(data);
     editor.source = format!("generated from seed {}", p.seed);
     if job.stage == Stage::Full {
         editor.status = Status::ok(format!(
@@ -414,8 +414,10 @@ mod tests {
         work(&mut ed, true);
         assert!(!ed.status.error, "{:?}", ed.status);
         assert!(!ed.generator.busy());
+        // The generated map, with its standard bases as placed pieces.
         let full = game_setup::start_map_with(&p, &ed.rules).unwrap();
-        assert_eq!(ed.data(), &full);
+        let full = game_setup::standard_bases(&full, &[], p.seed, &ed.rules);
+        assert!(ed.data() == &full);
         assert_eq!(ed.seed, 4);
         assert_eq!(ed.doc.undo_count(), 1);
         crate::editor::actions::run(&mut ed, Action::Undo);

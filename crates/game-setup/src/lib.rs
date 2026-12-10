@@ -1,6 +1,7 @@
 //! The starting setup until missions exist, without an engine: a map (generated, or a map
-//! file) and two players, each with a construction yard, a refinery, starting credits and a
-//! small group of units (harvesters among them, which start working at once). Also the map
+//! file) and two players, each with the base the map gives it (by default a construction yard,
+//! a refinery and a small group of units, harvesters among them, which start working at once)
+//! and starting credits. Also the map
 //! editor's checks on a map's starts ([`check`]) and its blank map ([`blank`]).
 //!
 //! Setup is the world's initial state ([`World::spawn_building`], [`World::spawn_unit`] before
@@ -27,7 +28,7 @@ mod test_support;
 
 use game_core::World;
 
-pub use bases::{BaseProblem, StartBase};
+pub use bases::{BaseProblem, standard_bases};
 pub use error::StartError;
 pub use generated::{default_params, next_seed, start, start_map, start_map_with, start_with};
 pub use note::Note;
@@ -43,16 +44,16 @@ pub const START_SEED: u64 = 0;
 /// Players in the starting setup.
 pub const PLAYERS: u8 = 2;
 
-/// The building every player starts with, by name in `buildings.ron`.
+/// The building a standard base is built around, by name in `buildings.ron`.
 pub const START_BUILDING: &str = "construction_yard";
 
-/// The refinery every player starts with, next to the yard, by name in `buildings.ron`.
+/// The refinery of a standard base, next to the yard, by name in `buildings.ron`.
 pub const START_REFINERY: &str = "refinery";
 
 /// Every player's credits at the start.
 pub const START_CREDITS: u32 = 1000;
 
-/// One player's starting units, by unit type name in `units.ron`.
+/// The starting group of a standard base, by unit type name in `units.ron`.
 pub const GROUP: [&str; 6] = ["harvester", "harvester", "tank", "tank", "tank", "tank"];
 
 /// A starting world and what is worth telling about how it was set up.

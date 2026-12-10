@@ -49,6 +49,7 @@ impl MapFile {
             map,
             relief,
             starts: self.starts.clone(),
+            bases: self.bases,
         })
     }
 
@@ -246,8 +247,8 @@ mod tests {
     fn bad_files_are_refused_with_the_reason() {
         use MapError as E;
         let cases = [
-            (("version: 3", "version: 4"), E::Version(4)),
-            (("version: 3", "version: 0"), E::Version(0)),
+            (("version: 4", "version: 5"), E::Version(5)),
+            (("version: 4", "version: 0"), E::Version(0)),
             (
                 ("(0, \"wall\", 3, 0)", "(2, \"wall\", 3, 0)"),
                 E::PlacedPlayer {

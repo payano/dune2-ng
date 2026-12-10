@@ -212,21 +212,48 @@ pub(super) fn move_piece(editor: &mut Editor, which: PlacedRef, tile: (i32, i32)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::editor::Editor;
+    use crate::editor::edit::Op;
     use crate::editor::tests::editor;
     use crate::editor::tools::tests::{held, pressed, released, right};
     use crate::editor::tools::{Tool, stroke};
+    use game_setup::{START_BUILDING, START_REFINERY};
+
+    /// The yards of a new map's standard bases: what is placed on it but its refineries and
+    /// units.
+    fn yards(ed: &Editor) -> Vec<Placed> {
+        (ed.data().buildings.iter())
+            .filter(|b| b.kind == START_BUILDING)
+            .cloned()
+            .collect()
+    }
+
+    fn click(ed: &mut Editor, at: (i32, i32)) {
+        stroke(ed, pressed(at));
+        stroke(ed, released());
+    }
+
+    fn right_click(ed: &mut Editor, at: (i32, i32)) {
+        stroke(ed, right(pressed(at)));
+        stroke(ed, released());
+    }
 
     #[test]
     fn the_place_tool_places_moves_and_removes_pieces() {
         let mut ed = editor();
+        // Only the yards of the standard bases, to place among.
+        let yards = yards(&ed);
+        ed.doc.apply(Op::Buildings(yards.clone()));
+        ed.doc.apply(Op::Units(Vec::new()));
+        let undos = ed.doc.undo_count();
         let rules = ed.rules.clone();
         let index = |name: &str| rules.buildings.iter().position(|b| b.name == name).unwrap();
         ed.brush.tool = Tool::Place;
         ed.brush.piece = Piece::Building(index("power_plant"));
         ed.brush.owner = 0;
 
-        // On the yard, on sand, for a player without a start: refused, nothing changes.
-        for (at, why) in [((16, 16), "does not fit"), ((40, 5), "needs flat rock")] {
+        // Over the yard, on sand, for a player without a start: refused, nothing changes.
+        for (at, why) in [((18, 18), "does not fit"), ((40, 5), "needs flat rock")] {
             stroke(&mut ed, pressed(at));
             stroke(&mut ed, released());
             assert!(ed.status.text.contains(why), "{at:?}: {:?}", ed.status);
@@ -239,31 +266,25 @@ mod tests {
             "{:?}",
             ed.status
         );
-        assert_eq!(ed.doc.undo_count(), 0);
+        assert_eq!(ed.doc.undo_count(), undos);
+        let added = |ed: &Editor| -> Vec<Placed> {
+            (ed.data().buildings.iter())
+                .filter(|b| !yards.contains(b))
+                .cloned()
+                .collect()
+        };
 
         // A power plant (2×2) centred on the cursor: its north-west tile one up and left.
         ed.brush.owner = 0;
         stroke(&mut ed, pressed((20, 12)));
         stroke(&mut ed, released());
-        assert_eq!(
-            ed.data().buildings,
-            [Placed::new(0, "power_plant", (19, 11))]
-        );
+        assert_eq!(added(&ed), [Placed::new(0, "power_plant", (19, 11))]);
         // A tank of player 2 beside its yard.
         ed.brush.piece = Piece::Unit(rules.unit_kind("tank").unwrap().0.into());
         ed.brush.owner = 1;
         stroke(&mut ed, pressed((44, 47)));
         stroke(&mut ed, released());
         assert_eq!(ed.data().units, [Placed::new(1, "tank", (44, 47))]);
-        // Not under a building: a click on the yard is refused.
-        stroke(&mut ed, pressed((46, 46)));
-        stroke(&mut ed, released());
-        assert!(
-            ed.status.text.contains("not on open ground"),
-            "{:?}",
-            ed.status
-        );
-        assert_eq!(ed.data().units.len(), 1);
 
         // A drag that begins on the plant moves it, staying where it last fitted; one step.
         let steps = ed.doc.undo_count();
@@ -271,10 +292,7 @@ mod tests {
         stroke(&mut ed, held((21, 13)));
         stroke(&mut ed, held((16, 16)));
         stroke(&mut ed, released());
-        assert_eq!(
-            ed.data().buildings,
-            [Placed::new(0, "power_plant", (20, 12))]
-        );
+        assert_eq!(added(&ed), [Placed::new(0, "power_plant", (20, 12))]);
         assert_eq!(ed.doc.undo_count(), steps + 1);
         // A unit moves onto open ground only.
         stroke(&mut ed, pressed((44, 47)));
@@ -286,7 +304,7 @@ mod tests {
         // A right click takes away the piece under the cursor.
         stroke(&mut ed, right(pressed((21, 13))));
         stroke(&mut ed, released());
-        assert!(ed.data().buildings.is_empty());
+        assert_eq!(ed.data().buildings, yards);
         stroke(&mut ed, right(pressed((30, 30))));
         stroke(&mut ed, released());
         assert!(
@@ -303,5 +321,57 @@ mod tests {
         assert!(ed.data().units.is_empty());
         ed.doc.undo();
         assert_eq!(ed.data().units, [Placed::new(1, "tank", (43, 50))]);
+    }
+
+    #[test]
+    fn a_starts_base_is_changed_and_removed_like_any_piece() {
+        // #64: the yard, refinery and starting group of a standard base are placed pieces.
+        let mut ed = editor();
+        ed.brush.tool = Tool::Place;
+        let undos = ed.doc.undo_count();
+        let of = |ed: &Editor, kind: &str| -> Vec<Placed> {
+            let data = ed.data();
+            (data.buildings.iter().chain(&data.units))
+                .filter(|p| p.player == 0 && p.kind == kind)
+                .cloned()
+                .collect()
+        };
+        let refinery = of(&ed, START_REFINERY)[0].clone();
+        let harvester = of(&ed, "harvester")[0].clone();
+
+        // A right click on the yard, the refinery and a harvester takes each away.
+        right_click(&mut ed, (16, 16));
+        assert!(of(&ed, START_BUILDING).is_empty(), "{:?}", ed.status);
+        right_click(&mut ed, refinery.at);
+        assert!(of(&ed, START_REFINERY).is_empty(), "{:?}", ed.status);
+        right_click(&mut ed, harvester.at);
+        assert_eq!(of(&ed, "harvester").len(), 1, "{:?}", ed.status);
+
+        // Another building in the yard's place: the main building changed.
+        let rules = ed.rules.clone();
+        let factory = rules.buildings.iter().position(|b| b.name == "factory");
+        ed.brush.piece = Piece::Building(factory.expect("a factory"));
+        ed.brush.owner = 0;
+        click(&mut ed, (16, 16));
+        assert!(!ed.status.error, "{:?}", ed.status);
+        assert_eq!(of(&ed, "factory").len(), 1);
+        // The map plays with that base.
+        let world = game_setup::start_on_map(ed.data(), ed.seed(), &ed.rules)
+            .expect("plays")
+            .world;
+        let names: Vec<&str> = (world.buildings().iter())
+            .filter(|b| b.owner.0 == 0)
+            .map(|b| rules.building(b.kind).unwrap().name.as_str())
+            .collect();
+        assert_eq!(names, ["factory"]);
+
+        // Each was an undo step of its own; undone, the standard base is back.
+        assert_eq!(ed.doc.undo_count(), undos + 4);
+        for _ in 0..4 {
+            ed.doc.undo();
+        }
+        assert_eq!(of(&ed, START_BUILDING).len(), 1);
+        assert_eq!(of(&ed, START_REFINERY), [refinery]);
+        assert_eq!(of(&ed, "harvester").len(), 2);
     }
 }

@@ -1,21 +1,23 @@
 //! The Start tool (M4-10): a click places a start position, up to [`MAX_STARTS`], on sand too
 //! (#60): it lays a rock pad under the construction yard where the ground is not bare rock
 //! ([`start_spot`]), then the rock its base needs to build on, as a generated map's cramped
-//! bases get it ([`game_setup::room_to_build`]). A drag that begins on a start moves it (onto
-//! flat rock only, so a drag leaves no trail of rock); a right click takes it away (with what
-//! is placed for its player).
+//! bases get it ([`game_setup::room_to_build`]), then its standard base as placed pieces
+//! (#64: yard, refinery and starting group, [`game_setup::standard_bases`]), which the Place
+//! tool moves, removes and replaces. A drag that begins on a start moves it with every piece
+//! of its player (onto flat rock only, so a drag leaves no trail of rock, and only where every
+//! piece fits); a right click takes it away (with what is placed for its player).
 
 use game_core::{PlaceError, PlayerId, Terrain, World};
-use game_data::map_file::MAX_STARTS;
-use game_setup::START_BUILDING;
+use game_data::map_file::{MAX_STARTS, Placed};
+use game_setup::{PieceProblem, START_BUILDING};
 
 use crate::editor::edit::Op;
 use crate::editor::fit_error::StartSpotError;
 use crate::editor::{Editor, Status};
 
 /// A click of the Start tool at `tile`: the left button picks up the start there for the drag
-/// to move, or else places a new one with its rock pad ([`start_spot`]) and room to build;
-/// the right button takes away the start there.
+/// to move, or else places a new one with its rock pad ([`start_spot`]), room to build and
+/// standard base; the right button takes away the start there.
 pub(super) fn click_start(editor: &mut Editor, tile: (i32, i32), right: bool) {
     let mut starts = editor.data().starts.clone();
     let under = start_under(&starts, tile);
@@ -44,7 +46,8 @@ pub(super) fn click_start(editor: &mut Editor, tile: (i32, i32), right: bool) {
             return;
         }
     };
-    // The pad, the start and the rock for its base are one undo step: the click's stroke.
+    // The pad, the start, the rock for its base and the base are one undo step: the click's
+    // stroke.
     let laid_pad = !spot.pad.is_empty();
     if laid_pad {
         editor.doc.apply(Op::Terrain {
@@ -64,6 +67,10 @@ pub(super) fn click_start(editor: &mut Editor, tile: (i32, i32), right: bool) {
             terrain: Terrain::Rock,
         });
     }
+    let based =
+        game_setup::standard_bases(editor.data(), &[player - 1], editor.seed, &editor.rules);
+    editor.doc.apply(Op::Buildings(based.buildings));
+    editor.doc.apply(Op::Units(based.units));
     editor.status = Status::ok(match (laid_pad, laid_room) {
         (false, false) => format!("player {player}'s start"),
         (true, false) => format!("player {player}'s start, on a rock pad laid for its yard"),
@@ -148,14 +155,66 @@ fn yard_tiles(world: &World, at: (i32, i32)) -> Vec<(i32, i32)> {
     })
 }
 
-/// Moves start `i` to `tile` if a yard fits there ([`start_fits`]); otherwise it stays.
+/// Moves start `i` to `tile`, with every building and unit of its player by the same step, if
+/// a yard fits there ([`start_fits`]) and every piece fits where it lands among the other
+/// players' ([`pieces_moved`]); otherwise it stays.
 pub(super) fn move_start(editor: &mut Editor, i: usize, tile: (i32, i32)) {
     let mut starts = editor.data().starts.clone();
-    if i >= starts.len() || start_fits(placer(editor), &starts, Some(i), tile).is_err() {
+    if i >= starts.len()
+        || starts[i] == tile
+        || start_fits(placer(editor), &starts, Some(i), tile).is_err()
+    {
         return;
     }
+    let by = (tile.0 - starts[i].0, tile.1 - starts[i].1);
+    let Ok((buildings, units)) = pieces_moved(editor, i, by) else {
+        return;
+    };
     starts[i] = tile;
     editor.doc.apply(Op::Starts(starts));
+    editor.doc.apply(Op::Buildings(buildings));
+    editor.doc.apply(Op::Units(units));
+}
+
+/// The map's buildings and units with those of start `i`'s player moved `by` tiles, each
+/// where it was in its list.
+///
+/// # Errors
+/// The first moved piece that does not fit where it lands, among the other players' pieces
+/// and those moved before it.
+fn pieces_moved(
+    editor: &Editor,
+    i: usize,
+    by: (i32, i32),
+) -> Result<(Vec<Placed>, Vec<Placed>), PieceProblem> {
+    let data = editor.data();
+    let owned = |p: &Placed| usize::from(p.player) == i;
+    let shift = |p: &Placed| {
+        if owned(p) {
+            Placed {
+                at: (p.at.0 + by.0, p.at.1 + by.1),
+                ..p.clone()
+            }
+        } else {
+            p.clone()
+        }
+    };
+    let buildings: Vec<Placed> = data.buildings.iter().map(shift).collect();
+    let units: Vec<Placed> = data.units.iter().map(shift).collect();
+    let mut others = data.clone();
+    others.buildings.retain(|p| !owned(p));
+    others.units.retain(|p| !owned(p));
+    let mut world = game_setup::editor_world(&others, editor.seed, &editor.rules);
+    for building in buildings.iter().filter(|p| owned(p)) {
+        let kind = game_setup::check_placed_building(&world, building)?;
+        world
+            .spawn_building(PlayerId(building.player), kind, building.at)
+            .map_err(PieceProblem::DoesNotFit)?;
+    }
+    for unit in units.iter().filter(|p| owned(p)) {
+        game_setup::check_placed_unit(&world, unit)?;
+    }
+    Ok((buildings, units))
 }
 
 /// A world on the edited map for [`start_fits`], made again only when the map has changed.
@@ -252,29 +311,48 @@ mod tests {
         stroke(&mut ed, released());
         assert_eq!(ed.data().starts, [(16, 16), (47, 47), (21, 16)]);
 
-        // A drag that begins on it moves it; over sand it stays where it last fitted.
+        // With its standard base, as placed pieces.
+        let of = |ed: &Editor, player: u8| -> Vec<Placed> {
+            let data = ed.data();
+            (data.buildings.iter().chain(&data.units))
+                .filter(|p| p.player == player)
+                .cloned()
+                .collect()
+        };
+        let base = of(&ed, 2);
+        assert_eq!(base.len(), 2 + game_setup::GROUP.len());
+        assert!(base.contains(&Placed::new(2, START_BUILDING, (20, 15))));
+
+        // A drag that begins on it moves it with its pieces; where they do not all fit (its
+        // refinery off the pad, or over sand) it stays where it last fitted.
         stroke(&mut ed, pressed((22, 17)));
-        stroke(&mut ed, held((22, 20)));
+        stroke(&mut ed, held((22, 18)));
         stroke(&mut ed, held((22, 22)));
         stroke(&mut ed, held((40, 5)));
         stroke(&mut ed, released());
-        assert_eq!(ed.data().starts[2], (22, 22));
+        assert_eq!(ed.data().starts[2], (22, 18));
+        let moved: Vec<Placed> = (base.iter())
+            .map(|p| Placed::new(2, p.kind.clone(), (p.at.0 + 1, p.at.1 + 2)))
+            .collect();
+        assert_eq!(of(&ed, 2), moved);
         // The whole drag is one undo step.
         ed.doc.undo();
         assert_eq!(ed.data().starts[2], (21, 16));
+        assert_eq!(of(&ed, 2), base);
         ed.doc.undo();
         assert_eq!(ed.data().starts, first);
+        assert!(of(&ed, 2).is_empty());
         ed.doc.redo();
         ed.doc.redo();
-        assert_eq!(ed.data().starts[2], (22, 22));
+        assert_eq!(ed.data().starts[2], (22, 18));
 
         // A right click on a start takes it away; the others move up.
         stroke(&mut ed, right(pressed((16, 17))));
         stroke(&mut ed, released());
-        assert_eq!(ed.data().starts, [(47, 47), (22, 22)]);
+        assert_eq!(ed.data().starts, [(47, 47), (22, 18)]);
 
         // Four at most.
-        for at in [(10, 10), (45, 41)] {
+        for at in [(10, 10), (40, 5)] {
             stroke(&mut ed, pressed(at));
             stroke(&mut ed, released());
         }
@@ -289,7 +367,7 @@ mod tests {
     fn blank() -> Editor {
         let mut ed = editor();
         let map = MapData::new(Map::new(64, 64), Relief::flat(64, 64), Vec::new());
-        ed.doc.apply(Op::Replace(Box::new(map)));
+        ed.replace_map(map);
         ed.brush.tool = Tool::Start;
         ed
     }
