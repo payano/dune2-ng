@@ -1,5 +1,5 @@
-//! Why the Start and Place tools refuse a spot ([`start_fits`](super::tools::start_fits),
-//! [`piece_fits`](super::tools::piece_fits)), for the status line.
+//! Why the Start and Place tools refuse a spot ([`start_fits`](super::tools::start::start_fits),
+//! [`piece_fits`](super::tools::place::piece_fits)), for the status line.
 
 use std::fmt;
 

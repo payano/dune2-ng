@@ -1,7 +1,7 @@
-//! Why the designer's data files ([`DataDoc`](super::doc::DataDoc)) cannot be read, would not
+//! Why the designer's data files ([`DataDoc`](super::DataDoc)) cannot be read, would not
 //! load in the game, cannot be saved, or refuse an edit. Their messages go to the designer's
 //! status line; entries are named in backticks, which
-//! [`DataDoc::entry_in`](super::doc::DataDoc::entry_in) looks for to select the entry a
+//! [`DataDoc::entry_in`](super::DataDoc::entry_in) looks for to select the entry a
 //! check is about.
 
 use std::fmt;
@@ -10,7 +10,7 @@ use game_client::models::recipe::{MODELS_FILE, RecipeError};
 use game_data::DataError;
 use game_data::ron_edit::PatchError;
 
-use super::doc::Table;
+use super::Table;
 
 /// Why the data files could not be read.
 #[derive(Debug)]
@@ -130,7 +130,7 @@ impl From<CheckError> for SaveError {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EditError {
     /// The entry `name` is still named by others: where (see
-    /// [`DataDoc::uses`](super::doc::DataDoc::uses)).
+    /// [`DataDoc::uses`](super::DataDoc::uses)).
     InUse { name: String, uses: Vec<String> },
     /// A rename to an empty name.
     NoName(Table),

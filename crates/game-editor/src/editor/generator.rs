@@ -20,9 +20,10 @@ use game_core::Rules;
 use game_core::mapgen::{self, MapGenParams};
 use game_data::MapData;
 
+use super::actions::Action;
 use super::edit::{NEW_MIN_SIDE, Op};
 use super::generate_error::{BadSettings, GenerateError};
-use super::{Action, Editor, Status};
+use super::{Editor, Status};
 
 /// The largest side the generator makes: the start setup on a 512-tile map takes up to a
 /// minute.
@@ -401,7 +402,7 @@ mod tests {
             let mut p = params(4, 64);
             p.rock_pct = rock;
             ed.generator.held = true;
-            crate::editor::run(&mut ed, Action::Preview(p.clone()));
+            crate::editor::actions::run(&mut ed, Action::Preview(p.clone()));
             work(&mut ed, true);
             assert_eq!(ed.data().map, mapgen::generate(&p));
             assert!(ed.data().starts.is_empty());
@@ -409,7 +410,7 @@ mod tests {
         let mut p = params(4, 64);
         p.rock_pct = 30;
         ed.generator.held = false;
-        crate::editor::run(&mut ed, Action::Generate(p.clone()));
+        crate::editor::actions::run(&mut ed, Action::Generate(p.clone()));
         work(&mut ed, true);
         assert!(!ed.status.error, "{:?}", ed.status);
         assert!(!ed.generator.busy());
@@ -417,12 +418,12 @@ mod tests {
         assert_eq!(ed.data(), &full);
         assert_eq!(ed.seed, 4);
         assert_eq!(ed.doc.undo_count(), 1);
-        crate::editor::run(&mut ed, Action::Undo);
+        crate::editor::actions::run(&mut ed, Action::Undo);
         assert_eq!(ed.data(), &before);
-        crate::editor::run(&mut ed, Action::Redo);
+        crate::editor::actions::run(&mut ed, Action::Redo);
         assert_eq!(ed.data(), &full);
         // A second Generate is an undo step of its own.
-        crate::editor::run(&mut ed, Action::Generate(params(5, 64)));
+        crate::editor::actions::run(&mut ed, Action::Generate(params(5, 64)));
         work(&mut ed, true);
         assert_eq!(ed.doc.undo_count(), 2);
     }
@@ -431,14 +432,14 @@ mod tests {
     fn another_action_cancels_the_generator() {
         let mut ed = editor();
         let before = ed.data().clone();
-        crate::editor::run(&mut ed, Action::Generate(params(9, 64)));
+        crate::editor::actions::run(&mut ed, Action::Generate(params(9, 64)));
         work(&mut ed, false);
         assert!(ed.generator.busy());
-        crate::editor::run(&mut ed, Action::New(50, 50));
+        crate::editor::actions::run(&mut ed, Action::New(50, 50));
         assert!(!ed.generator.busy());
         work(&mut ed, true);
         assert_eq!(ed.data().map.width(), 50);
-        crate::editor::run(&mut ed, Action::Undo);
+        crate::editor::actions::run(&mut ed, Action::Undo);
         assert_eq!(ed.data(), &before);
     }
 
@@ -452,7 +453,7 @@ mod tests {
         p.mountain_pct = 100;
         p.dunes_pct = 0;
         p.ore_pct = 0;
-        crate::editor::run(&mut ed, Action::Generate(p));
+        crate::editor::actions::run(&mut ed, Action::Generate(p));
         work(&mut ed, true);
         assert!(ed.status.error, "{:?}", ed.status);
         assert!(ed.status.text.starts_with("cannot generate"));
