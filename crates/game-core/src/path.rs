@@ -52,6 +52,7 @@ use alloc::collections::BinaryHeap;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
+use core::fmt;
 
 use crate::fx::FxVec;
 use crate::map::{Map, Terrain};
@@ -98,12 +99,10 @@ pub fn tile_weight(map: &Map, x: i32, y: i32) -> u32 {
     base + u32::from(map.slope(x, y).unwrap_or(0))
 }
 
-/// The cost of a path given as consecutive neighbouring tiles (see the module docs).
-///
-/// # Panics
-/// If two consecutive tiles are not neighbours.
+/// The cost of a path given as consecutive neighbouring tiles (see the module docs), or
+/// `None` if two consecutive tiles are not neighbours.
 #[must_use]
-pub fn path_cost(map: &Map, tiles: &[(i32, i32)]) -> u32 {
+pub fn path_cost(map: &Map, tiles: &[(i32, i32)]) -> Option<u32> {
     tiles
         .windows(2)
         .map(|pair| {
@@ -111,12 +110,34 @@ pub fn path_cost(map: &Map, tiles: &[(i32, i32)]) -> u32 {
             let base = match ((bx - ax).abs(), (by - ay).abs()) {
                 (1, 0) | (0, 1) => STRAIGHT_COST,
                 (1, 1) => DIAGONAL_COST,
-                step => panic!("not a neighbour step: {step:?}"),
+                _ => return None,
             };
-            base * (tile_weight(map, ax, ay) + tile_weight(map, bx, by))
+            Some(base * (tile_weight(map, ax, ay) + tile_weight(map, bx, by)))
         })
         .sum()
 }
+
+/// Why a search cannot start: its ends must be tiles the search can stand on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchError {
+    /// The start tile is impassable or off the map.
+    StartImpassable((i32, i32)),
+    /// The goal tile is off the map.
+    GoalOffMap((i32, i32)),
+}
+
+impl fmt::Display for SearchError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SearchError::StartImpassable((x, y)) => {
+                write!(f, "path start ({x}, {y}) is not a passable tile")
+            }
+            SearchError::GoalOffMap((x, y)) => write!(f, "path goal ({x}, {y}) is off the map"),
+        }
+    }
+}
+
+impl core::error::Error for SearchError {}
 
 /// What defines a paused search's state, for checksums and tests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -254,20 +275,28 @@ impl Pathfinder {
 
     /// Starts a search from `start`, a passable tile, to `goal`, a tile of the map (an
     /// impassable one counts as unreachable), replacing any search in progress. Charges
-    /// `budget` for the redirect scan if the goal is unreachable; returns `false` without
+    /// `budget` for the redirect scan if the goal is unreachable; returns `Ok(false)` without
     /// starting if `budget` is below [`REDIRECT_MAX_COST`] then.
     ///
-    /// # Panics
-    /// If `start` is not a passable tile or `goal` is off the map.
-    pub fn begin(&mut self, start: (i32, i32), goal: (i32, i32), budget: &mut u32) -> bool {
-        let s = self.passable_index(start);
+    /// # Errors
+    /// [`SearchError`] if `start` is not a passable tile or `goal` is off the map; any search
+    /// in progress is kept then.
+    pub fn begin(
+        &mut self,
+        start: (i32, i32),
+        goal: (i32, i32),
+        budget: &mut u32,
+    ) -> Result<bool, SearchError> {
+        let s = self
+            .passable(start.0, start.1)
+            .ok_or(SearchError::StartImpassable(start))?;
         let mut goal_index = self
             .index(goal.0, goal.1)
-            .unwrap_or_else(|| panic!("path goal {goal:?} is off the map"));
+            .ok_or(SearchError::GoalOffMap(goal))?;
         let region = self.regions[s as usize];
         if self.regions[goal_index as usize] != region {
             if *budget < REDIRECT_MAX_COST {
-                return false;
+                return Ok(false);
             }
             let (nearest, cost) = self.nearest_in_region(goal, region);
             *budget -= cost;
@@ -300,7 +329,7 @@ impl Pathfinder {
             best: s,
             best_h: h,
         });
-        true
+        Ok(true)
     }
 
     /// Continues the search in progress, popping at most `budget` nodes (each pop takes one
@@ -340,13 +369,27 @@ impl Pathfinder {
 
     /// Runs a whole search without a budget: for tests and tools.
     ///
+    /// # Errors
+    /// [`SearchError`] if `start` is not a passable tile or `goal` is off the map.
+    ///
     /// # Panics
-    /// If `start` is not a passable tile or `goal` is off the map.
-    pub fn find(&mut self, start: (i32, i32), goal: (i32, i32)) -> Vec<(i32, i32)> {
+    /// Never in practice: a budget of `u32::MAX` covers the redirect scan and a pop for every
+    /// tile of a map (at most `Map::MAX_SIDE`² = 2^20), so the search always finishes.
+    #[expect(
+        clippy::expect_used,
+        reason = "u32::MAX node pops outnumber any map's tiles, so the search finishes"
+    )]
+    pub fn find(
+        &mut self,
+        start: (i32, i32),
+        goal: (i32, i32),
+    ) -> Result<Vec<(i32, i32)>, SearchError> {
         let mut budget = u32::MAX;
-        assert!(self.begin(start, goal, &mut budget));
-        self.advance(&mut budget)
-            .expect("an unlimited search finishes")
+        let started = self.begin(start, goal, &mut budget)?;
+        debug_assert!(started, "u32::MAX covers the redirect scan");
+        Ok(self
+            .advance(&mut budget)
+            .expect("an unlimited search finishes"))
     }
 
     fn expand(&mut self, tile: u32, g: u32, goal: u32) {
@@ -443,11 +486,6 @@ impl Pathfinder {
 
     fn passable(&self, x: i32, y: i32) -> Option<u32> {
         self.index(x, y).filter(|&i| self.weights[i as usize] != 0)
-    }
-
-    fn passable_index(&self, (x, y): (i32, i32)) -> u32 {
-        self.passable(x, y)
-            .unwrap_or_else(|| panic!("path end ({x}, {y}) is not a passable tile"))
     }
 
     fn coords(&self, tile: u32) -> (i32, i32) {
@@ -625,7 +663,7 @@ mod tests {
                         {
                             continue;
                         }
-                        let nc = c + path_cost(map, &[(x, y), (nx, ny)]);
+                        let nc = c + path_cost(map, &[(x, y), (nx, ny)]).unwrap();
                         if cost[idx(nx, ny)].is_none_or(|old| nc < old) {
                             cost[idx(nx, ny)] = Some(nc);
                             changed = true;
@@ -641,14 +679,14 @@ mod tests {
     fn open_ground_takes_the_octile_path() {
         let map = Map::new(10, 10);
         let mut finder = Pathfinder::new(&map);
-        let path = finder.find((1, 1), (8, 4));
+        let path = finder.find((1, 1), (8, 4)).unwrap();
         assert_valid(&map, &path);
         assert_eq!(path.first(), Some(&(1, 1)));
         assert_eq!(path.last(), Some(&(8, 4)));
         // 3 diagonal and 4 straight steps on flat sand.
         assert_eq!(path.len(), 8);
-        assert_eq!(path_cost(&map, &path), (3 * 99 + 4 * 70) * 4);
-        assert_eq!(finder.find((5, 5), (5, 5)), [(5, 5)]);
+        assert_eq!(path_cost(&map, &path), Some((3 * 99 + 4 * 70) * 4));
+        assert_eq!(finder.find((5, 5), (5, 5)).unwrap(), [(5, 5)]);
     }
 
     #[test]
@@ -662,10 +700,10 @@ mod tests {
             "..........",
         ]);
         let mut finder = Pathfinder::new(&map);
-        let path = finder.find((2, 2), (6, 2));
+        let path = finder.find((2, 2), (6, 2)).unwrap();
         assert_valid(&map, &path);
         let reference = reference_costs(&map, (2, 2));
-        assert_eq!(Some(path_cost(&map, &path)), reference[2 * 10 + 6]);
+        assert_eq!(path_cost(&map, &path), reference[2 * 10 + 6]);
         // Up and over the top of the wall at row 0.
         assert!(path.contains(&(4, 0)), "{path:?}");
     }
@@ -674,11 +712,11 @@ mod tests {
     fn diagonal_gaps_between_mountains_are_closed() {
         let map = parse(&["....", ".#..", "..#.", "...."]);
         let mut finder = Pathfinder::new(&map);
-        let path = finder.find((2, 1), (1, 2));
+        let path = finder.find((2, 1), (1, 2)).unwrap();
         assert_valid(&map, &path);
         assert!(path.len() > 3, "{path:?}");
         assert_eq!(
-            Some(path_cost(&map, &path)),
+            path_cost(&map, &path),
             reference_costs(&map, (2, 1))[2 * 4 + 1]
         );
     }
@@ -693,7 +731,7 @@ mod tests {
             "..........",
         ]);
         let mut finder = Pathfinder::new(&map);
-        let path = finder.find((0, 2), (9, 2));
+        let path = finder.find((0, 2), (9, 2)).unwrap();
         assert_valid(&map, &path);
         assert!(
             path.iter()
@@ -701,12 +739,12 @@ mod tests {
             "{path:?}"
         );
         assert_eq!(
-            Some(path_cost(&map, &path)),
+            path_cost(&map, &path),
             reference_costs(&map, (0, 2))[2 * 10 + 9]
         );
         // A wide belt is cheaper to cross than to walk around.
         let map = parse(&["..~~..", "..~~..", "..~~..", "..~~..", "..~~..", "..~~.."]);
-        let path = Pathfinder::new(&map).find((0, 3), (5, 3));
+        let path = Pathfinder::new(&map).find((0, 3), (5, 3)).unwrap();
         assert_eq!(path.len(), 6, "{path:?}");
     }
 
@@ -733,13 +771,17 @@ mod tests {
                     if !map.is_passable(x, y) {
                         continue;
                     }
-                    let path = finder.find((0, 0), (x, y));
+                    let path = finder.find((0, 0), (x, y)).unwrap();
                     assert_valid(&map, &path);
                     let i = usize::try_from(y * 14 + x).expect("small");
                     match reference[i] {
                         Some(cost) => {
                             assert_eq!(path.last(), Some(&(x, y)), "case {case}");
-                            assert_eq!(path_cost(&map, &path), cost, "case {case} ({x}, {y})");
+                            assert_eq!(
+                                path_cost(&map, &path),
+                                Some(cost),
+                                "case {case} ({x}, {y})"
+                            );
                         }
                         None => assert_ne!(path.last(), Some(&(x, y)), "case {case}"),
                     }
@@ -767,11 +809,35 @@ mod tests {
     }
 
     #[test]
+    fn path_cost_is_none_for_a_gap() {
+        let map = Map::new(4, 1);
+        assert_eq!(path_cost(&map, &[(0, 0), (2, 0)]), None);
+        assert_eq!(path_cost(&map, &[(0, 0)]), Some(0));
+    }
+
+    #[test]
+    fn a_search_needs_a_passable_start_and_a_goal_on_the_map() {
+        let mut map = Map::new(4, 1);
+        map.set_terrain(0, 0, Terrain::Mountain);
+        let mut finder = Pathfinder::new(&map);
+        let mut budget = u32::MAX;
+        assert_eq!(
+            finder.begin((0, 0), (3, 0), &mut budget),
+            Err(SearchError::StartImpassable((0, 0)))
+        );
+        assert_eq!(
+            finder.begin((1, 0), (4, 0), &mut budget),
+            Err(SearchError::GoalOffMap((4, 0)))
+        );
+        assert_eq!(finder.progress(), None);
+    }
+
+    #[test]
     fn plateaus_are_climbed_by_their_ramps() {
         let map = plateau_with_ramp();
         let mut finder = Pathfinder::new(&map);
         for (from, to) in [((1, 0), (9, 0)), ((9, 6), (1, 6)), ((0, 6), (11, 0))] {
-            let path = finder.find(from, to);
+            let path = finder.find(from, to).unwrap();
             assert_valid(&map, &path);
             assert_eq!(path.last(), Some(&to));
             // Column 5 is a cliff except on the ramp.
@@ -782,7 +848,7 @@ mod tests {
             assert!((2..=4).contains(&crossing.1), "{path:?}");
             let reference = reference_costs(&map, from);
             let i = usize::try_from(to.1 * 12 + to.0).expect("small");
-            assert_eq!(Some(path_cost(&map, &path)), reference[i]);
+            assert_eq!(path_cost(&map, &path), reference[i]);
         }
         // Ramp tiles cost more than flat ones.
         assert_eq!(tile_weight(&map, 3, 3), 3);
@@ -801,7 +867,7 @@ mod tests {
         assert!((0..7).all(|y| !map.is_passable(5, y)));
         let mut finder = Pathfinder::new(&map);
         // Unreachable: ends at the reachable tile nearest the goal, at the foot of the cliff.
-        let path = finder.find((1, 3), (8, 3));
+        let path = finder.find((1, 3), (8, 3)).unwrap();
         assert_valid(&map, &path);
         assert_eq!(path.last(), Some(&(4, 3)));
     }
@@ -818,12 +884,12 @@ mod tests {
             "..........",
         ]);
         let mut finder = Pathfinder::new(&map);
-        let path = finder.find((0, 3), (8, 3));
+        let path = finder.find((0, 3), (8, 3)).unwrap();
         assert_valid(&map, &path);
         // Below the pocket (distance 2) rather than beside it (distance 3).
         assert_eq!(path.last(), Some(&(8, 5)));
         // Equally near (5, 3) and (7, 5): the lower tile index wins.
-        let path = finder.find((0, 3), (7, 3));
+        let path = finder.find((0, 3), (7, 3)).unwrap();
         assert_eq!(path.last(), Some(&(5, 3)));
 
         // Too far from the start's region for the redirect scan: explores the region and ends
@@ -833,10 +899,10 @@ mod tests {
             map.set_terrain(3, y, Terrain::Mountain);
         }
         let mut finder = Pathfinder::new(&map);
-        let path = finder.find((1, 1), (59, 1));
+        let path = finder.find((1, 1), (59, 1)).unwrap();
         assert_eq!(path.last(), Some(&(2, 1)));
         let mut budget = u32::MAX;
-        assert!(finder.begin((1, 1), (59, 1), &mut budget));
+        assert!(finder.begin((1, 1), (59, 1), &mut budget).unwrap());
         // Every ring tile up to the radius, all but the goal itself.
         assert_eq!(u32::MAX - budget, REDIRECT_MAX_COST - 1);
     }
@@ -845,7 +911,7 @@ mod tests {
     fn an_impassable_goal_ends_next_to_it() {
         let map = parse(&["......", "...#..", "......"]);
         let mut finder = Pathfinder::new(&map);
-        let path = finder.find((0, 1), (3, 1));
+        let path = finder.find((0, 1), (3, 1)).unwrap();
         assert_valid(&map, &path);
         // Four tiles touch it; ties go to the lowest tile index.
         assert_eq!(path.last(), Some(&(3, 0)));
@@ -855,9 +921,9 @@ mod tests {
     fn refresh_follows_blocked_tiles_and_drops_the_search() {
         let mut map = Map::new(10, 5);
         let mut finder = Pathfinder::new(&map);
-        assert_eq!(finder.find((0, 2), (9, 2)).len(), 10);
+        assert_eq!(finder.find((0, 2), (9, 2)).unwrap().len(), 10);
         let mut budget = 3;
-        assert!(finder.begin((0, 2), (9, 2), &mut budget));
+        assert!(finder.begin((0, 2), (9, 2), &mut budget).unwrap());
         assert!(finder.advance(&mut budget).is_none());
         // A wall of blocked tiles with one gap at the top.
         for y in 1..5 {
@@ -865,21 +931,21 @@ mod tests {
         }
         finder.refresh(&map);
         assert_eq!(finder.progress(), None);
-        let path = finder.find((0, 2), (9, 2));
+        let path = finder.find((0, 2), (9, 2)).unwrap();
         assert_valid(&map, &path);
         assert!(path.contains(&(5, 0)), "{path:?}");
         assert_eq!(
-            Some(path_cost(&map, &path)),
+            path_cost(&map, &path),
             reference_costs(&map, (0, 2))[2 * 10 + 9]
         );
         // Closing the gap splits the map: the goal is unreachable.
         map.set_blocked(5, 0, true);
         finder.refresh(&map);
-        assert_eq!(finder.find((0, 2), (9, 2)).last(), Some(&(4, 2)));
+        assert_eq!(finder.find((0, 2), (9, 2)).unwrap().last(), Some(&(4, 2)));
         // A refreshed finder searches like a new one.
         assert_eq!(
-            finder.find((0, 0), (4, 4)),
-            Pathfinder::new(&map).find((0, 0), (4, 4))
+            finder.find((0, 0), (4, 4)).unwrap(),
+            Pathfinder::new(&map).find((0, 0), (4, 4)).unwrap()
         );
     }
 
@@ -892,11 +958,11 @@ mod tests {
             ".#.###.##.",
             "...#......",
         ]);
-        let whole = Pathfinder::new(&map).find((0, 4), (9, 0));
+        let whole = Pathfinder::new(&map).find((0, 4), (9, 0)).unwrap();
         for slice in [1, 2, 3, 7] {
             let mut finder = Pathfinder::new(&map);
             let mut budget = slice;
-            assert!(finder.begin((0, 4), (9, 0), &mut budget));
+            assert!(finder.begin((0, 4), (9, 0), &mut budget).unwrap());
             let mut rounds = 0;
             let path = loop {
                 if let Some(path) = finder.advance(&mut budget) {
@@ -918,9 +984,9 @@ mod tests {
         let map = parse(&["..#..", "..#..", "..#.."]);
         let mut finder = Pathfinder::new(&map);
         let mut budget = REDIRECT_MAX_COST - 1;
-        assert!(!finder.begin((0, 0), (4, 0), &mut budget));
+        assert!(!finder.begin((0, 0), (4, 0), &mut budget).unwrap());
         assert_eq!(budget, REDIRECT_MAX_COST - 1);
-        assert!(finder.begin((0, 0), (1, 0), &mut budget));
+        assert!(finder.begin((0, 0), (1, 0), &mut budget).unwrap());
     }
 
     #[test]
@@ -950,7 +1016,7 @@ mod tests {
         let mut finder = Pathfinder::new(&map);
         let start = FxVec::tile_center(1, 3);
         let end = FxVec::new(Fx::from_ratio(81, 10), Fx::from_ratio(35, 10));
-        let tiles = finder.find((1, 3), (8, 3));
+        let tiles = finder.find((1, 3), (8, 3)).unwrap();
         let waypoints = smooth(&map, start, &tiles, end);
         assert_eq!(waypoints.last(), Some(&end));
         assert!(waypoints.len() <= 3, "{waypoints:?}");
@@ -963,7 +1029,7 @@ mod tests {
         // In the open it is a straight line, even from off the tile centre.
         let map = Map::new(10, 10);
         let from = FxVec::new(Fx::from_ratio(13, 10), Fx::from_ratio(17, 10));
-        let tiles = Pathfinder::new(&map).find((1, 1), (8, 4));
+        let tiles = Pathfinder::new(&map).find((1, 1), (8, 4)).unwrap();
         assert_eq!(
             smooth(&map, from, &tiles, FxVec::tile_center(8, 4)),
             [FxVec::tile_center(8, 4)]

@@ -26,6 +26,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use crate::fx::{Fx, FxVec};
+use crate::grid;
 
 /// The kind of ground on a tile.
 ///
@@ -114,17 +115,14 @@ impl Map {
             "Map::new: size {width}x{height} outside 1..={}",
             Self::MAX_SIDE,
         );
-        let len = width.unsigned_abs() as usize * height.unsigned_abs() as usize;
+        let len = grid::len(width, height);
         Map {
             width,
             height,
             terrain: vec![Terrain::Sand; len],
             ore: vec![0; len],
             blocked: vec![false; len],
-            heights: vec![
-                0;
-                (width.unsigned_abs() as usize + 1) * (height.unsigned_abs() as usize + 1)
-            ],
+            heights: vec![0; grid::len(width + 1, height + 1)],
         }
     }
 
@@ -266,12 +264,9 @@ impl Map {
     /// # Panics
     /// If `(cx, cy)` is outside `0..=width` by `0..=height`.
     pub fn set_corner_height(&mut self, cx: i32, cy: i32, height: u8) {
-        let i = self.corner_index(cx, cy).unwrap_or_else(|| {
-            panic!(
-                "corner ({cx}, {cy}) outside {}x{} map",
-                self.width, self.height
-            )
-        });
+        let Some(i) = self.corner_index(cx, cy) else {
+            grid::off_grid("corner", (cx, cy), (self.width + 1, self.height + 1));
+        };
         self.heights[i] = height;
     }
 
@@ -300,21 +295,13 @@ impl Map {
         &self.blocked
     }
 
-    #[expect(
-        clippy::cast_sign_loss,
-        reason = "in_bounds guarantees a non-negative index"
-    )]
     fn index(&self, x: i32, y: i32) -> Option<usize> {
-        self.in_bounds(x, y).then(|| (y * self.width + x) as usize)
+        grid::index(self.width, self.height, x, y)
     }
 
-    #[expect(
-        clippy::cast_sign_loss,
-        reason = "the bounds check guarantees a non-negative index"
-    )]
+    /// Corners form a `(width + 1)`×`(height + 1)` grid.
     fn corner_index(&self, cx: i32, cy: i32) -> Option<usize> {
-        (cx >= 0 && cy >= 0 && cx <= self.width && cy <= self.height)
-            .then(|| (cy * (self.width + 1) + cx) as usize)
+        grid::index(self.width + 1, self.height + 1, cx, cy)
     }
 
     /// [`Map::tile_corners`] for an in-bounds tile.
@@ -343,9 +330,11 @@ impl Map {
         hi - lo
     }
 
+    /// The index of tile `(x, y)`, which the caller documents must be on the map.
+    #[track_caller]
     fn expect_index(&self, x: i32, y: i32) -> usize {
         self.index(x, y)
-            .unwrap_or_else(|| panic!("tile ({x}, {y}) outside {}x{} map", self.width, self.height))
+            .unwrap_or_else(|| grid::off_grid("tile", (x, y), (self.width, self.height)))
     }
 }
 
@@ -578,13 +567,13 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "tile (5, 0) outside 5x3 map")]
+    #[should_panic(expected = "tile (5, 0) outside the 5x3 grid")]
     fn set_terrain_panics_out_of_bounds() {
         Map::new(5, 3).set_terrain(5, 0, Terrain::Rock);
     }
 
     #[test]
-    #[should_panic(expected = "tile (0, -1) outside 5x3 map")]
+    #[should_panic(expected = "tile (0, -1) outside the 5x3 grid")]
     fn set_ore_panics_out_of_bounds() {
         Map::new(5, 3).set_ore(0, -1, 1);
     }
@@ -756,7 +745,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "corner (4, 0) outside 3x2 map")]
+    #[should_panic(expected = "corner (4, 0) outside the 4x3 grid")]
     fn set_corner_height_panics_out_of_bounds() {
         Map::new(3, 2).set_corner_height(4, 0, 1);
     }

@@ -2,3 +2,7 @@ disallowed-types = [
     { path = "f32", reason = "floats are not deterministic across machines; use Fx/FxVec" },
     { path = "f64", reason = "floats are not deterministic across machines; use Fx/FxVec" },
 ]
+# Tests may unwrap and panic (CLAUDE.md: "No unwrap() outside tests"); the library may not.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true

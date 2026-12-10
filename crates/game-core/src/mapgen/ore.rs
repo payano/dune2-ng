@@ -15,6 +15,7 @@ use alloc::vec::Vec;
 use core::cmp::Reverse;
 
 use super::{Grid, NOISE_MAX, cutoff, ore_amount, rank_key, score_of};
+use crate::grid;
 use crate::map::{Map, Terrain};
 use crate::path::{DIAGONAL_COST, NEIGHBOURS, STRAIGHT_COST, tile_weight};
 
@@ -275,14 +276,8 @@ fn index(map: &Map, x: i32, y: i32) -> usize {
 }
 
 /// The tile at row-major index `i`.
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    reason = "maps have at most 2^20 tiles"
-)]
 fn coords(map: &Map, i: usize) -> (i32, i32) {
-    let i = i as i32;
-    (i % map.width(), i / map.width())
+    grid::tile_at(map.width(), i)
 }
 
 #[cfg(test)]

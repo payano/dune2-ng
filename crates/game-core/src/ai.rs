@@ -42,11 +42,13 @@
 //! The AI knows only what its player sees ([`World::sees`], [`Vision::remembered`]), plus
 //! the map's terrain.
 
+use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::building::Building;
+use crate::building::{Building, Footprint};
 use crate::command::{Command, Order};
 use crate::fx::FxVec;
+use crate::grid;
 use crate::production::Item;
 use crate::rules::{BuildingKind, PlayerId, Rules, UnitKind};
 #[cfg(doc)]
@@ -665,46 +667,63 @@ impl Area {
         Area { x0, y0, side, open }
     }
 
+    /// The index in `open` of map tile `(x, y)`, or `None` outside the square.
+    fn cell(&self, x: i32, y: i32) -> Option<usize> {
+        grid::index(self.side, self.side, x - self.x0, y - self.y0)
+    }
+
+    /// `open` with the tiles of the footprint `(origin, size)` inside the square closed.
+    fn closing(&self, origin: (i32, i32), size: (i32, i32)) -> Vec<bool> {
+        let mut open = self.open.clone();
+        for (x, y) in Footprint::new(origin, size).tiles() {
+            if let Some(n) = self.cell(x, y) {
+                open[n] = false;
+            }
+        }
+        open
+    }
+
+    /// Floods from the tiles on `stack` (already closed in `open`) through open tiles joined
+    /// by edges, closing each one reached. Returns how many tiles it took off the stack,
+    /// counting a tile as often as it was put on.
+    fn flood(&self, open: &mut [bool], mut stack: Vec<(i32, i32)>) -> u32 {
+        let mut popped = 0;
+        while let Some((x, y)) = stack.pop() {
+            popped += 1;
+            for next in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] {
+                if let Some(n) = self.cell(next.0, next.1).filter(|&n| open[n]) {
+                    open[n] = false;
+                    stack.push(next);
+                }
+            }
+        }
+        popped
+    }
+
     /// How many open tiles connect to the square's edge (joined by edges, since units do not
     /// squeeze diagonally between obstacles), with the footprint `(origin, size)` closed if
     /// given: the ground in the square from which units can drive out of it.
     fn outside(&self, closed: Option<((i32, i32), (i32, i32))>) -> u32 {
-        let side = self.side;
-        let mut open = self.open.clone();
-        if let Some(((ox, oy), (w, h))) = closed {
-            for y in oy..oy + h {
-                for x in ox..ox + w {
-                    let (i, j) = (x - self.x0, y - self.y0);
-                    if (0..side).contains(&i) && (0..side).contains(&j) {
-                        open[index(i, j, side)] = false;
-                    }
-                }
-            }
-        }
-        let mut stack: Vec<usize> = (0..side)
-            .flat_map(|k| [(k, 0), (k, side - 1), (0, k), (side - 1, k)])
-            .map(|(i, j)| index(i, j, side))
-            .filter(|&n| open[n])
+        let mut open = match closed {
+            Some((origin, size)) => self.closing(origin, size),
+            None => self.open.clone(),
+        };
+        let (west, north) = (self.x0, self.y0);
+        let (east, south) = (west + self.side - 1, north + self.side - 1);
+        // Corner tiles are listed twice, so an open one is counted twice (#50).
+        let edge: Vec<(i32, i32)> = (0..self.side)
+            .flat_map(|k| {
+                let (x, y) = (west + k, north + k);
+                [(x, north), (x, south), (west, y), (east, y)]
+            })
+            .filter(|&(x, y)| self.cell(x, y).is_some_and(|n| open[n]))
             .collect();
-        for &n in &stack {
-            open[n] = false;
-        }
-        let mut count = 0;
-        while let Some(k) = stack.pop() {
-            count += 1;
-            let k = i32::try_from(k).expect("the square is small");
-            let (i, j) = (k % side, k / side);
-            for (ni, nj) in [(i - 1, j), (i + 1, j), (i, j - 1), (i, j + 1)] {
-                if (0..side).contains(&ni) && (0..side).contains(&nj) {
-                    let n = index(ni, nj, side);
-                    if open[n] {
-                        open[n] = false;
-                        stack.push(n);
-                    }
-                }
+        for &(x, y) in &edge {
+            if let Some(n) = self.cell(x, y) {
+                open[n] = false;
             }
         }
-        count
+        self.flood(&mut open, edge)
     }
 
     /// Into how many groups the open tiles around the footprint `(origin, size)` (touching it
@@ -712,66 +731,36 @@ impl Area {
     /// the square, with the footprint itself closed if `closed`. More groups once closed than
     /// open means the building would split the ground around it, even where every part still
     /// reaches the square's edge (a one-tile neck between a base and its ore).
-    fn ring_groups(&self, (ox, oy): (i32, i32), (w, h): (i32, i32), closed: bool) -> u32 {
-        let side = self.side;
-        let inside = |i: i32, j: i32| (0..side).contains(&i) && (0..side).contains(&j);
-        let mut open = self.open.clone();
-        if closed {
-            for y in oy..oy + h {
-                for x in ox..ox + w {
-                    let (i, j) = (x - self.x0, y - self.y0);
-                    if inside(i, j) {
-                        open[index(i, j, side)] = false;
-                    }
-                }
-            }
-        }
-        let ring = ((oy - 1)..=(oy + h))
-            .flat_map(|y| ((ox - 1)..=(ox + w)).map(move |x| (x, y)))
-            .filter(|&(x, y)| !(ox..ox + w).contains(&x) || !(oy..oy + h).contains(&y));
+    fn ring_groups(&self, origin: (i32, i32), size: (i32, i32), closed: bool) -> u32 {
+        let mut open = if closed {
+            self.closing(origin, size)
+        } else {
+            self.open.clone()
+        };
+        let footprint = Footprint::new(origin, size);
+        let ring = Footprint::new((origin.0 - 1, origin.1 - 1), (size.0 + 2, size.1 + 2))
+            .tiles()
+            .filter(|&(x, y)| !footprint.contains(x, y));
         let mut groups = 0;
-        let mut stack = Vec::new();
         for (x, y) in ring {
-            let (i, j) = (x - self.x0, y - self.y0);
-            if !inside(i, j) || !open[index(i, j, side)] {
+            let Some(n) = self.cell(x, y).filter(|&n| open[n]) else {
                 continue;
-            }
+            };
             groups += 1;
-            open[index(i, j, side)] = false;
-            stack.push((i, j));
-            while let Some((i, j)) = stack.pop() {
-                for (ni, nj) in [(i - 1, j), (i + 1, j), (i, j - 1), (i, j + 1)] {
-                    if inside(ni, nj) && open[index(ni, nj, side)] {
-                        open[index(ni, nj, side)] = false;
-                        stack.push((ni, nj));
-                    }
-                }
-            }
+            open[n] = false;
+            self.flood(&mut open, vec![(x, y)]);
         }
         groups
     }
 
     /// How many of the footprint's tiles are open.
-    fn covered(&self, (ox, oy): (i32, i32), (w, h): (i32, i32)) -> u32 {
-        let mut n = 0;
-        for y in oy..oy + h {
-            for x in ox..ox + w {
-                let (i, j) = (x - self.x0, y - self.y0);
-                if (0..self.side).contains(&i)
-                    && (0..self.side).contains(&j)
-                    && self.open[index(i, j, self.side)]
-                {
-                    n += 1;
-                }
-            }
-        }
-        n
+    fn covered(&self, origin: (i32, i32), size: (i32, i32)) -> u32 {
+        Footprint::new(origin, size)
+            .tiles()
+            .filter(|&(x, y)| self.cell(x, y).is_some_and(|n| self.open[n]))
+            .map(|_| 1)
+            .sum()
     }
-}
-
-/// The index of `(i, j)` in a row-major square of `side`; both in `0..side`.
-fn index(i: i32, j: i32, side: i32) -> usize {
-    usize::try_from(j * side + i).expect("inside the square")
 }
 
 /// The point opposite `home` through the map centre: where an enemy is expected.

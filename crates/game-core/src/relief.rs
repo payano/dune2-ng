@@ -24,6 +24,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
 use alloc::vec::Vec;
 
+use crate::grid;
 use crate::map::Map;
 
 /// Lanes side by side on a ramp, in tiles.
@@ -94,7 +95,11 @@ impl Ramp {
                 // The uphill-left corner of local tile (u, v), in doubled map coordinates: its
                 // centre minus half a step downhill and half a lane to the side.
                 let (x, y) = ramp.tile(i32::from(drop), v);
-                let corner = ((2 * x + 1 - dx + dy) / 2, (2 * y + 1 - dy - dx) / 2);
+                // `midpoint` halves towards zero, as `/ 2` did, without overflowing.
+                let corner = (
+                    i32::midpoint(2 * x + 1 - dx, dy),
+                    i32::midpoint(2 * y + 1 - dy, -dx),
+                );
                 (corner, top.saturating_sub(drop))
             })
         })
@@ -137,7 +142,7 @@ impl Relief {
         Relief {
             width,
             height,
-            levels: vec![0; width.unsigned_abs() as usize * height.unsigned_abs() as usize],
+            levels: vec![0; grid::len(width, height)],
             ramps: Vec::new(),
         }
     }
@@ -178,9 +183,9 @@ impl Relief {
     /// # Panics
     /// If `(x, y)` is off the map.
     pub fn set_level(&mut self, x: i32, y: i32, level: u8) {
-        let i = self
-            .index(x, y)
-            .unwrap_or_else(|| panic!("tile ({x}, {y}) off the relief"));
+        let Some(i) = self.index(x, y) else {
+            grid::off_grid("tile", (x, y), (self.width, self.height));
+        };
         self.levels[i] = level;
     }
 
@@ -375,13 +380,8 @@ impl Relief {
         );
     }
 
-    #[expect(
-        clippy::cast_sign_loss,
-        reason = "only in-bounds tiles, so the index is non-negative"
-    )]
     fn index(&self, x: i32, y: i32) -> Option<usize> {
-        (x >= 0 && y >= 0 && x < self.width && y < self.height)
-            .then(|| (y * self.width + x) as usize)
+        grid::index(self.width, self.height, x, y)
     }
 }
 
