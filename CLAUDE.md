@@ -31,12 +31,16 @@ history only: never add items there. Needs `gh` (logged in) and `jq`.
    unassigns it. Work on a branch from `main` named
    `<N>-<short-name>` (one branch may cover a few small related issues).
 4. **Commit.** Messages name the issue: `Fixes #N` in the commit that finishes it, `#N` in the others. GitHub
-   closes the issue only when that commit reaches `main`; until the owner merges, the issue stays `In progress`.
+   closes the issue when that commit reaches `main`.
 5. **Report.** When the work is done (the checklist at the end passes), comment on the issue
    (`gh issue comment <N>`) with what was built, where, and what was learnt: the notes the old backlog's status
    column held, for the next session. Anything left over or found on the way becomes a new issue, never a
    silent gap.
-6. **Stuck or waiting.** If the owner must decide or act (a choice, a `--bench` run on the real GPU), comment
+6. **Ship.** Once the owner has seen the result and says to ship, Claude pushes the branch
+   (`git push -u origin <branch>`), opens a pull request (`gh pr create`, body ending `Fixes #N`), merges it
+   (`gh pr merge --merge --delete-branch`), moves the issue to `Done` (`scripts/task-status.sh <N> Done`) and
+   updates local `main` (`git switch main && git pull`).
+7. **Stuck or waiting.** If the owner must decide or act (a choice, a `--bench` run on the real GPU), comment
    what is needed, add the `decision` label and move on to the next task.
 
 **New issues:** `gh issue create` with a title in the game's terms, a body with *What* and *Done when*, a
@@ -139,6 +143,10 @@ apply them while writing.
 - Make invalid states unrepresentable: enums over flag combinations and parallel `Option`s, newtypes over raw
   ids, structs over tuples of three or more.
 - One name per concept across crates; a name says what the thing is (`Staging`, not `Config2`/`Data`/`Info`).
+- No `#[non_exhaustive]`, error enums included. Every crate is internal to this workspace and builds together, so
+  a new variant or field should break the build at each `match` and struct literal that has to handle it; the
+  attribute would only force `_` arms that hide new variants. desloppify's `rust_future_proofing` suggestions are
+  wontfix for this reason.
 
 **Bevy**
 - Write a component or resource only when the value changes: `set_if_neq`, or compare before assigning.
