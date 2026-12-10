@@ -35,13 +35,37 @@ pub struct ScreenshotPlugin {
     pub frames: u32,
 }
 
-/// The image the camera renders into in screenshot mode.
+/// The image the camera renders into instead of a window: in screenshot mode, and in a bench
+/// with `--size`.
 #[derive(Resource)]
-pub struct ScreenshotTarget(Handle<Image>);
+pub struct OffscreenTarget(Handle<Image>);
 
-impl ScreenshotTarget {
+impl OffscreenTarget {
+    /// Adds a `width` x `height` image for the camera to render into, as this resource.
+    /// Needs the asset plugins (`DefaultPlugins`) added first.
+    pub fn insert(app: &mut App, width: u32, height: u32) {
+        let mut target =
+            Image::new_target_texture(width, height, TextureFormat::Rgba8UnormSrgb, None);
+        // A screenshot copies out of the texture.
+        target.texture_descriptor.usage |= TextureUsages::COPY_SRC;
+        let handle = app.world_mut().resource_mut::<Assets<Image>>().add(target);
+        app.insert_resource(OffscreenTarget(handle));
+    }
+
+    /// The resource for an image already added.
+    #[cfg(test)]
+    pub fn from_image(image: Handle<Image>) -> OffscreenTarget {
+        OffscreenTarget(image)
+    }
+
+    /// The image as a camera's render target.
     pub fn render_target(&self) -> RenderTarget {
         RenderTarget::Image(self.0.clone().into())
+    }
+
+    /// The image itself, to read its size.
+    pub fn image(&self) -> &Handle<Image> {
+        &self.0
     }
 }
 
@@ -88,14 +112,9 @@ impl Countdown {
 
 impl Plugin for ScreenshotPlugin {
     fn build(&self, app: &mut App) {
-        let mut target =
-            Image::new_target_texture(WIDTH, HEIGHT, TextureFormat::Rgba8UnormSrgb, None);
-        // The capture copies out of the texture.
-        target.texture_descriptor.usage |= TextureUsages::COPY_SRC;
-        let handle = app.world_mut().resource_mut::<Assets<Image>>().add(target);
+        OffscreenTarget::insert(app, WIDTH, HEIGHT);
         let ready = PipelinesReady::default();
-        app.insert_resource(ScreenshotTarget(handle))
-            .insert_resource(ready.clone())
+        app.insert_resource(ready.clone())
             .insert_resource(Job {
                 path: self.path.clone(),
                 countdown: Countdown::new(self.frames),
@@ -117,7 +136,7 @@ fn report_pipelines(cache: Res<PipelineCache>, ready: Res<PipelinesReady>) {
 fn count_frame(
     mut commands: Commands,
     mut job: ResMut<Job>,
-    target: Res<ScreenshotTarget>,
+    target: Res<OffscreenTarget>,
     ready: Res<PipelinesReady>,
 ) {
     if job.countdown.advance(ready.0.load(Ordering::Relaxed)) {

@@ -23,6 +23,7 @@ use bevy::window::PresentMode;
 use bevy::winit::WinitPlugin;
 
 use crate::args::{Game, Mode, Staging, View};
+use crate::camera::scale::{ScalePlugin, SceneImage};
 use crate::camera::{self, DEFAULT_DISTANCE, MAX_DISTANCE, MapView};
 use crate::hud::HudPlugin;
 use crate::input::CursorInputSet;
@@ -33,7 +34,7 @@ use crate::input::selection::SelectionPlugin;
 use crate::input::speed::SpeedPlugin;
 use crate::models::{ModelRecipes, ModelsPlugin, Roster};
 use crate::picking::PickingPlugin;
-use crate::screenshot::{ScreenshotPlugin, ScreenshotTarget};
+use crate::screenshot::{OffscreenTarget, ScreenshotPlugin};
 use crate::sim::{self, Sim, SimPlugin};
 use crate::terrain;
 use crate::view::buildings::BuildingsPlugin;
@@ -129,15 +130,28 @@ pub fn base(app: &mut App, mode: Mode) -> View {
                 ));
             view
         }
-        Mode::Bench { fullscreen, view } => {
-            let mut window = display::window_plugin(fullscreen);
+        Mode::Bench {
+            fullscreen,
+            view,
+            size,
+        } => {
+            // Drawing offscreen, the window stays empty: no need to fill the screen with it.
+            let mut window = display::window_plugin(fullscreen && size.is_none());
             if let Some(window) = &mut window.primary_window {
                 // Uncapped, so the frame time shows the real cost.
                 window.present_mode = PresentMode::AutoNoVsync;
             }
             app.add_plugins(DefaultPlugins.set(window))
                 .add_systems(Update, display::quit_on_escape)
-                .add_plugins((DiagPlugin, BenchPlugin));
+                .add_plugins((
+                    DiagPlugin,
+                    BenchPlugin {
+                        offscreen: size.is_some(),
+                    },
+                ));
+            if let Some((width, height)) = size {
+                OffscreenTarget::insert(app, width, height);
+            }
             View {
                 distance: view.distance.or(Some(MAX_DISTANCE)),
                 ..view
@@ -166,6 +180,12 @@ pub fn base(app: &mut App, mode: Mode) -> View {
     if let Some(level) = view.terrain_level {
         app.insert_resource(terrain::ForceLevel(level));
     }
+    if let Some(render_scale) = view.render_scale {
+        app.insert_resource(Toggles {
+            render_scale,
+            ..Toggles::DEFAULT
+        });
+    }
     view
 }
 
@@ -189,6 +209,7 @@ pub fn scene(app: &mut App, sim: Sim, recipes: ModelRecipes, view: View) {
             ModelsPlugin,
             PickingPlugin,
             crate::fog::FogPlugin,
+            ScalePlugin,
         ))
         .add_systems(Startup, (spawn_camera, spawn_sun))
         .add_systems(Update, (camera::apply, fit_sun_cascades).chain());
@@ -201,7 +222,7 @@ fn spawn_camera(
     mut commands: Commands,
     sim: Res<Sim>,
     start: Res<StartView>,
-    offscreen: Option<Res<ScreenshotTarget>>,
+    scene: Res<SceneImage>,
 ) {
     let map = sim.world().map();
     let map_size = Vec2::new(map.width() as f32, map.height() as f32);
@@ -212,11 +233,7 @@ fn spawn_camera(
     let distance = start.0.distance.unwrap_or(DEFAULT_DISTANCE);
     let yaw = start.0.yaw.unwrap_or(0.0).to_radians();
     let view = MapView::new(map_size, focus, distance, yaw);
-    camera::spawn(
-        &mut commands,
-        view,
-        offscreen.map(|target| target.render_target()),
-    );
+    camera::spawn(&mut commands, view, scene.render_target());
 }
 
 /// Low-ish sun from the south-west so cliffs cast readable shadows (refined in M1-23).

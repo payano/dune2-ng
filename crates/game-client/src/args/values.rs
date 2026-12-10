@@ -6,6 +6,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 use super::ArgError;
+use crate::camera::scale::RenderScale;
 use crate::camera::{MAX_DISTANCE, MIN_DISTANCE};
 use crate::terrain::LEVELS;
 
@@ -96,6 +97,42 @@ pub(super) fn parse_terrain_level(value: OsString) -> Result<usize, ArgError> {
         .and_then(|s| s.parse::<usize>().ok())
         .filter(|&level| level < LEVELS)
         .ok_or_else(|| ArgError::InvalidTerrainLevel(lossy(&value)))
+}
+
+/// Parses a render scale: `auto` or a percentage from [`MIN_SCALE`] to 100.
+pub(super) fn parse_render_scale(value: OsString) -> Result<RenderScale, ArgError> {
+    match value.to_str() {
+        Some("auto") => Ok(RenderScale::Auto),
+        Some(s) => s
+            .trim_end_matches('%')
+            .parse::<u8>()
+            .ok()
+            .filter(|p| (MIN_SCALE..=100).contains(p))
+            .map(RenderScale::Percent)
+            .ok_or_else(|| ArgError::InvalidRenderScale(lossy(&value))),
+        None => Err(ArgError::InvalidRenderScale(lossy(&value))),
+    }
+}
+
+/// The lowest `--render-scale` percentage.
+pub(super) const MIN_SCALE: u8 = 25;
+
+/// Smallest and largest `--size` a bench renders at, in pixels a side (8K at most).
+pub(super) const MIN_SIZE: u32 = 320;
+pub(super) const MAX_SIZE: u32 = 7680;
+
+/// Parses an image size like `3440x1440`, each side from [`MIN_SIZE`] to [`MAX_SIZE`].
+pub(super) fn parse_size(value: OsString) -> Result<(u32, u32), ArgError> {
+    value
+        .to_str()
+        .and_then(|s| s.split_once('x'))
+        .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
+        .filter(|&(w, h)| {
+            [w, h]
+                .iter()
+                .all(|side| (MIN_SIZE..=MAX_SIZE).contains(side))
+        })
+        .ok_or_else(|| ArgError::InvalidSize(lossy(&value)))
 }
 
 /// Parses an `X,Y` pixel inside the screenshot.

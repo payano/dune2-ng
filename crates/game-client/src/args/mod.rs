@@ -19,7 +19,7 @@ pub use staging::{GhostSpec, Staging};
 pub use values::{
     parse_frames, parse_pick, parse_seed, parse_tile, parse_zoom, path, set_once, tile, value,
 };
-use values::{parse_terrain_level, parse_yaw};
+use values::{parse_render_scale, parse_size, parse_terrain_level, parse_yaw};
 
 /// Frames rendered before a screenshot is captured, unless `--frames` says otherwise.
 /// More than one so shadows and other effects that build up over frames have settled.
@@ -50,7 +50,13 @@ pub enum Mode {
     /// Normal interactive play.
     Play { fullscreen: bool, view: View },
     /// Measure frame times under several rendering settings in turn, print them and exit.
-    Bench { fullscreen: bool, view: View },
+    /// With `size`, the game is drawn offscreen at that many pixels instead of into the window
+    /// (to measure a screen size the machine has no screen for).
+    Bench {
+        fullscreen: bool,
+        view: View,
+        size: Option<(u32, u32)>,
+    },
     /// Render `frames` frames offscreen at a fixed size, save the last one as a PNG and exit;
     /// with what to set up for it first.
     Screenshot {
@@ -95,6 +101,8 @@ pub struct View {
     pub terrain_level: Option<usize>,
     /// Start with the debug panel open (F1 switches it).
     pub debug_panel: bool,
+    /// Draw the 3D scene at this render scale instead of the default, auto (F12 switches it).
+    pub render_scale: Option<crate::camera::scale::RenderScale>,
 }
 
 /// The game to set up: the game program's own options, in any mode.
@@ -127,6 +135,8 @@ pub enum ArgError {
     InvalidTile(&'static str, String),
     InvalidYaw(String),
     InvalidTerrainLevel(String),
+    InvalidSize(String),
+    InvalidRenderScale(String),
     InvalidPick(String),
     InvalidSelect(String),
     InvalidGhost(String),
@@ -174,6 +184,21 @@ impl fmt::Display for ArgError {
                     f,
                     "--terrain-lod must be a level from 0 to {}, got '{value}'",
                     LEVELS - 1
+                )
+            }
+            Self::InvalidSize(value) => {
+                write!(
+                    f,
+                    "--size must be a width and height like 3440x1440, each from {} to {}, got '{value}'",
+                    values::MIN_SIZE,
+                    values::MAX_SIZE
+                )
+            }
+            Self::InvalidRenderScale(value) => {
+                write!(
+                    f,
+                    "--render-scale must be auto or a percentage from {} to 100, got '{value}'",
+                    values::MIN_SCALE
                 )
             }
             Self::InvalidPick(value) => {
@@ -233,11 +258,12 @@ impl fmt::Display for ArgError {
 impl std::error::Error for ArgError {}
 
 /// The game's options that take no value or one value, as matched in [`parse`].
-const FLAGS: [&str; 28] = [
+const FLAGS: [&str; 30] = [
     "-h",
     "--help",
     "--windowed",
     "--bench",
+    "--size",
     "--no-fog",
     "--debug-panel",
     "--no-ai",
@@ -250,6 +276,7 @@ const FLAGS: [&str; 28] = [
     "--center",
     "--yaw",
     "--terrain-lod",
+    "--render-scale",
     "--pick",
     "--select",
     "--ghost",
@@ -281,6 +308,9 @@ Options:
   --bench               Measure frame and GPU times with the F5-F10 debug settings switched
                         in turn (vsync off if the driver allows, about a minute), print a
                         table and exit. Zoomed fully out unless --zoom is given
+  --size <W>x<H>        With --bench: draw the game offscreen at W x H pixels (like
+                        3440x1440) instead of into the window, to measure a screen size this
+                        machine has no screen for
   --screenshot <PATH>   Render {width}x{height} offscreen (no window), save it as PNG to PATH
                         and exit
   --frames <N>          Frames to render before the screenshot (default {DEFAULT_SCREENSHOT_FRAMES})
@@ -290,6 +320,9 @@ Options:
   --yaw <DEG>           Start looking DEG degrees clockwise from north (default 0, north)
   --terrain-lod <N>     Draw all terrain at detail level N, 0 (finest) to {max_level}, instead
                         of choosing by distance
+  --render-scale <S>    Draw the 3D scene at render scale S: auto (full resolution up to
+                        1920x1200 pixels, fewer on larger screens; the default) or a
+                        percentage of the screen's size, {min_scale} to 100 (F12 switches it)
   --no-fog              Start with the fog of war off: the whole map shows (F2 switches it)
   --debug-panel         Start with the debug panel open (F1 switches it)
   --no-ai               No computer opponent: the other player's base stands idle
@@ -381,6 +414,7 @@ The map editor and unit designer are a program of their own: game-editor --help.
         width = crate::screenshot::WIDTH,
         height = crate::screenshot::HEIGHT,
         max_level = LEVELS - 1,
+        min_scale = values::MIN_SCALE,
     )
 }
 
@@ -389,6 +423,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
     let mut args = args.into_iter();
     let mut windowed = false;
     let mut bench = false;
+    let mut size: Option<(u32, u32)> = None;
     let mut screenshot: Option<PathBuf> = None;
     let mut frames: Option<u32> = None;
     let mut save_map: Option<PathBuf> = None;
@@ -409,6 +444,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
             "-h" | "--help" => return Ok(Command::Help),
             "--windowed" => windowed = true,
             "--bench" => bench = true,
+            "--size" => set_once(&mut size, parse_size(value(&mut args, flag)?)?, flag)?,
             "--no-fog" => game.no_fog = true,
             "--debug-panel" => view.debug_panel = true,
             "--no-ai" => game.no_ai = true,
@@ -424,6 +460,10 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
             )?,
             "--center" => set_once(&mut view.centre, tile(&mut args, flag)?, flag)?,
             "--yaw" => set_once(&mut view.yaw, parse_yaw(value(&mut args, flag)?)?, flag)?,
+            "--render-scale" => {
+                let scale = parse_render_scale(value(&mut args, flag)?)?;
+                set_once(&mut view.render_scale, scale, flag)?;
+            }
             "--terrain-lod" => {
                 let level = parse_terrain_level(value(&mut args, flag)?)?;
                 set_once(&mut view.terrain_level, level, flag)?;
@@ -435,6 +475,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
 
     if bench && screenshot.is_some() {
         return Err(ArgError::BenchWithScreenshot);
+    }
+    if size.is_some() && !bench {
+        return Err(ArgError::Needs("--size", "--bench"));
     }
     if let Some(path) = save_map {
         if bench || screenshot.is_some() {
@@ -452,7 +495,11 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
         }
         let fullscreen = !windowed;
         let mode = if bench {
-            Mode::Bench { fullscreen, view }
+            Mode::Bench {
+                fullscreen,
+                view,
+                size,
+            }
         } else {
             Mode::Play { fullscreen, view }
         };
@@ -831,14 +878,16 @@ mod tests {
                 view: View {
                     distance: Some(60.0),
                     ..View::default()
-                }
+                },
+                size: None,
             }
         );
         assert_eq!(
             run(&["--bench"]),
             Mode::Bench {
                 fullscreen: true,
-                view: View::default()
+                view: View::default(),
+                size: None,
             }
         );
         assert_eq!(
@@ -849,6 +898,60 @@ mod tests {
             parse_strs(&["--bench", "--frames", "3"]),
             Err(ArgError::NeedsScreenshot("--frames"))
         );
+    }
+
+    #[test]
+    fn bench_size_draws_offscreen_at_that_size() {
+        assert_eq!(
+            run(&["--size", "3440x1440", "--bench"]),
+            Mode::Bench {
+                fullscreen: true,
+                view: View::default(),
+                size: Some((3440, 1440)),
+            }
+        );
+        assert_eq!(
+            parse_strs(&["--size", "3440x1440"]),
+            Err(ArgError::Needs("--size", "--bench"))
+        );
+        assert_eq!(
+            parse_strs(&["--bench", "--size", "3440x1440", "--size", "1920x1080"]),
+            Err(ArgError::Repeated("--size"))
+        );
+        for bad in [
+            "3440",
+            "3440x",
+            "x1440",
+            "3440,1440",
+            "100x100",
+            "9000x1440",
+            "-1x5",
+        ] {
+            assert_eq!(
+                parse_strs(&["--bench", "--size", bad]),
+                Err(ArgError::InvalidSize(bad.into())),
+                "--size {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn render_scale_is_auto_or_a_percentage() {
+        use crate::camera::scale::RenderScale;
+        let scale = |s: &str| run(&["--render-scale", s]).view().render_scale;
+        assert_eq!(scale("auto"), Some(RenderScale::Auto));
+        assert_eq!(scale("70"), Some(RenderScale::Percent(70)));
+        assert_eq!(scale("85%"), Some(RenderScale::Percent(85)));
+        assert_eq!(scale("100"), Some(RenderScale::Percent(100)));
+        assert_eq!(run(&[]).view().render_scale, None);
+        for bad in ["0", "24", "101", "half", "0.7", ""] {
+            let expected = if bad.is_empty() {
+                ArgError::MissingValue("--render-scale")
+            } else {
+                ArgError::InvalidRenderScale(bad.into())
+            };
+            assert_eq!(parse_strs(&["--render-scale", bad]), Err(expected), "{bad}");
+        }
     }
 
     #[test]

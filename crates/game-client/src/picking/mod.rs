@@ -32,6 +32,7 @@ use bevy::window::PrimaryWindow;
 pub use crate::camera::TerrainHit;
 pub use bounds::Bounds;
 
+use crate::camera::scale::Screen;
 use crate::camera::{self, Eye, Lens, MapView, ground};
 use crate::models::Model;
 use crate::sim::Sim;
@@ -101,22 +102,25 @@ pub struct ShotPick(pub Vec2);
 #[derive(SystemParam)]
 pub struct Picker<'w, 's> {
     sim: Res<'w, Sim>,
-    camera:
-        Query<'w, 's, (&'static Camera, &'static Transform, &'static Projection), With<MapView>>,
+    camera: Query<'w, 's, (&'static Transform, &'static Projection), With<MapView>>,
+    screen: Res<'w, Screen>,
     units: Query<'w, 's, (Entity, &'static GlobalTransform, &'static Visibility), With<Model>>,
     children: Query<'w, 's, &'static Children>,
     meshes: Query<'w, 's, (&'static Aabb, &'static GlobalTransform)>,
 }
 
 impl Picker<'_, '_> {
-    /// The camera as it is this frame and its viewport size in logical pixels; `None` before
-    /// the camera has a render target.
+    /// The camera as it is this frame and the screen's size in logical pixels (the scene
+    /// fills the screen at any render scale); `None` before the screen is measured.
     ///
     /// Reads the camera's `Transform`, which [`camera::apply`] has already set this frame,
     /// rather than its `GlobalTransform`, which is only updated after `Update`.
     pub fn eye(&self) -> Option<(Eye, Vec2)> {
-        let (camera, transform, projection) = self.camera.single().ok()?;
-        let viewport = camera.logical_viewport_size()?;
+        let (transform, projection) = self.camera.single().ok()?;
+        let viewport = self.screen.size;
+        if viewport.x <= 0.0 || viewport.y <= 0.0 {
+            return None;
+        }
         let lens = Lens::of(projection)?;
         Some((
             Eye {

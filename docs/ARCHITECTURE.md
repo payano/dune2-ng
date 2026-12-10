@@ -202,7 +202,14 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   camera's wheel zoom anchors on the terrain under the cursor without depending on picking. `mod.rs` holds the
   Bevy side: `MapView` component, `spawn`, `control` (input → target) and `apply` (ease, sample terrain via
   `terrain::ground_height`, write `Transform`). The wheel over the HUD never reaches `control`:
-  `hud::consume_wheel` zeroes it first.
+  `hud::consume_wheel` zeroes it first. `scale.rs` (M1-27): the render scale. The map camera draws the 3D
+  scene into an image (`SceneImage`); the screen camera (`ScreenCamera`, a `Camera2d` with order 1, the
+  default UI camera and egui's) shows it stretched over the screen (window or `OffscreenTarget`) under a
+  full-screen UI node, with the HUD and egui on top at full resolution. `RenderScale::Auto` (the default)
+  keeps the scene at full resolution up to `PIXEL_BUDGET` (1920×1200) pixels and at about that many on larger
+  screens (68 % a side at 3440×1440); F12, the debug panel and `--render-scale` choose 100/85/70 %. `Screen`
+  holds the screen's logical size: picking uses it, not the camera's viewport, so the cursor maps the same at
+  any scale. Terrain detail follows the scene's pixels (the camera's viewport), as it should.
 - `models/`: `ModelsPlugin`, low-poly models. `kit.rs` builds meshes from primitives (flat or soft normals, linear
   vertex colours, a faction-colour slot as a separate mesh; any affine placement via `Frame`, so mirrors are exact).
   `recipe.rs` (X-01) loads the unit models from `assets/data/models.ron` (client-only data, plain floats; the file
@@ -246,8 +253,8 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
 - `app/debug/diag.rs`: debug keys F5–F10 that switch shadows, ore crystals, SMAA, the terrain level, soft shadow filtering
   and the terrain shader's fine detail while the game runs,
   shown in the F3 overlay with the window's pixel size, to measure what costs frame time.
-- `app/debug/panel.rs`: `DebugPanelPlugin` (M4-01) adds egui (`bevy_egui`, attached to the main camera, also the
-  offscreen one, so screenshots show it) and the F1 debug panel (`--debug-panel` starts it open): the `diag.rs`
+- `app/debug/panel.rs`: `DebugPanelPlugin` (M4-01) adds egui (`bevy_egui`, attached to the screen camera of
+  `camera/scale.rs` rather than the first camera, so it is never drawn at the render scale; screenshots show it) and the F1 debug panel (`--debug-panel` starts it open): the `diag.rs`
   settings, including those only `--bench` reached before, the fog, the terrain level and the sim's tick, speed,
   seed and checksum. bevy_egui's input absorbing is on: while egui wants the pointer or keyboard, Bevy's button
   state and input messages are cleared for the frame, so game input systems need no egui checks. Play and
@@ -259,7 +266,7 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   (`Ai::set_config`). A small egui notice under the top bar says what was reloaded, or why a file was not
   (parse error, or a change a running game cannot take). `models.ron` is not reloaded. Single-player only for
   now: in multiplayer the AI config would have to reach every peer too.
-- `app/debug/bench.rs`: `--bench` runs the game in a window with vsync off, steps through the same settings on its own, records frame times and per-pass GPU times (Bevy's `RenderDiagnosticsPlugin`, timestamp
+- `app/debug/bench.rs`: `--bench` runs the game in a window with vsync off (with `--size WxH`, drawn instead into an offscreen image of that size, the `OffscreenTarget` screenshots use, to measure a screen the machine lacks), steps through the same settings on its own, records frame times and per-pass GPU times (Bevy's `RenderDiagnosticsPlugin`, timestamp
   queries), prints one table and exits.
 - `terrain/noise.rs`: float value noise and fBm (optionally tileable) for client visuals only.
 - `screenshot.rs`: renders into an offscreen 1600×900 image, waits until the render world has no pipelines
@@ -369,7 +376,7 @@ and `View`. `cargo build --release` builds both into `target/release`.
   `preview.rs`: the Units tab's turntable, a camera of its own on render layer 7 rendering the selected unit's
   model (built with the kit from the recipe as edited, on a plate with its selection ring) into an image egui
   shows; rebuilt when the recipe, palette, team colour or shown extras change, kept while the recipe is invalid;
-  the camera is spawned on the first frame (egui takes the first camera it sees) and is off while hidden.
+  the camera is spawned on the first frame and is off while hidden.
   `model_form.rs`: the form beside it (ring, parts, mounts, each shape's form, place, turn, size, paint,
   shading, mirror and copies; add, duplicate and remove shapes; extras; the shared palette), numbers rounded to
   thousandths.

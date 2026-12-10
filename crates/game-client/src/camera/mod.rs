@@ -10,6 +10,7 @@
 
 mod ray;
 mod rig;
+pub mod scale;
 
 use std::f32::consts::PI;
 
@@ -57,10 +58,10 @@ impl MapView {
     }
 }
 
-/// Spawns the camera showing `view`, rendering to `target` (the primary window by default).
-pub fn spawn(commands: &mut Commands, view: MapView, target: Option<RenderTarget>) {
+/// Spawns the camera showing `view`, rendering to `target` (the scene image, see [`scale`]).
+pub fn spawn(commands: &mut Commands, view: MapView, target: RenderTarget) {
     let pose = view.0.current();
-    let mut camera = commands.spawn((
+    commands.spawn((
         Camera3d::default(),
         Projection::Perspective(PerspectiveProjection {
             fov: FOV_DEGREES.to_radians(),
@@ -77,11 +78,8 @@ pub fn spawn(commands: &mut Commands, view: MapView, target: Option<RenderTarget
         // largest single cost when zoomed out, where triangles are about a pixel in size.
         Msaa::Off,
         Smaa::default(),
+        target,
     ));
-    if let Some(target) = target {
-        // UI goes to a window's camera by default; an offscreen camera must ask for it.
-        camera.insert((target, IsDefaultUiCamera));
-    }
 }
 
 /// Where a drag with the middle mouse button (or Alt and the left one) last was.
