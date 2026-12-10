@@ -296,7 +296,9 @@ no randomness but the seeds given, no hash-map iteration), since every machine o
 world here. Entry points take `&Rules`, return `Started { world, notes }` and typed errors (`StartError`,
 `ProduceError`), and do not log: `Note`s say what is worth telling (a paved base, a reordered setup, a player
 without a yard site) and the program logs them.
-- `lib.rs`: the starting setup until missions exist: map and simulation from one seed; two players, each
+- `lib.rs`: the constants of the setup (`PLAYERS`, `START_BUILDING`, `GROUP`, …), `Started` and the re-exports;
+  `note.rs` (`Note`), `error.rs` (`StartError`), `orders.rs` (`produce_orders`, `ProduceError`).
+- `generated.rs` (`start`, `start_with`, `start_map`, `next_seed`): the starting setup until missions exist: map and simulation from one seed; two players, each
   with a construction yard on its own half of the map, at least 6 tiles from the centre line (rock sites are
   scored by the drive to ore on the player's side of the centre line plus one sand step of cost per tile from
   the site nearest a point 10 tiles west or east of the centre), a refinery beside it (the allowed site closest
@@ -315,13 +317,18 @@ without a yard site) and the program logs them.
   and the setup runs again on that map (up to 3 rounds); about a third of starts are paved. Setup takes about
   0.6 to 2 s.
   R moves on to the next seed of a fixed SplitMix64 sequence (`next_seed`).
-  `--seed` picks the first seed (`START_SEED`, 0, by default). On a map file (`--map`, `start_on_map`) none of
+  `--seed` picks the first seed (`START_SEED`, 0, by default).
+- `on_map.rs` (`start_on_map`, `editor_world`): on a map file (`--map`) none of
   the site search runs: every yard is centred on its start, then each refinery placed beside it toward its own
   ore (ore nearer its start than any other start), then credits and units; a yard or refinery that does not fit
   is an error naming the player and start. `start_map` is what `--save-map` writes: the map a seed sets up on
   (paved, without buildings) with each yard's centre as the start, so the same bases come back when it is played.
-- `siting.rs`: the generated-map base search above (`set_up_players`, `place_base` with its `Rank`,
-  `room`, the ore measures).
+- `siting/`: the generated-map base search above. `mod.rs` sets up the players in turn (`set_up_players`);
+  `base.rs` picks a yard's and refinery's sites (`place_base`: its `Plan` scores the sites and builds and ranks
+  the trials by `Rank`; `place_refinery`); `ore.rs` the ore measures (`field_drives`, `without_own_ore`,
+  `OwnOreGuess`, `reaches_ore`); `room.rs` the room to grow (`room`, `full_room`); `group.rs` the starting units
+  (`spawn_group`); `tiles.rs` footprints, rings and distances.
+- `test_support.rs` (tests only): helpers the tests share (shipped rules, rock maps, the own-ore check).
 - `paving.rs`: rock grown around a cramped yard, `pave_cramped_bases` for a generated map and `room_to_build`
   for the editor's Start tool (one start of a map file, room measured as the checks measure it).
 - `bases.rs`: `build_start_bases`, the bases on a map file's starts (`start_on_map`, `editor_world`, the checks).
@@ -653,6 +660,13 @@ Later:
   fixed-point height of their own.
 - Line of sight (fog of war, direct fire) samples terrain height along the line with integer maths.
 
+## Data files (`game-data`)
+`lib.rs` re-exports the crate's API from its modules: `files.rs` (the serde types of the four data files and
+`parse_*`), `rules/` (`to_rules`: `tables.rs` converts the unit, building and weapon tables, looking names up
+through `Names`; `mod.rs` the rest and loading), `ai.rs` (`to_ai`, `load_ai`), `ticks.rs` (seconds to ticks),
+`decimal.rs`, `error.rs` (`DataError`, which keeps its cause), `data_dir.rs` (`find_data_dir`), and the two
+folders below.
+
 ## Saving data files (`game-data`, X-10)
 `game_data::ron_edit::patch(old_text, &value)` gives the new text of a data file by editing the old text, so
 the field docs (comments) and hand layout survive a save from a tool (the designer, X-17 on). It parses the old
@@ -662,7 +676,9 @@ ones with the comment lines right above. Fields and map entries match by key in 
 their `name` field if all have one, else by position, in order (renamed entries, as many new as old between the
 same matched neighbours, are paired in order and so keep their place and notes); anything whose shape changed is written out
 whole (one line up to 100 columns, else one entry per line). The result must deserialise to the value, or the
-save fails. `implicit_some` is honoured when the old file enables it.
+save fails. `implicit_some` is honoured when the old file enables it. In `ron_edit/`: `tree.rs` parses,
+`merge.rs` matches entries (`Matching`: keyed, named or by position) and collects the edits, `entries.rs`
+makes an entry's removal or insertion, `render.rs` writes values out, `lines.rs` finds lines and indents.
 
 ## Map files (`game-data`, M4-05, format v2 in M4-09, v3 in M4-11)
 `game_data::map_file`: RON files in `assets/maps/` holding a format version (3), the size, start positions (the
@@ -687,7 +703,10 @@ yard centred on each played start, then the placed buildings of played players, 
 not given one; then the placed units of a player, or the starting group if it was given none. A placed piece of
 an unknown type or that does not fit stops the game with the reason (`PieceProblem`); pieces of starts not played
 are left out. Map contents reach the checksum through the world's map and its initial buildings and units, as
-before.
+before. In `map_file/`: `mod.rs` (`MapData`, `Placed`, `load_map`, `save_map`), `format.rs` (the RON form,
+`parse_map`), `read.rs` (`MapFile::to_data`, its checks in the order above), `write.rs` (`MapData::to_file`,
+`file_text`), `v1.rs` (the version 1 upgrade), `error.rs` (`MapError`); `test_maps.rs` and `round_trips.rs`
+are tests only.
 
 ## Rendering (3D, Bevy)
 - **Terrain:** the height layer becomes a mesh in chunks (32×32 tiles), each at a level of detail chosen by its

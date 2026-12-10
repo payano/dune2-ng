@@ -291,6 +291,8 @@ impl fmt::Display for RulesError {
     }
 }
 
+impl core::error::Error for RulesError {}
+
 /// Why new rules cannot replace the rules of a running world ([`Rules::check_change`]).
 ///
 /// A world holds units, buildings and shots of the old types, so the new tables keep every
