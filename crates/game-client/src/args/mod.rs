@@ -19,7 +19,7 @@ pub use staging::{GhostSpec, Staging};
 pub use values::{
     parse_frames, parse_pick, parse_seed, parse_tile, parse_zoom, path, set_once, tile, value,
 };
-use values::{parse_terrain_level, parse_yaw};
+use values::{parse_size, parse_terrain_level, parse_yaw};
 
 /// Frames rendered before a screenshot is captured, unless `--frames` says otherwise.
 /// More than one so shadows and other effects that build up over frames have settled.
@@ -50,7 +50,13 @@ pub enum Mode {
     /// Normal interactive play.
     Play { fullscreen: bool, view: View },
     /// Measure frame times under several rendering settings in turn, print them and exit.
-    Bench { fullscreen: bool, view: View },
+    /// With `size`, the game is drawn offscreen at that many pixels instead of into the window
+    /// (to measure a screen size the machine has no screen for).
+    Bench {
+        fullscreen: bool,
+        view: View,
+        size: Option<(u32, u32)>,
+    },
     /// Render `frames` frames offscreen at a fixed size, save the last one as a PNG and exit;
     /// with what to set up for it first.
     Screenshot {
@@ -127,6 +133,7 @@ pub enum ArgError {
     InvalidTile(&'static str, String),
     InvalidYaw(String),
     InvalidTerrainLevel(String),
+    InvalidSize(String),
     InvalidPick(String),
     InvalidSelect(String),
     InvalidGhost(String),
@@ -174,6 +181,14 @@ impl fmt::Display for ArgError {
                     f,
                     "--terrain-lod must be a level from 0 to {}, got '{value}'",
                     LEVELS - 1
+                )
+            }
+            Self::InvalidSize(value) => {
+                write!(
+                    f,
+                    "--size must be a width and height like 3440x1440, each from {} to {}, got '{value}'",
+                    values::MIN_SIZE,
+                    values::MAX_SIZE
                 )
             }
             Self::InvalidPick(value) => {
@@ -233,11 +248,12 @@ impl fmt::Display for ArgError {
 impl std::error::Error for ArgError {}
 
 /// The game's options that take no value or one value, as matched in [`parse`].
-const FLAGS: [&str; 28] = [
+const FLAGS: [&str; 29] = [
     "-h",
     "--help",
     "--windowed",
     "--bench",
+    "--size",
     "--no-fog",
     "--debug-panel",
     "--no-ai",
@@ -281,6 +297,9 @@ Options:
   --bench               Measure frame and GPU times with the F5-F10 debug settings switched
                         in turn (vsync off if the driver allows, about a minute), print a
                         table and exit. Zoomed fully out unless --zoom is given
+  --size <W>x<H>        With --bench: draw the game offscreen at W x H pixels (like
+                        3440x1440) instead of into the window, to measure a screen size this
+                        machine has no screen for
   --screenshot <PATH>   Render {width}x{height} offscreen (no window), save it as PNG to PATH
                         and exit
   --frames <N>          Frames to render before the screenshot (default {DEFAULT_SCREENSHOT_FRAMES})
@@ -389,6 +408,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
     let mut args = args.into_iter();
     let mut windowed = false;
     let mut bench = false;
+    let mut size: Option<(u32, u32)> = None;
     let mut screenshot: Option<PathBuf> = None;
     let mut frames: Option<u32> = None;
     let mut save_map: Option<PathBuf> = None;
@@ -409,6 +429,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
             "-h" | "--help" => return Ok(Command::Help),
             "--windowed" => windowed = true,
             "--bench" => bench = true,
+            "--size" => set_once(&mut size, parse_size(value(&mut args, flag)?)?, flag)?,
             "--no-fog" => game.no_fog = true,
             "--debug-panel" => view.debug_panel = true,
             "--no-ai" => game.no_ai = true,
@@ -436,6 +457,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
     if bench && screenshot.is_some() {
         return Err(ArgError::BenchWithScreenshot);
     }
+    if size.is_some() && !bench {
+        return Err(ArgError::Needs("--size", "--bench"));
+    }
     if let Some(path) = save_map {
         if bench || screenshot.is_some() {
             return Err(ArgError::SaveMapWithMode);
@@ -452,7 +476,11 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
         }
         let fullscreen = !windowed;
         let mode = if bench {
-            Mode::Bench { fullscreen, view }
+            Mode::Bench {
+                fullscreen,
+                view,
+                size,
+            }
         } else {
             Mode::Play { fullscreen, view }
         };
@@ -831,14 +859,16 @@ mod tests {
                 view: View {
                     distance: Some(60.0),
                     ..View::default()
-                }
+                },
+                size: None,
             }
         );
         assert_eq!(
             run(&["--bench"]),
             Mode::Bench {
                 fullscreen: true,
-                view: View::default()
+                view: View::default(),
+                size: None,
             }
         );
         assert_eq!(
@@ -849,6 +879,41 @@ mod tests {
             parse_strs(&["--bench", "--frames", "3"]),
             Err(ArgError::NeedsScreenshot("--frames"))
         );
+    }
+
+    #[test]
+    fn bench_size_draws_offscreen_at_that_size() {
+        assert_eq!(
+            run(&["--size", "3440x1440", "--bench"]),
+            Mode::Bench {
+                fullscreen: true,
+                view: View::default(),
+                size: Some((3440, 1440)),
+            }
+        );
+        assert_eq!(
+            parse_strs(&["--size", "3440x1440"]),
+            Err(ArgError::Needs("--size", "--bench"))
+        );
+        assert_eq!(
+            parse_strs(&["--bench", "--size", "3440x1440", "--size", "1920x1080"]),
+            Err(ArgError::Repeated("--size"))
+        );
+        for bad in [
+            "3440",
+            "3440x",
+            "x1440",
+            "3440,1440",
+            "100x100",
+            "9000x1440",
+            "-1x5",
+        ] {
+            assert_eq!(
+                parse_strs(&["--bench", "--size", bad]),
+                Err(ArgError::InvalidSize(bad.into())),
+                "--size {bad}"
+            );
+        }
     }
 
     #[test]

@@ -33,7 +33,7 @@ use crate::input::selection::SelectionPlugin;
 use crate::input::speed::SpeedPlugin;
 use crate::models::{ModelRecipes, ModelsPlugin, Roster};
 use crate::picking::PickingPlugin;
-use crate::screenshot::{ScreenshotPlugin, ScreenshotTarget};
+use crate::screenshot::{OffscreenTarget, ScreenshotPlugin};
 use crate::sim::{self, Sim, SimPlugin};
 use crate::terrain;
 use crate::view::buildings::BuildingsPlugin;
@@ -129,15 +129,28 @@ pub fn base(app: &mut App, mode: Mode) -> View {
                 ));
             view
         }
-        Mode::Bench { fullscreen, view } => {
-            let mut window = display::window_plugin(fullscreen);
+        Mode::Bench {
+            fullscreen,
+            view,
+            size,
+        } => {
+            // Drawing offscreen, the window stays empty: no need to fill the screen with it.
+            let mut window = display::window_plugin(fullscreen && size.is_none());
             if let Some(window) = &mut window.primary_window {
                 // Uncapped, so the frame time shows the real cost.
                 window.present_mode = PresentMode::AutoNoVsync;
             }
             app.add_plugins(DefaultPlugins.set(window))
                 .add_systems(Update, display::quit_on_escape)
-                .add_plugins((DiagPlugin, BenchPlugin));
+                .add_plugins((
+                    DiagPlugin,
+                    BenchPlugin {
+                        offscreen: size.is_some(),
+                    },
+                ));
+            if let Some((width, height)) = size {
+                OffscreenTarget::insert(app, width, height);
+            }
             View {
                 distance: view.distance.or(Some(MAX_DISTANCE)),
                 ..view
@@ -201,7 +214,7 @@ fn spawn_camera(
     mut commands: Commands,
     sim: Res<Sim>,
     start: Res<StartView>,
-    offscreen: Option<Res<ScreenshotTarget>>,
+    offscreen: Option<Res<OffscreenTarget>>,
 ) {
     let map = sim.world().map();
     let map_size = Vec2::new(map.width() as f32, map.height() as f32);

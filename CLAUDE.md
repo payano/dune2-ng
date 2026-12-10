@@ -73,8 +73,9 @@ docs/
 - Test: `cargo test --workspace --release` (release, so tests reuse the one Bevy build the game uses; a dev
   build of Bevy would be a second ~10-minute build). The overflow-panic tests in `fx.rs` only exist in debug
   builds: also run `cargo test -p game-core` (dev, no Bevy, quick) when touching `game-core` arithmetic
-- Rendering cost: `cargo run --release -p game-client -- --bench` (about a minute, prints a table). Needs the real
-  GPU: Claude's shell has none, so the owner runs it and pastes the output
+- Rendering cost: `cargo run --release -p game-client -- --bench` (about a minute, prints a table; a window opens
+  on the desktop). Claude's shell reaches the laptop's Iris Xe, so Claude runs it. `--size 3440x1440` draws
+  offscreen at a screen size the machine does not have
 - Lint: `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all` and
   `cargo doc --workspace --no-deps` (no warnings)
 - Screenshot for verification: `cargo run --release -p game-client -- --screenshot <path> [--zoom <dist>] [--center <x,y>]`,

@@ -7,6 +7,10 @@
 //! waits for the change to settle, then records frame times and the GPU time of every render pass. At
 //! the end it prints one table and exits.
 //!
+//! With `--size` the camera draws into an offscreen image of that size instead of the window,
+//! so a machine can measure a screen it does not have: the GPU work is the same, only showing
+//! the frame on a screen is left out.
+//!
 //! GPU pass times come from Bevy's render diagnostics, which need timestamp queries (Vulkan
 //! and DX12 have them). Without them only frame times are shown.
 
@@ -14,7 +18,6 @@ use bevy::diagnostic::DiagnosticsStore;
 use bevy::prelude::*;
 use bevy::render::diagnostic::RenderDiagnosticsPlugin;
 use bevy::render::renderer::RenderAdapterInfo;
-use bevy::window::PrimaryWindow;
 
 use crate::app::debug::diag::Toggles;
 use crate::terrain::{ForceLevel, LEVELS, TerrainStats};
@@ -98,12 +101,18 @@ const STEPS: &[Step] = &[
     },
 ];
 
-pub struct BenchPlugin;
+pub struct BenchPlugin {
+    /// The camera draws into an offscreen image (`--size`), not the window.
+    pub offscreen: bool,
+}
 
 impl Plugin for BenchPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(RenderDiagnosticsPlugin)
-            .init_resource::<Bench>()
+            .insert_resource(Bench {
+                offscreen: self.offscreen,
+                ..Bench::default()
+            })
             .add_systems(Update, run);
     }
 }
@@ -121,6 +130,7 @@ struct StepResult {
 
 #[derive(Resource, Debug, Default)]
 struct Bench {
+    offscreen: bool,
     /// Index into [`STEPS`] of the step being run; `STEPS.len()` once done.
     step: usize,
     /// Whether the first step has been set up.
@@ -140,7 +150,7 @@ fn run(
     mut diagnostics: ResMut<DiagnosticsStore>,
     terrain: Res<TerrainStats>,
     adapter: Option<Res<RenderAdapterInfo>>,
-    window: Single<&Window, With<PrimaryWindow>>,
+    camera: Single<&Camera, With<Camera3d>>,
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -165,7 +175,9 @@ fn run(
         // Step done: keep its numbers and move on.
         let step = STEPS[bench.step];
         let mut result = std::mem::take(&mut bench.current);
-        result.pixels = (window.physical_width(), window.physical_height());
+        result.pixels = camera
+            .physical_viewport_size()
+            .map_or((0, 0), |s| (s.x, s.y));
         result.terrain_triangles = terrain.triangles;
         result.ore_triangles = terrain.ore_triangles;
         result.passes = gpu_passes(&diagnostics);
@@ -184,7 +196,7 @@ fn run(
             let adapter = adapter.map_or("unknown GPU".to_owned(), |a| {
                 format!("{} ({:?}, {})", a.name, a.backend, a.driver_info)
             });
-            println!("{}", report(&adapter, &bench.results));
+            println!("{}", report(&adapter, bench.offscreen, &bench.results));
             exit.write(AppExit::Success);
             return;
         }
@@ -252,8 +264,12 @@ fn gpu_total(passes: &[(String, f64)]) -> f64 {
         .sum()
 }
 
-fn report(adapter: &str, results: &[(Step, StepResult)]) -> String {
-    let mut out = format!("\nBenchmark on {adapter}\n\n");
+fn report(adapter: &str, offscreen: bool, results: &[(Step, StepResult)]) -> String {
+    let mut out = format!("\nBenchmark on {adapter}\n");
+    if offscreen {
+        out += "Drawn offscreen (--size): frames are not shown on a screen\n";
+    }
+    out += "\n";
     out += &format!(
         "{:<28} {:>11} {:>6} {:>9} {:>9} {:>9} {:>10} {:>8}\n",
         "step", "pixels", "FPS", "frame ms", "p99 ms", "GPU ms", "terrain", "ore"
@@ -353,12 +369,16 @@ mod tests {
         };
         let text = report(
             "Test GPU",
-            &[(STEPS[0], result.clone()), (STEPS[1], result)],
+            false,
+            &[(STEPS[0], result.clone()), (STEPS[1], result.clone())],
         );
         assert!(text.contains("Test GPU"), "{text}");
         assert!(text.contains("defaults"), "{text}");
         assert!(text.contains("1920×1200"), "{text}");
         assert!(text.contains("shadows    4.00    4.00"), "{text}");
         assert!(!text.contains("tiny"), "{text}");
+        assert!(!text.contains("offscreen"), "{text}");
+        let text = report("Test GPU", true, &[(STEPS[0], result)]);
+        assert!(text.contains("Drawn offscreen"), "{text}");
     }
 }

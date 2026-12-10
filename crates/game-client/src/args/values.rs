@@ -98,6 +98,24 @@ pub(super) fn parse_terrain_level(value: OsString) -> Result<usize, ArgError> {
         .ok_or_else(|| ArgError::InvalidTerrainLevel(lossy(&value)))
 }
 
+/// Smallest and largest `--size` a bench renders at, in pixels a side (8K at most).
+pub(super) const MIN_SIZE: u32 = 320;
+pub(super) const MAX_SIZE: u32 = 7680;
+
+/// Parses an image size like `3440x1440`, each side from [`MIN_SIZE`] to [`MAX_SIZE`].
+pub(super) fn parse_size(value: OsString) -> Result<(u32, u32), ArgError> {
+    value
+        .to_str()
+        .and_then(|s| s.split_once('x'))
+        .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
+        .filter(|&(w, h)| {
+            [w, h]
+                .iter()
+                .all(|side| (MIN_SIZE..=MAX_SIZE).contains(side))
+        })
+        .ok_or_else(|| ArgError::InvalidSize(lossy(&value)))
+}
+
 /// Parses an `X,Y` pixel inside the screenshot.
 #[expect(clippy::cast_precision_loss, reason = "screenshot sizes are small")]
 pub fn parse_pick(value: OsString) -> Result<(f32, f32), ArgError> {

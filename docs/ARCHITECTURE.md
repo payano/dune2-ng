@@ -259,7 +259,7 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   (`Ai::set_config`). A small egui notice under the top bar says what was reloaded, or why a file was not
   (parse error, or a change a running game cannot take). `models.ron` is not reloaded. Single-player only for
   now: in multiplayer the AI config would have to reach every peer too.
-- `app/debug/bench.rs`: `--bench` runs the game in a window with vsync off, steps through the same settings on its own, records frame times and per-pass GPU times (Bevy's `RenderDiagnosticsPlugin`, timestamp
+- `app/debug/bench.rs`: `--bench` runs the game in a window with vsync off (with `--size WxH`, drawn instead into an offscreen image of that size, the `OffscreenTarget` screenshots use, to measure a screen the machine lacks), steps through the same settings on its own, records frame times and per-pass GPU times (Bevy's `RenderDiagnosticsPlugin`, timestamp
   queries), prints one table and exits.
 - `terrain/noise.rs`: float value noise and fBm (optionally tileable) for client visuals only.
 - `screenshot.rs`: renders into an offscreen 1600×900 image, waits until the render world has no pipelines
