@@ -15,8 +15,8 @@ use super::carries_ore;
 /// skipped, so a brush may hang over the edge.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Op {
-    /// Sets the terrain of these tiles. Tiles turned into rock or mountain lose their ore,
-    /// which lies only on sand and dunes.
+    /// Sets the terrain of these tiles and clears their ore: a terrain brush paints over
+    /// everything, and the Ore tool puts ore back.
     Terrain {
         tiles: Vec<(i32, i32)>,
         terrain: Terrain,
@@ -163,7 +163,7 @@ pub(super) fn steps_of(data: &MapData, op: Op) -> Vec<Step> {
                         to: terrain,
                     });
                 }
-                if tile.ore > 0 && !carries_ore(terrain) {
+                if tile.ore > 0 {
                     steps.push(Step::Ore {
                         at,
                         from: tile.ore,
@@ -356,7 +356,7 @@ mod tests {
     }
 
     #[test]
-    fn ore_is_refused_on_rock_and_mountain_and_cleared_by_them() {
+    fn ore_is_refused_on_rock_and_mountain() {
         let d = data();
         let sand = sand_tile(&d);
         let rock = d.starts[0];
@@ -373,22 +373,49 @@ mod tests {
         assert_eq!(map.get(sand.0, sand.1).unwrap().ore, 500);
         assert_eq!(map.get(rock.0, rock.1).unwrap().ore, 0);
         assert_eq!(map.get(sand.0 + 1, sand.1).unwrap().ore, 0);
-        // Rock painted over ore takes it away; undo brings both back.
-        doc.apply(Op::Terrain {
-            tiles: vec![sand],
-            terrain: Terrain::Rock,
-        });
-        assert_eq!(doc.data().map.get(sand.0, sand.1).unwrap().ore, 0);
-        check(doc.data()).expect("still a valid map");
-        doc.undo();
-        let tile = doc.data().map.get(sand.0, sand.1).unwrap();
-        assert_eq!((tile.terrain, tile.ore), (Terrain::Sand, 500));
-        // Dunes keep it.
-        doc.apply(Op::Terrain {
-            tiles: vec![sand],
-            terrain: Terrain::Dunes,
-        });
-        assert_eq!(doc.data().map.get(sand.0, sand.1).unwrap().ore, 500);
+    }
+
+    #[test]
+    fn any_terrain_painted_over_ore_clears_it_and_undo_brings_both_back() {
+        for (before, painted) in [
+            (Terrain::Sand, Terrain::Sand),
+            (Terrain::Sand, Terrain::Dunes),
+            (Terrain::Dunes, Terrain::Sand),
+            (Terrain::Sand, Terrain::Rock),
+            (Terrain::Dunes, Terrain::Mountain),
+        ] {
+            let d = data();
+            let sand = sand_tile(&d);
+            let mut doc = Doc::new(d);
+            doc.apply(Op::Terrain {
+                tiles: vec![sand],
+                terrain: before,
+            });
+            doc.apply(Op::Ore {
+                tiles: vec![sand],
+                amount: 500,
+            });
+            let undos = doc.undo_count();
+            assert!(doc.apply(Op::Terrain {
+                tiles: vec![sand],
+                terrain: painted,
+            }));
+            let tile = doc.data().map.get(sand.0, sand.1).unwrap();
+            assert_eq!(
+                (tile.terrain, tile.ore),
+                (painted, 0),
+                "{before:?} → {painted:?}"
+            );
+            check(doc.data()).expect("still a valid map");
+            doc.undo();
+            assert_eq!(doc.undo_count(), undos, "one undo");
+            let tile = doc.data().map.get(sand.0, sand.1).unwrap();
+            assert_eq!(
+                (tile.terrain, tile.ore),
+                (before, 500),
+                "{before:?} → {painted:?}"
+            );
+        }
     }
 
     #[test]
