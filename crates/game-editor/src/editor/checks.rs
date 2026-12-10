@@ -174,33 +174,30 @@ pub fn checks_ui(ui: &mut egui::Ui, editor: &Editor) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::editor::edit::{self, Op};
-    use crate::editor::{EditorStart, tools::Tool};
+    use crate::editor::edit::Op;
+    use crate::editor::tests::editor;
+    use crate::editor::tools::Tool;
+    use bevy::tasks::block_on;
 
-    fn editor() -> Editor {
-        let rules = game_data::load_shipped_rules().expect("rules");
-        Editor::new(
-            EditorStart {
-                data: edit::new_map(64, 64),
-                path: None,
-                seed: 3,
-                fullscreen: false,
-            },
-            rules,
-        )
-    }
+    /// The most [`run_checks`] rounds [`settle`] takes: one to start the checks, one more if
+    /// the map changed while they ran.
+    const SETTLE_ROUNDS: usize = 4;
 
-    /// Runs [`run_checks`] until the checks are on the document's revision.
+    /// Runs [`run_checks`] until the checks are on the document's revision, waiting on the
+    /// running task itself rather than polling it with sleeps.
     fn settle(app: &mut App) {
-        for _ in 0..2000 {
+        for _ in 0..SETTLE_ROUNDS {
             app.update();
-            let ed = app.world().resource::<Editor>();
+            let mut editor = app.world_mut().resource_mut::<Editor>();
+            let ed = &mut *editor;
             if !ed.checks.stale(ed.doc.revision()) {
                 return;
             }
-            std::thread::sleep(std::time::Duration::from_millis(2));
+            let (revision, task) = ed.checks.running.take().expect("stale checks are running");
+            let found = block_on(task);
+            ed.checks.set(revision, found);
         }
-        panic!("the checks never finished");
+        panic!("the checks never caught up with the map");
     }
 
     #[test]
