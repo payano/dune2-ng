@@ -7,7 +7,7 @@
 //! [`Doc::end_stroke`] around it.
 //!
 //! Heights are edited as the map file stores them: a level per tile and the ramps
-//! ([`Relief`]). After every change the corner heights the edit can reach are derived again
+//! ([`Relief`](game_core::Relief)). After every change the corner heights the edit can reach are derived again
 //! by the shared rule, so the map's corners always match its relief.
 //!
 //! Edits never touch a `World` (determinism rule 4): the editor shows a world built from
@@ -38,7 +38,7 @@ pub enum Op {
     /// Sets the level of each tile (the first time a tile is named counts; levels above
     /// [`MAX_LEVEL`] are taken as it). Ramps the new levels break are removed with it.
     Levels(Vec<((i32, i32), u8)>),
-    /// Sets the ramps. The tools only make ramps that fit ([`Relief::check_new_ramp`]).
+    /// Sets the ramps. The tools only make ramps that fit ([`Relief::check_new_ramp`](game_core::Relief::check_new_ramp)).
     Ramps(Vec<Ramp>),
     /// Sets the start positions, player 0 first.
     Starts(Vec<(i32, i32)>),

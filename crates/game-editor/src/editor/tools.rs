@@ -1,7 +1,7 @@
 //! The editor's toolbox (M4-07, M4-09): the tools that paint the map, the brush, strokes with
 //! the mouse and the brush outline (or the ramp's ghost) under the cursor.
 //!
-//! The brush maths is plain data ([`Brush::tiles`], [`line`], [`outline`]) and a stroke is
+//! The brush maths is plain data ([`Brush::tiles`], [`line()`], [`outline`]) and a stroke is
 //! [`stroke`], one call per frame with what the mouse did, so both are tested without a
 //! window. Every tile a stroke paints goes through [`Doc::apply`](super::edit::Doc::apply)
 //! as an [`Op`]; a stroke is one undo step.

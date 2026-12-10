@@ -3,7 +3,7 @@
 //! not). No Bevy here: [`Fight::new`] sets the arena up, [`orders`] gives each step's
 //! commands, [`Fight::score`] and [`Fight::end`] read the world after a step. The live view
 //! (`fight_view.rs`) steps the world in the editor's [`Sim`](game_client::sim::Sim);
-//! [`Fight::run`] runs one to its end at once. Both give the same fight for the same seed:
+//! `Fight::run` (tests) runs one to its end at once. Both give the same fight for the same seed:
 //! the commands come only from the world.
 //!
 //! # The fight

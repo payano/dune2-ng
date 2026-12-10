@@ -1,4 +1,4 @@
-//! The model side of the designer's Units tab (X-19): the turntable [preview], its options,
+//! The model side of the designer's Units tab (X-19): the turntable preview (`preview.rs`), its options,
 //! and a form for the selected unit's recipe in `models.ron`: ring, parts, every shape's
 //! form, place, turn, size, paint and copies, the extras, and the palette all models share.
 //! Numbers are dragged (and rounded to thousandths, so the file stays readable).

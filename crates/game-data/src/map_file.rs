@@ -457,7 +457,7 @@ const fn letter_terrain(letter: char) -> Option<Terrain> {
 }
 
 /// Parses map file text into its RON form, unchecked ([`MapFile::to_data`] checks it). A
-/// version 1 file is upgraded to the current version on the way ([`MapFileV1::upgrade`]).
+/// version 1 file is upgraded to the current version on the way (`MapFileV1::upgrade`).
 ///
 /// # Errors
 /// [`MapError::Version`] for a file of a version this game does not read, else

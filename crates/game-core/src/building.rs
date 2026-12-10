@@ -4,7 +4,7 @@
 //! over its type's width and height. Its tiles are blocked on the map
 //! ([`Map::set_blocked`]), so units neither enter nor path through them.
 //!
-//! # Placement rules ([`check_placement`])
+//! # Placement rules (`check_placement`)
 //! In this order, the first failure being the reported [`PlaceError`]:
 //! 1. The kind exists.
 //! 2. The footprint lies on the map.
