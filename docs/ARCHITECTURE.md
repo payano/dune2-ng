@@ -338,7 +338,8 @@ and `View`. `cargo build --release` builds both into `target/release`.
   keys and buttons queue `Action`s that `perform` runs; `show_doc` puts an unstepped `World` on the edited map
   into the `Sim` (`Sim::show_edit` bumps `Sim::revision`, so the terrain re-meshes only changed chunks; a new
   size goes through `Sim::replace` and gets a new camera); start rings drawn with gizmos. Play this map saves to
-  a scratch file and runs the game program (`game-client` beside `game-editor`) as a child process (`--map`), the editor staying open.
+  a scratch file and runs the game program (`game-client` beside `game-editor`) as a child process (`--map`), the editor staying open
+  (`play.rs`, `PlayError`; a refused save is a `MapSaveError`).
   `tools.rs` (M4-07): the toolbox at the top of the panel (sand, dunes, rock, mountain, ore, clear ore; keys 1 to
   6; brush size `[`/`]`; ore amount). `Brush` gives the round patch a brush covers and `swept` the tiles of a drag
   (a line of patches, so fast drags leave no gaps); `stroke` turns one frame of the left button and the picked
@@ -363,6 +364,7 @@ and `View`. `cargo build --release` builds both into `target/release`.
   go (or a click, Generate) `Action::Generate` makes the full map (`game_setup::start_map_with`). One job at a
   time on the `AsyncComputeTaskPool`; a newer job replaces a waiting one and a running full setup. Every map
   of one drag joins one `Doc` stroke, where repeated `Op::Replace`s merge into one step (first map to last).
+  A refused job is a `GenerateError` (`generate_error.rs`: `BadSettings`, or the setup's `StartError`).
   Any other action or a paint stroke cancels the generator; the checks wait while it is busy.
   M4-11 adds Place (key 0: the building or unit type and player picked in the panel; a click puts a building
   centred on the cursor or a unit on the tile where it fits, `piece_fits` on the game's own placement rules; a drag
@@ -372,13 +374,16 @@ and `View`. `cargo build --release` builds both into `target/release`.
   `BuildingsPlugin` and `UnitsPlugin` (added to the editor app with the `Roster`); `Sim::show_edit` bumps
   `Sim::pieces` when the buildings or units differ, and those views draw everything again then (an edited world
   numbers them afresh). The checks report each placed piece the game would refuse as a problem of its player's
-  start. The side panel scrolls.
+  start. The side panel scrolls. Why a start or piece does not fit is a `StartSpotError` or `PieceError`
+  (`fit_error.rs`), shown in the status line.
 
 - `designer/` (X-17): the unit designer, the program's second view (`EditorView`: a switch at the top right,
   `--designer` starts in it; the map editor's input and panel systems run only in the Map view). `doc.rs` (no
   Bevy): `DataDoc`, the three rule files as their `game_data` serde types plus their text; `check` is the game's
   own conversion (`to_rules`, then `ai.ron` against it), `save` patches the changed files (`ron_edit::patch`)
-  and is refused while the check fails. `mod.rs`: egui lists per table (units, buildings, weapons, armours), a
+  and is refused while the check fails. Its errors (`doc_error.rs`): `LoadError`, `CheckError` (whose message
+  names entries in backticks, which `DataDoc::entry_in` uses to select the entry), `SaveError`, and `EditError`
+  for a refused delete or rename. `mod.rs`: egui lists per table (units, buildings, weapons, armours), a
   form per entry, the global values, Save/Revert and the check's message. A running game takes saved values
   through hot reload (M4-02). `DataDoc` also holds `ai.ron` (X-18: renames carry into its build order) and
   `models.ron` (X-19: a unit's model is renamed, copied and deleted with it; the check includes the recipes).

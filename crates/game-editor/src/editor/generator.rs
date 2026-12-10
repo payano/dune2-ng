@@ -21,6 +21,7 @@ use game_core::mapgen::{self, MapGenParams};
 use game_data::MapData;
 
 use super::edit::{NEW_MIN_SIDE, Op};
+use super::generate_error::{BadSettings, GenerateError};
 use super::{Action, Editor, Status};
 
 /// The largest side the generator makes: the start setup on a 512-tile map takes up to a
@@ -54,7 +55,7 @@ pub struct Generator {
     /// The job asked for, not yet started.
     wanted: Option<Job>,
     /// The job running.
-    running: Option<(Job, Task<Result<MapData, String>>)>,
+    running: Option<(Job, Task<Result<MapData, GenerateError>>)>,
     /// The generator's undo step is open: its maps join it.
     open: bool,
 }
@@ -90,7 +91,7 @@ impl Generator {
 }
 
 /// Why `params` cannot be generated, if they cannot.
-pub fn invalid(params: &MapGenParams) -> Option<String> {
+pub fn invalid(params: &MapGenParams) -> Option<BadSettings> {
     let (rock, mountain, dunes, ore) = (
         u32::from(params.rock_pct),
         u32::from(params.mountain_pct),
@@ -99,19 +100,11 @@ pub fn invalid(params: &MapGenParams) -> Option<String> {
     );
     let side = NEW_MIN_SIDE..=GEN_MAX_SIDE;
     if !side.contains(&params.width) || !side.contains(&params.height) {
-        Some(format!(
-            "each side must be {NEW_MIN_SIDE} to {GEN_MAX_SIDE} tiles"
-        ))
+        Some(BadSettings::Side)
     } else if rock + mountain + dunes > 100 {
-        Some(format!(
-            "rock + mountain + dunes is {}%: at most 100%",
-            rock + mountain + dunes
-        ))
+        Some(BadSettings::Cover(rock + mountain + dunes))
     } else if ore + rock + mountain > 100 {
-        Some(format!(
-            "ore + rock + mountain is {}%: at most 100% (ore lies on sand and dunes)",
-            ore + rock + mountain
-        ))
+        Some(BadSettings::Ore(ore + rock + mountain))
     } else {
         debug_assert!(params.is_valid());
         None
@@ -122,9 +115,9 @@ pub fn invalid(params: &MapGenParams) -> Option<String> {
 ///
 /// # Errors
 /// The settings are not valid ([`invalid`]), or the start setup found no site for a base.
-pub fn make(job: &Job, rules: &Rules) -> Result<MapData, String> {
+pub fn make(job: &Job, rules: &Rules) -> Result<MapData, GenerateError> {
     if let Some(why) = invalid(&job.params) {
-        return Err(why);
+        return Err(GenerateError::Settings(why));
     }
     match job.stage {
         Stage::Terrain => {
@@ -132,9 +125,7 @@ pub fn make(job: &Job, rules: &Rules) -> Result<MapData, String> {
             let relief = report.relief(&map);
             Ok(MapData::new(map, relief, Vec::new()))
         }
-        Stage::Full => {
-            game_setup::start_map_with(&job.params, rules).map_err(|error| error.to_string())
-        }
+        Stage::Full => game_setup::start_map_with(&job.params, rules).map_err(GenerateError::Start),
     }
 }
 
@@ -197,7 +188,7 @@ pub fn work(editor: &mut Editor, wait: bool) {
 }
 
 /// Puts a made map into the document, in the generator's undo step.
-fn take(editor: &mut Editor, job: &Job, result: Result<MapData, String>) {
+fn take(editor: &mut Editor, job: &Job, result: Result<MapData, GenerateError>) {
     let data = match result {
         Ok(data) => data,
         Err(error) => {
@@ -292,7 +283,7 @@ pub fn generator_ui(ui: &mut egui::Ui, generator: &mut Generator, actions: &mut 
         }
     });
     if let Some(why) = &why {
-        ui.colored_label(egui::Color32::from_rgb(230, 90, 70), why);
+        ui.colored_label(egui::Color32::from_rgb(230, 90, 70), why.to_string());
         return;
     }
     let params = generator.params.clone();
@@ -378,18 +369,23 @@ mod tests {
                 params: p,
                 stage: Stage::Full,
             };
-            make(&job, &rules).unwrap_err()
+            match make(&job, &rules) {
+                Err(GenerateError::Settings(why)) => why,
+                other => panic!("refused for its settings: {other:?}"),
+            }
         };
-        assert!(bad(|p| p.width = 20).contains("each side"));
-        assert!(bad(|p| p.height = 300).contains("each side"));
-        assert!(bad(|p| p.rock_pct = 90).contains("rock + mountain + dunes"));
-        assert!(
-            bad(|p| {
-                p.rock_pct = 50;
-                p.dunes_pct = 0;
-                p.ore_pct = 60;
-            })
-            .contains("ore + rock + mountain")
+        assert_eq!(bad(|p| p.width = 20), BadSettings::Side);
+        assert_eq!(bad(|p| p.height = 300), BadSettings::Side);
+        assert!(matches!(bad(|p| p.rock_pct = 90), BadSettings::Cover(_)));
+        let ore = bad(|p| {
+            p.rock_pct = 50;
+            p.dunes_pct = 0;
+            p.ore_pct = 60;
+        });
+        assert_eq!(ore, BadSettings::Ore(115));
+        assert_eq!(
+            ore.to_string(),
+            "ore + rock + mountain is 115%: at most 100% (ore lies on sand and dunes)"
         );
         // Whatever passes `invalid` is valid for the generator.
         assert!(invalid(&params(0, 48)).is_none());

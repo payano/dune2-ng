@@ -11,10 +11,13 @@ use std::path::{Path, PathBuf};
 use game_client::models::ModelRecipes;
 use game_client::models::recipe::{self, MODELS_FILE, ModelsFile, RecipeError};
 use game_core::Rules;
+use game_data::ron_edit::PatchError;
 use game_data::{
     AI_FILE, AiFile, BUILDINGS_FILE, BuildingDef, BuildingsFile, Decimal, UNITS_FILE, UnitDef,
     UnitsFile, WEAPONS_FILE, WeaponDef, WeaponsFile,
 };
+
+use super::doc_error::{CheckError, EditError, LoadError, SaveError};
 
 /// One of the designer's lists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,7 +56,7 @@ impl Table {
     }
 
     /// What one entry is called, for messages.
-    fn singular(self) -> &'static str {
+    pub(super) fn singular(self) -> &'static str {
         match self {
             Table::Units => "unit",
             Table::Buildings => "building",
@@ -81,8 +84,17 @@ pub struct DataDoc {
 
 type Saved = (UnitsFile, BuildingsFile, WeaponsFile, AiFile, ModelsFile);
 
-fn read(dir: &Path, name: &str) -> Result<String, String> {
-    std::fs::read_to_string(dir.join(name)).map_err(|e| format!("{name}: {e}"))
+/// The files, in the order of `Saved` and `DataDoc::texts`.
+const FILES: [&str; 5] = [
+    UNITS_FILE,
+    BUILDINGS_FILE,
+    WEAPONS_FILE,
+    AI_FILE,
+    MODELS_FILE,
+];
+
+fn read(dir: &Path, file: &'static str) -> Result<String, LoadError> {
+    std::fs::read_to_string(dir.join(file)).map_err(|error| LoadError::Read { file, error })
 }
 
 impl DataDoc {
@@ -90,19 +102,19 @@ impl DataDoc {
     ///
     /// # Errors
     /// A file that cannot be read or parsed.
-    pub fn load(dir: &Path) -> Result<DataDoc, String> {
+    pub fn load(dir: &Path) -> Result<DataDoc, LoadError> {
         let texts = [
-            read(dir, UNITS_FILE)?,
-            read(dir, BUILDINGS_FILE)?,
-            read(dir, WEAPONS_FILE)?,
-            read(dir, AI_FILE)?,
-            read(dir, MODELS_FILE)?,
+            read(dir, FILES[0])?,
+            read(dir, FILES[1])?,
+            read(dir, FILES[2])?,
+            read(dir, FILES[3])?,
+            read(dir, FILES[4])?,
         ];
-        let units = game_data::parse_units(&texts[0]).map_err(|e| e.to_string())?;
-        let buildings = game_data::parse_buildings(&texts[1]).map_err(|e| e.to_string())?;
-        let weapons = game_data::parse_weapons(&texts[2]).map_err(|e| e.to_string())?;
-        let ai = game_data::parse_ai(&texts[3]).map_err(|e| e.to_string())?;
-        let models = recipe::parse_file(&texts[4]).map_err(|e| e.to_string())?;
+        let units = game_data::parse_units(&texts[0]).map_err(LoadError::Data)?;
+        let buildings = game_data::parse_buildings(&texts[1]).map_err(LoadError::Data)?;
+        let weapons = game_data::parse_weapons(&texts[2]).map_err(LoadError::Data)?;
+        let ai = game_data::parse_ai(&texts[3]).map_err(LoadError::Data)?;
+        let models = recipe::parse_file(&texts[4]).map_err(LoadError::Models)?;
         Ok(DataDoc {
             dir: dir.to_owned(),
             saved: (
@@ -153,25 +165,20 @@ impl DataDoc {
     ///
     /// # Errors
     /// What the game would refuse, naming the entry.
-    pub fn check(&self) -> Result<Rules, String> {
+    pub fn check(&self) -> Result<Rules, CheckError> {
         let rules = game_data::to_rules(&self.units, &self.buildings, &self.weapons)
-            .map_err(|e| e.to_string())?;
-        game_data::to_ai(&self.ai, &rules).map_err(|e| e.to_string())?;
-        self.recipes()?;
+            .map_err(CheckError::Rules)?;
+        game_data::to_ai(&self.ai, &rules).map_err(CheckError::Ai)?;
+        self.recipes().map_err(CheckError::Models)?;
         Ok(rules)
     }
 
     /// The models as edited, checked as the game checks them.
     ///
     /// # Errors
-    /// What is wrong, naming the model in backticks (as the other checks name entries).
-    pub fn recipes(&self) -> Result<ModelRecipes, String> {
-        ModelRecipes::new(self.models.clone()).map_err(|e| match e {
-            RecipeError::Invalid { model, problem } => {
-                format!("{MODELS_FILE}: model `{model}`: {problem}")
-            }
-            e => e.to_string(),
-        })
+    /// What is wrong, naming the model.
+    pub fn recipes(&self) -> Result<ModelRecipes, RecipeError> {
+        ModelRecipes::new(self.models.clone())
     }
 
     /// The index in [`DataDoc::models`] of the model drawn for the unit type `unit`.
@@ -196,25 +203,24 @@ impl DataDoc {
     ///
     /// # Errors
     /// Why not: the check, or a file that cannot be patched or written.
-    pub fn save(&mut self) -> Result<(), String> {
+    pub fn save(&mut self) -> Result<(), SaveError> {
         self.check()?;
         let patched = [
-            patch_if(&self.texts[0], &self.saved.0, &self.units)?,
-            patch_if(&self.texts[1], &self.saved.1, &self.buildings)?,
-            patch_if(&self.texts[2], &self.saved.2, &self.weapons)?,
-            patch_if(&self.texts[3], &self.saved.3, &self.ai)?,
-            patch_if(&self.texts[4], &self.saved.4, &self.models)?,
+            patch_if(&self.texts[0], &self.saved.0, &self.units),
+            patch_if(&self.texts[1], &self.saved.1, &self.buildings),
+            patch_if(&self.texts[2], &self.saved.2, &self.weapons),
+            patch_if(&self.texts[3], &self.saved.3, &self.ai),
+            patch_if(&self.texts[4], &self.saved.4, &self.models),
         ];
-        let names = [
-            UNITS_FILE,
-            BUILDINGS_FILE,
-            WEAPONS_FILE,
-            AI_FILE,
-            MODELS_FILE,
-        ];
-        for ((name, text), slot) in names.into_iter().zip(patched).zip(&mut self.texts) {
+        // Every file is patched before any is written: a failed patch leaves them all as
+        // they were.
+        let patched = (FILES.into_iter().zip(patched))
+            .map(|(file, text)| text.map_err(|error| SaveError::Patch { file, error }))
+            .collect::<Result<Vec<_>, _>>()?;
+        for ((file, text), slot) in FILES.into_iter().zip(patched).zip(&mut self.texts) {
             if let Some(text) = text {
-                std::fs::write(self.dir.join(name), &text).map_err(|e| format!("{name}: {e}"))?;
+                std::fs::write(self.dir.join(file), &text)
+                    .map_err(|error| SaveError::Write { file, error })?;
                 *slot = text;
             }
         }
@@ -316,16 +322,13 @@ impl DataDoc {
     ///
     /// # Errors
     /// The entry is still named somewhere ([`DataDoc::uses`]): where.
-    pub fn remove(&mut self, table: Table, i: usize) -> Result<(), String> {
+    pub fn remove(&mut self, table: Table, i: usize) -> Result<(), EditError> {
         let Some(name) = self.names(table).get(i).cloned() else {
             return Ok(());
         };
         let uses = self.uses(table, &name);
         if !uses.is_empty() {
-            return Err(format!(
-                "`{name}` is still used by {}: change those first",
-                uses.join(", ")
-            ));
+            return Err(EditError::InUse { name, uses });
         }
         match table {
             Table::Units => {
@@ -392,7 +395,7 @@ impl DataDoc {
     ///
     /// # Errors
     /// `to` is empty or already names another entry of `table`.
-    pub fn rename(&mut self, table: Table, i: usize, to: &str) -> Result<(), String> {
+    pub fn rename(&mut self, table: Table, i: usize, to: &str) -> Result<(), EditError> {
         let to = to.trim();
         let names = self.names(table);
         let Some(from) = names.get(i).cloned() else {
@@ -402,10 +405,13 @@ impl DataDoc {
             return Ok(());
         }
         if to.is_empty() {
-            return Err(format!("a {} needs a name", table.singular()));
+            return Err(EditError::NoName(table));
         }
         if names.iter().any(|n| n == to) {
-            return Err(format!("there is already a {} `{to}`", table.singular()));
+            return Err(EditError::NameTaken {
+                table,
+                name: to.to_owned(),
+            });
         }
         let to = to.to_owned();
         let carry = |name: &mut String| {
@@ -463,11 +469,11 @@ impl DataDoc {
         Ok(())
     }
 
-    /// The entry of `table` a check message is about: the first name in backticks that names
-    /// one.
-    pub fn entry_in(&self, message: &str, table: Table) -> Option<usize> {
+    /// The entry of `table` a failed check is about: the first name in backticks in its
+    /// message that names one.
+    pub fn entry_in(&self, why: &CheckError, table: Table) -> Option<usize> {
         let names = self.names(table);
-        message
+        why.to_string()
             .split('`')
             .skip(1)
             .step_by(2)
@@ -476,16 +482,14 @@ impl DataDoc {
 }
 
 /// The patched text of a file whose value went from `saved` to `value`; `None` if unchanged.
-fn patch_if<T>(text: &str, saved: &T, value: &T) -> Result<Option<String>, String>
+fn patch_if<T>(text: &str, saved: &T, value: &T) -> Result<Option<String>, PatchError>
 where
     T: serde::Serialize + serde::de::DeserializeOwned + PartialEq,
 {
     if saved == value {
         return Ok(None);
     }
-    game_data::ron_edit::patch(text, value)
-        .map(Some)
-        .map_err(|e| e.to_string())
+    game_data::ron_edit::patch(text, value).map(Some)
 }
 
 fn decimal(text: &str) -> Decimal {
@@ -604,7 +608,7 @@ mod tests {
         doc.units.units[i].health = 0;
         let why = doc.check().expect_err("zero health");
         assert_eq!(doc.entry_in(&why, Table::Units), Some(i), "{why}");
-        assert!(doc.save().is_err());
+        assert!(matches!(doc.save(), Err(SaveError::Check(_))));
         let on_disk = DataDoc::load(&dir).expect("loads");
         assert!(!on_disk.names(Table::Units).contains(&"new_unit".to_owned()));
 
@@ -625,7 +629,8 @@ mod tests {
         let why = doc
             .remove(Table::Weapons, cannon)
             .expect_err("the tank fires it");
-        assert!(why.contains("unit `tank` (weapon)"), "{why}");
+        let used_by = |why: &EditError, user: &str| matches!(why, EditError::InUse { uses, .. } if uses.iter().any(|u| u.contains(user)));
+        assert!(used_by(&why, "unit `tank` (weapon)"), "{why}");
         assert!(doc.names(Table::Weapons).contains(&"cannon".to_owned()));
         assert!(!doc.dirty());
 
@@ -633,8 +638,8 @@ mod tests {
         let why = doc
             .remove(Table::Buildings, factory)
             .expect_err("tanks are made there");
-        assert!(why.contains("unit `tank` (made at)"), "{why}");
-        assert!(why.contains("build order"), "{why}");
+        assert!(used_by(&why, "unit `tank` (made at)"), "{why}");
+        assert!(used_by(&why, "build order"), "{why}");
 
         // Unused once nothing names it: a new weapon, and an armour (with its versus entries).
         let spare = doc.add(Table::Weapons, Some(cannon));
@@ -699,8 +704,17 @@ mod tests {
 
         // Taken or empty names are refused and change nothing.
         let harvester = index(&doc, Table::Units, "harvester");
-        assert!(doc.rename(Table::Units, harvester, "battle_tank").is_err());
-        assert!(doc.rename(Table::Units, harvester, "  ").is_err());
+        assert_eq!(
+            doc.rename(Table::Units, harvester, "battle_tank"),
+            Err(EditError::NameTaken {
+                table: Table::Units,
+                name: "battle_tank".into()
+            })
+        );
+        assert_eq!(
+            doc.rename(Table::Units, harvester, "  "),
+            Err(EditError::NoName(Table::Units))
+        );
         assert_eq!(doc.units.units[harvester].name, "harvester");
 
         doc.save().expect("saves");
@@ -779,7 +793,10 @@ mod tests {
         // An invalid model fails the check, naming it.
         doc.models.models[tank].ring = 0.0;
         let why = doc.check().expect_err("no ring");
-        assert!(why.contains("model `tank`"), "{why}");
+        assert!(
+            matches!(&why, CheckError::Models(RecipeError::Invalid { model, .. }) if model == "tank"),
+            "{why}"
+        );
         std::fs::remove_dir_all(dir).ok();
     }
 

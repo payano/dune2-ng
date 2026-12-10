@@ -21,7 +21,10 @@
 
 pub mod checks;
 pub mod edit;
+mod fit_error;
+mod generate_error;
 pub mod generator;
+mod play;
 pub mod tools;
 
 use std::path::{Path, PathBuf};
@@ -31,7 +34,7 @@ use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use game_core::mapgen::MapGenParams;
 use game_core::{Rules, World};
-use game_data::MapData;
+use game_data::{DataError, MapData, MapError};
 
 use crate::designer::{EditorView, view_bar};
 use edit::{Doc, NEW_MAX_SIDE, NEW_MIN_SIDE, Op};
@@ -351,7 +354,7 @@ fn run(editor: &mut Editor, action: Action) -> Option<AppExit> {
                     editor.maps = list_maps(&maps_dir());
                     Status::ok(format!("saved {}", path.display()))
                 }
-                Err(error) => Status::error(error),
+                Err(error) => Status::error(format!("cannot save: {error}")),
             };
         }
         Action::Undo => {
@@ -369,12 +372,12 @@ fn run(editor: &mut Editor, action: Action) -> Option<AppExit> {
                 editor.status = Status::error("a game on this map is still running");
                 return None;
             }
-            editor.status = match play(editor) {
+            editor.status = match play::play(editor) {
                 Ok(child) => {
                     editor.game = Some(child);
                     Status::ok("game started")
                 }
-                Err(error) => Status::error(error),
+                Err(error) => Status::error(format!("cannot play: {error}")),
             };
         }
         Action::Quit => {
@@ -390,57 +393,44 @@ fn run(editor: &mut Editor, action: Action) -> Option<AppExit> {
     None
 }
 
+/// Why the edited map was not saved.
+#[derive(Debug)]
+pub enum MapSaveError {
+    /// No file is named.
+    NoFile,
+    /// The map would not load again from its file.
+    Map(MapError),
+    /// The file could not be written.
+    Write(DataError),
+}
+
+impl std::fmt::Display for MapSaveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            MapSaveError::NoFile => f.write_str("no file named"),
+            MapSaveError::Map(error) => error.fmt(f),
+            MapSaveError::Write(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for MapSaveError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            MapSaveError::NoFile => None,
+            MapSaveError::Map(error) => Some(error),
+            MapSaveError::Write(error) => Some(error),
+        }
+    }
+}
+
 /// Writes `data` to `path` if it would load again.
-fn save(data: &MapData, path: &Path) -> Result<(), String> {
+fn save(data: &MapData, path: &Path) -> Result<(), MapSaveError> {
     if path.as_os_str().is_empty() {
-        return Err("cannot save: no file named".to_owned());
+        return Err(MapSaveError::NoFile);
     }
-    edit::check(data).map_err(|error| format!("cannot save: {error}"))?;
-    game_data::save_map(path, data).map_err(|error| format!("cannot save: {error}"))
-}
-
-/// Starts a game on the editor's map: checks that it plays, saves it to a scratch file and
-/// runs this program on it.
-fn play(editor: &Editor) -> Result<Child, String> {
-    let data = editor.data();
-    edit::check(data).map_err(|error| format!("cannot play: {error}"))?;
-    game_setup::start_on_map(data, editor.seed, &editor.rules)
-        .map_err(|error| format!("cannot play: {error}"))?;
-    let path = std::env::temp_dir().join(format!("map-editor-play-{}.ron", std::process::id()));
-    game_data::save_map(&path, data).map_err(|error| format!("cannot play: {error}"))?;
-    let exe = game_exe().map_err(|error| format!("cannot play: {error}"))?;
-    std::process::Command::new(exe)
-        .args(play_args(&path, editor.seed, editor.fullscreen))
-        .spawn()
-        .map_err(|error| format!("cannot start the game: {error}"))
-}
-
-/// The game program: `game-client` beside this one (cargo builds both into one folder).
-fn game_exe() -> Result<PathBuf, String> {
-    let me = std::env::current_exe().map_err(|error| error.to_string())?;
-    let game = me.with_file_name(format!("game-client{}", std::env::consts::EXE_SUFFIX));
-    if game.is_file() {
-        Ok(game)
-    } else {
-        Err(format!(
-            "no game program at {} (build it: cargo build --release -p game-client)",
-            game.display()
-        ))
-    }
-}
-
-/// The arguments that play the map file `path`.
-fn play_args(path: &Path, seed: u64, fullscreen: bool) -> Vec<std::ffi::OsString> {
-    let mut args: Vec<std::ffi::OsString> = vec![
-        "--map".into(),
-        path.into(),
-        "--seed".into(),
-        seed.to_string().into(),
-    ];
-    if !fullscreen {
-        args.push("--windowed".into());
-    }
-    args
+    edit::check(data).map_err(MapSaveError::Map)?;
+    game_data::save_map(path, data).map_err(MapSaveError::Write)
 }
 
 /// Notices when the game started from the editor ends.
@@ -803,6 +793,11 @@ pub(crate) mod tests {
         );
         assert!(!path.exists());
         assert!(ed.doc.is_dirty());
+        assert!(matches!(save(ed.data(), &path), Err(MapSaveError::Map(_))));
+        assert!(matches!(
+            save(ed.data(), Path::new("")),
+            Err(MapSaveError::NoFile)
+        ));
     }
 
     #[test]
@@ -867,24 +862,6 @@ pub(crate) mod tests {
         assert!(ed.status.error);
         assert!(ed.status.text.contains("does not fit"), "{:?}", ed.status);
         assert!(ed.game.is_none());
-    }
-
-    #[test]
-    fn play_runs_the_game_on_the_saved_map() {
-        let args = play_args(Path::new("/tmp/m.ron"), 9, false);
-        let args: Vec<_> = args.iter().map(|a| a.to_str().unwrap()).collect();
-        assert_eq!(args, ["--map", "/tmp/m.ron", "--seed", "9", "--windowed"]);
-        // And they parse as a game on that map.
-        let parsed = game_client::args::parse(args.iter().map(std::ffi::OsString::from));
-        match parsed {
-            Ok(game_client::args::Command::Run { mode, game }) => {
-                assert!(matches!(mode, game_client::args::Mode::Play { .. }));
-                assert_eq!(game.map.as_deref(), Some(Path::new("/tmp/m.ron")));
-                assert_eq!(game.seed, Some(9));
-            }
-            other => panic!("{other:?}"),
-        }
-        assert!(!play_args(Path::new("m.ron"), 0, true).contains(&"--windowed".into()));
     }
 
     #[test]

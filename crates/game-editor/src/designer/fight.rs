@@ -72,6 +72,28 @@ pub struct Report {
     pub sides: [SideScore; 2],
 }
 
+/// Why a fight cannot be set up.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SetupError {
+    /// The count is outside `1..=MAX_COUNT`.
+    Count(u32),
+    /// The rules have no unit type of this name.
+    UnknownUnit(String),
+}
+
+impl std::fmt::Display for SetupError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SetupError::Count(count) => {
+                write!(f, "{count} units a side: from 1 to {MAX_COUNT}")
+            }
+            SetupError::UnknownUnit(name) => write!(f, "no unit type `{name}`"),
+        }
+    }
+}
+
+impl std::error::Error for SetupError {}
+
 /// A fight's setup and the start it is scored against.
 #[derive(Clone, Debug)]
 pub struct Fight {
@@ -90,16 +112,16 @@ impl Fight {
     ///
     /// # Errors
     /// An unknown unit type, or a count outside `1..=MAX_COUNT`.
-    pub fn new(rules: &Rules, setup: Setup) -> Result<(Fight, World), String> {
+    pub fn new(rules: &Rules, setup: Setup) -> Result<(Fight, World), SetupError> {
         if !(1..=MAX_COUNT).contains(&setup.count) {
-            return Err(format!("from 1 to {MAX_COUNT} units a side"));
+            return Err(SetupError::Count(setup.count));
         }
         let kinds = [0, 1].map(|s| rules.unit_kind(&setup.side[s]));
         let mut world = World::new(rules.clone(), Map::new(ARENA.0, ARENA.1), setup.seed);
         let mut rng = Rng::new(setup.seed);
         let mut start = [0; 2];
         for (side, kind) in kinds.into_iter().enumerate() {
-            let kind = kind.ok_or_else(|| format!("no unit type `{}`", setup.side[side]))?;
+            let kind = kind.ok_or_else(|| SetupError::UnknownUnit(setup.side[side].clone()))?;
             // Columns go back from the front, away from the enemy.
             let back = if side == 0 { -1 } else { 1 };
             for i in 0..setup.count {
@@ -127,7 +149,7 @@ impl Fight {
     /// # Errors
     /// As [`Fight::new`].
     #[cfg(test)]
-    pub fn run(rules: &Rules, setup: Setup) -> Result<Report, String> {
+    pub fn run(rules: &Rules, setup: Setup) -> Result<Report, SetupError> {
         let (fight, mut world) = Fight::new(rules, setup)?;
         loop {
             world.step(&orders(&world));
@@ -291,9 +313,16 @@ mod tests {
     #[test]
     fn a_bad_setup_is_refused() {
         let rules = rules();
-        assert!(Fight::new(&rules, setup("tank", "nothing", 3, 1)).is_err());
-        assert!(Fight::new(&rules, setup("tank", "tank", 0, 1)).is_err());
-        assert!(Fight::new(&rules, setup("tank", "tank", MAX_COUNT + 1, 1)).is_err());
+        let refused = |setup| Fight::new(&rules, setup).map(drop).expect_err("refused");
+        assert_eq!(
+            refused(setup("tank", "nothing", 3, 1)),
+            SetupError::UnknownUnit("nothing".into())
+        );
+        assert_eq!(refused(setup("tank", "tank", 0, 1)), SetupError::Count(0));
+        assert_eq!(
+            refused(setup("tank", "tank", MAX_COUNT + 1, 1)),
+            SetupError::Count(MAX_COUNT + 1)
+        );
         let (_, world) = Fight::new(&rules, setup("tank", "tank", MAX_COUNT, 1)).expect("fits");
         assert_eq!(world.units().len(), 2 * MAX_COUNT as usize);
     }
