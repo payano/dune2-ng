@@ -19,6 +19,7 @@ use game_data::map_file::Placed;
 mod bases;
 pub mod blank;
 pub mod check;
+mod paving;
 mod pieces;
 mod siting;
 
@@ -26,7 +27,9 @@ pub use bases::{BaseProblem, StartBase};
 pub use pieces::{PieceProblem, check_placed_building, check_placed_unit};
 
 use bases::build_start_bases;
-use siting::{home_region, pave_cramped_bases, set_up_players, spawn_group, world_map_bare};
+use paving::pave_cramped_bases;
+pub use paving::room_to_build;
+use siting::{home_region, set_up_players, spawn_group, world_map_bare};
 
 /// Seed of the first map and simulation unless `--seed` gives another; R moves on to the
 /// next ([`next_seed`]).

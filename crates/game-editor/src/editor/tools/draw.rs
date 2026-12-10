@@ -16,7 +16,7 @@ use super::Tool;
 use super::input::hovered;
 use super::place::{Piece, PlacedRef, building_size, fits_on, piece_at, placed_under};
 use super::ramp::{ramp_at, ramp_under};
-use super::start::{start_fits, start_under, yard_at};
+use super::start::{start_spot, start_under, yard_at};
 use crate::editor::Editor;
 
 /// A tile side, as its two corners (corner `(x, y)` is the top left of tile `(x, y)`).
@@ -152,11 +152,10 @@ pub fn draw_brush(
             let moving = editor.stroke.as_ref().and_then(|s| s.start);
             let (centre, colour) = match (moving, start_under(starts, at)) {
                 (Some(i), _) | (None, Some(i)) => (starts.get(i).copied(), START_PICKED),
-                (None, None) => {
-                    let fits =
-                        starts.len() < MAX_STARTS && start_fits(world, starts, None, at).is_ok();
-                    (Some(at), if fits { START_FITS } else { START_REFUSED })
-                }
+                (None, None) => match start_spot(world, starts, at) {
+                    Ok(spot) if starts.len() < MAX_STARTS => (Some(spot.at), START_FITS),
+                    _ => (Some(at), START_REFUSED),
+                },
             };
             if let Some(yard) = centre.and_then(|c| yard_at(world, c)) {
                 draw_outline(&mut gizmos, world, &footprint_tiles(world, yard), colour);

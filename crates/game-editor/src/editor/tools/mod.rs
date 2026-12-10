@@ -111,7 +111,8 @@ impl Tool {
             Tool::Height => "Left drag raises a level, right drag lowers, Shift+drag flattens",
             Tool::Ramp => "Click a cliff edge: a ramp down it · right click removes one",
             Tool::Start => {
-                "Click: a new start (up to 4) · drag a start to move it · right click removes one"
+                "Click: a new start (up to 4) on a rock pad laid for its yard · drag a start to move it \
+                 onto flat rock · right click removes one"
             }
             Tool::Place => {
                 "Click: place it · drag a placed one to move it · right click removes one"

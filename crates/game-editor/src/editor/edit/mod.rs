@@ -175,7 +175,7 @@ pub fn check(data: &MapData) -> Result<(), game_data::MapError> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use game_core::{Ramp, Terrain};
 
@@ -185,7 +185,7 @@ mod tests {
     }
 
     /// Every tile of `xs` by `ys` at `level`.
-    pub(super) fn block(
+    pub(crate) fn block(
         (x0, x1): (i32, i32),
         (y0, y1): (i32, i32),
         level: u8,
@@ -196,7 +196,7 @@ mod tests {
     }
 
     /// A ramp down the east side of the block over x 20..30, y 2..12.
-    pub(super) fn ramp_east() -> Ramp {
+    pub(crate) fn ramp_east() -> Ramp {
         Ramp {
             top: (29, 4),
             down: (1, 0),
