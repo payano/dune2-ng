@@ -9,9 +9,12 @@
 //! that frame, so a click on the panel never also selects, orders or pans in the game.
 
 use bevy::prelude::*;
-use bevy_egui::{EguiContexts, EguiGlobalSettings, EguiPlugin, EguiPrimaryContextPass, egui};
+use bevy_egui::{
+    EguiContexts, EguiGlobalSettings, EguiPlugin, EguiPrimaryContextPass, PrimaryEguiContext, egui,
+};
 
 use crate::app::debug::diag::Toggles;
+use crate::camera::scale::{RenderScale, ScreenCamera};
 use crate::fog::Fog;
 use crate::input::speed::GameSpeed;
 use crate::sim::Sim;
@@ -32,6 +35,7 @@ impl Plugin for DebugPanelPlugin {
         app.add_plugins(EguiPlugin::default())
             .insert_resource(DebugPanel { open: self.open })
             .add_systems(Startup, absorb_input)
+            .add_observer(egui_on_screen)
             .add_systems(Update, toggle)
             .add_systems(EguiPrimaryContextPass, show);
     }
@@ -45,6 +49,14 @@ pub struct DebugPanel {
 
 fn absorb_input(mut settings: ResMut<EguiGlobalSettings>) {
     settings.enable_absorb_bevy_input_system = true;
+    // On the screen camera ([`egui_on_screen`]), not the first camera: that is the map
+    // camera, which draws into the scene image at the render scale.
+    settings.auto_create_primary_context = false;
+}
+
+/// egui draws with the screen camera, at the screen's full resolution.
+fn egui_on_screen(add: On<Add<ScreenCamera>>, mut commands: Commands) {
+    commands.entity(add.entity).insert(PrimaryEguiContext);
 }
 
 fn toggle(keys: Res<ButtonInput<KeyCode>>, mut panel: ResMut<DebugPanel>) {
@@ -132,6 +144,18 @@ fn show(
                 if edited != **toggles {
                     **toggles = edited;
                 }
+                ui.horizontal(|ui| {
+                    ui.label("Render scale (F12)");
+                    for scale in RenderScale::CHOICES {
+                        if ui
+                            .radio(toggles.render_scale == scale, scale.label())
+                            .clicked()
+                            && toggles.render_scale != scale
+                        {
+                            toggles.render_scale = scale;
+                        }
+                    }
+                });
                 let current = force.as_ref().map(|f| f.0);
                 ui.horizontal(|ui| {
                     ui.label("Terrain detail (F8)");
@@ -168,6 +192,7 @@ mod tests {
             large_shadow_map: false,
             fitted_cascades: false,
             depth_prepass: false,
+            render_scale: RenderScale::Auto,
         };
         for (_, value) in toggle_rows(&mut toggles) {
             assert!(!*value);
@@ -184,6 +209,7 @@ mod tests {
                 large_shadow_map: true,
                 fitted_cascades: true,
                 depth_prepass: true,
+                render_scale: RenderScale::Auto,
             }
         );
     }

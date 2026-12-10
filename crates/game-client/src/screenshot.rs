@@ -52,8 +52,20 @@ impl OffscreenTarget {
         app.insert_resource(OffscreenTarget(handle));
     }
 
+    /// The resource for an image already added.
+    #[cfg(test)]
+    pub fn from_image(image: Handle<Image>) -> OffscreenTarget {
+        OffscreenTarget(image)
+    }
+
+    /// The image as a camera's render target.
     pub fn render_target(&self) -> RenderTarget {
         RenderTarget::Image(self.0.clone().into())
+    }
+
+    /// The image itself, to read its size.
+    pub fn image(&self) -> &Handle<Image> {
+        &self.0
     }
 }
 

@@ -23,6 +23,7 @@ use bevy::window::PresentMode;
 use bevy::winit::WinitPlugin;
 
 use crate::args::{Game, Mode, Staging, View};
+use crate::camera::scale::{ScalePlugin, SceneImage};
 use crate::camera::{self, DEFAULT_DISTANCE, MAX_DISTANCE, MapView};
 use crate::hud::HudPlugin;
 use crate::input::CursorInputSet;
@@ -179,6 +180,12 @@ pub fn base(app: &mut App, mode: Mode) -> View {
     if let Some(level) = view.terrain_level {
         app.insert_resource(terrain::ForceLevel(level));
     }
+    if let Some(render_scale) = view.render_scale {
+        app.insert_resource(Toggles {
+            render_scale,
+            ..Toggles::DEFAULT
+        });
+    }
     view
 }
 
@@ -202,6 +209,7 @@ pub fn scene(app: &mut App, sim: Sim, recipes: ModelRecipes, view: View) {
             ModelsPlugin,
             PickingPlugin,
             crate::fog::FogPlugin,
+            ScalePlugin,
         ))
         .add_systems(Startup, (spawn_camera, spawn_sun))
         .add_systems(Update, (camera::apply, fit_sun_cascades).chain());
@@ -214,7 +222,7 @@ fn spawn_camera(
     mut commands: Commands,
     sim: Res<Sim>,
     start: Res<StartView>,
-    offscreen: Option<Res<OffscreenTarget>>,
+    scene: Res<SceneImage>,
 ) {
     let map = sim.world().map();
     let map_size = Vec2::new(map.width() as f32, map.height() as f32);
@@ -225,11 +233,7 @@ fn spawn_camera(
     let distance = start.0.distance.unwrap_or(DEFAULT_DISTANCE);
     let yaw = start.0.yaw.unwrap_or(0.0).to_radians();
     let view = MapView::new(map_size, focus, distance, yaw);
-    camera::spawn(
-        &mut commands,
-        view,
-        offscreen.map(|target| target.render_target()),
-    );
+    camera::spawn(&mut commands, view, scene.render_target());
 }
 
 /// Low-ish sun from the south-west so cliffs cast readable shadows (refined in M1-23).

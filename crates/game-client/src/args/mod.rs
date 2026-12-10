@@ -19,7 +19,7 @@ pub use staging::{GhostSpec, Staging};
 pub use values::{
     parse_frames, parse_pick, parse_seed, parse_tile, parse_zoom, path, set_once, tile, value,
 };
-use values::{parse_size, parse_terrain_level, parse_yaw};
+use values::{parse_render_scale, parse_size, parse_terrain_level, parse_yaw};
 
 /// Frames rendered before a screenshot is captured, unless `--frames` says otherwise.
 /// More than one so shadows and other effects that build up over frames have settled.
@@ -101,6 +101,8 @@ pub struct View {
     pub terrain_level: Option<usize>,
     /// Start with the debug panel open (F1 switches it).
     pub debug_panel: bool,
+    /// Draw the 3D scene at this render scale instead of the default, auto (F12 switches it).
+    pub render_scale: Option<crate::camera::scale::RenderScale>,
 }
 
 /// The game to set up: the game program's own options, in any mode.
@@ -134,6 +136,7 @@ pub enum ArgError {
     InvalidYaw(String),
     InvalidTerrainLevel(String),
     InvalidSize(String),
+    InvalidRenderScale(String),
     InvalidPick(String),
     InvalidSelect(String),
     InvalidGhost(String),
@@ -189,6 +192,13 @@ impl fmt::Display for ArgError {
                     "--size must be a width and height like 3440x1440, each from {} to {}, got '{value}'",
                     values::MIN_SIZE,
                     values::MAX_SIZE
+                )
+            }
+            Self::InvalidRenderScale(value) => {
+                write!(
+                    f,
+                    "--render-scale must be auto or a percentage from {} to 100, got '{value}'",
+                    values::MIN_SCALE
                 )
             }
             Self::InvalidPick(value) => {
@@ -248,7 +258,7 @@ impl fmt::Display for ArgError {
 impl std::error::Error for ArgError {}
 
 /// The game's options that take no value or one value, as matched in [`parse`].
-const FLAGS: [&str; 29] = [
+const FLAGS: [&str; 30] = [
     "-h",
     "--help",
     "--windowed",
@@ -266,6 +276,7 @@ const FLAGS: [&str; 29] = [
     "--center",
     "--yaw",
     "--terrain-lod",
+    "--render-scale",
     "--pick",
     "--select",
     "--ghost",
@@ -309,6 +320,9 @@ Options:
   --yaw <DEG>           Start looking DEG degrees clockwise from north (default 0, north)
   --terrain-lod <N>     Draw all terrain at detail level N, 0 (finest) to {max_level}, instead
                         of choosing by distance
+  --render-scale <S>    Draw the 3D scene at render scale S: auto (full resolution up to
+                        1920x1200 pixels, fewer on larger screens; the default) or a
+                        percentage of the screen's size, {min_scale} to 100 (F12 switches it)
   --no-fog              Start with the fog of war off: the whole map shows (F2 switches it)
   --debug-panel         Start with the debug panel open (F1 switches it)
   --no-ai               No computer opponent: the other player's base stands idle
@@ -400,6 +414,7 @@ The map editor and unit designer are a program of their own: game-editor --help.
         width = crate::screenshot::WIDTH,
         height = crate::screenshot::HEIGHT,
         max_level = LEVELS - 1,
+        min_scale = values::MIN_SCALE,
     )
 }
 
@@ -445,6 +460,10 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
             )?,
             "--center" => set_once(&mut view.centre, tile(&mut args, flag)?, flag)?,
             "--yaw" => set_once(&mut view.yaw, parse_yaw(value(&mut args, flag)?)?, flag)?,
+            "--render-scale" => {
+                let scale = parse_render_scale(value(&mut args, flag)?)?;
+                set_once(&mut view.render_scale, scale, flag)?;
+            }
             "--terrain-lod" => {
                 let level = parse_terrain_level(value(&mut args, flag)?)?;
                 set_once(&mut view.terrain_level, level, flag)?;
@@ -913,6 +932,25 @@ mod tests {
                 Err(ArgError::InvalidSize(bad.into())),
                 "--size {bad}"
             );
+        }
+    }
+
+    #[test]
+    fn render_scale_is_auto_or_a_percentage() {
+        use crate::camera::scale::RenderScale;
+        let scale = |s: &str| run(&["--render-scale", s]).view().render_scale;
+        assert_eq!(scale("auto"), Some(RenderScale::Auto));
+        assert_eq!(scale("70"), Some(RenderScale::Percent(70)));
+        assert_eq!(scale("85%"), Some(RenderScale::Percent(85)));
+        assert_eq!(scale("100"), Some(RenderScale::Percent(100)));
+        assert_eq!(run(&[]).view().render_scale, None);
+        for bad in ["0", "24", "101", "half", "0.7", ""] {
+            let expected = if bad.is_empty() {
+                ArgError::MissingValue("--render-scale")
+            } else {
+                ArgError::InvalidRenderScale(bad.into())
+            };
+            assert_eq!(parse_strs(&["--render-scale", bad]), Err(expected), "{bad}");
         }
     }
 

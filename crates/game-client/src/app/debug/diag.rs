@@ -7,11 +7,12 @@
 //! - F8: terrain detail: chosen by distance, then forced to level 0, 1, 2
 //! - F9: soft shadow edges (Bevy's Gaussian filter) or the cheapest hardware 2×2 filter
 //! - F10: the terrain shader's fine detail (bump, dune ripples, ramp ruts)
+//! - F12: render scale: auto (full resolution up to 1920×1200 pixels), 100 %, 85 %, 70 %
 //!
 //! `--bench` also measures settings without a key: shadow map size, the earlier fixed shadow
 //! cascades and a depth prepass.
 //!
-//! Everything starts on; these keys only exist to measure. `--bench` (see [`bench`](crate::app::debug::bench)) goes
+//! Everything starts on, the render scale on auto; these keys only exist to measure. `--bench` (see [`bench`](crate::app::debug::bench)) goes
 //! through the same settings on its own.
 
 use bevy::anti_alias::smaa::Smaa;
@@ -19,6 +20,7 @@ use bevy::core_pipeline::prepass::DepthPrepass;
 use bevy::light::{DirectionalLightShadowMap, ShadowFilteringMethod};
 use bevy::prelude::*;
 
+use crate::camera::scale::{CurrentScale, RenderScale};
 use crate::terrain::{self, ForceLevel, LEVELS, OreCrystals, TerrainMaterial};
 
 pub struct DiagPlugin;
@@ -29,7 +31,7 @@ impl Plugin for DiagPlugin {
             Update,
             (
                 keys,
-                apply.run_if(resource_changed::<Toggles>),
+                (apply, apply_scale).run_if(resource_changed::<Toggles>),
                 hide_new_ore,
             )
                 .chain(),
@@ -54,6 +56,8 @@ pub struct Toggles {
     pub fitted_cascades: bool,
     /// A depth-only pass before the main pass, so each pixel is shaded once.
     pub depth_prepass: bool,
+    /// How many pixels the 3D scene is drawn with, compared with the screen.
+    pub render_scale: RenderScale,
 }
 
 /// Shadow map side for [`Toggles::large_shadow_map`] on and off.
@@ -70,6 +74,7 @@ impl Toggles {
         large_shadow_map: false,
         fitted_cascades: true,
         depth_prepass: false,
+        render_scale: RenderScale::Auto,
     };
 }
 
@@ -85,12 +90,13 @@ pub fn describe(toggles: &Toggles, level: Option<usize>) -> String {
     let level = level.map_or("auto".to_owned(), |l| l.to_string());
     format!(
         "F5 shadows {}   F6 ore {}   F7 SMAA {}   F8 terrain level {level}\n\
-         F9 soft shadows {}   F10 terrain detail {}",
+         F9 soft shadows {}   F10 terrain detail {}   F12 render scale {}",
         on(toggles.shadows),
         on(toggles.ore),
         on(toggles.smaa),
         on(toggles.soft_shadows),
-        on(toggles.terrain_detail)
+        on(toggles.terrain_detail),
+        toggles.render_scale.label()
     )
 }
 
@@ -103,7 +109,7 @@ fn next_level(level: Option<usize>) -> Option<usize> {
     }
 }
 
-/// F5–F8 change the settings; [`apply`] carries them out.
+/// F5–F12 change the settings; [`apply`] carries them out.
 fn keys(
     keys: Res<ButtonInput<KeyCode>>,
     mut toggles: ResMut<Toggles>,
@@ -124,6 +130,9 @@ fn keys(
     }
     if keys.just_pressed(KeyCode::F10) {
         toggles.terrain_detail = !toggles.terrain_detail;
+    }
+    if keys.just_pressed(KeyCode::F12) {
+        toggles.render_scale = toggles.render_scale.next();
     }
     if keys.just_pressed(KeyCode::F8) {
         match next_level(force.map(|f| f.0)) {
@@ -173,6 +182,13 @@ fn apply(
     }
 }
 
+/// Hands the render scale to the scene ([`CurrentScale`]; absent in apps without a map).
+fn apply_scale(toggles: Res<Toggles>, scale: Option<ResMut<CurrentScale>>) {
+    if let Some(mut scale) = scale {
+        scale.set_if_neq(CurrentScale(toggles.render_scale));
+    }
+}
+
 /// Crystal meshes are respawned when ore changes; keep new ones hidden while F6 hides ore.
 fn hide_new_ore(toggles: Res<Toggles>, mut ore: Query<&mut Visibility, Added<OreCrystals>>) {
     for mut visibility in &mut ore {
@@ -212,7 +228,7 @@ mod tests {
         assert_eq!(
             describe(&toggles, Some(1)),
             "F5 shadows on   F6 ore OFF   F7 SMAA on   F8 terrain level 1\n\
-             F9 soft shadows on   F10 terrain detail on"
+             F9 soft shadows on   F10 terrain detail on   F12 render scale auto"
         );
     }
 }

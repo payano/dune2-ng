@@ -20,6 +20,8 @@ use bevy::render::diagnostic::RenderDiagnosticsPlugin;
 use bevy::render::renderer::RenderAdapterInfo;
 
 use crate::app::debug::diag::Toggles;
+use crate::camera::MapView;
+use crate::camera::scale::RenderScale;
 use crate::terrain::{ForceLevel, LEVELS, TerrainStats};
 
 /// Seconds before the first step, for the terrain to mesh and the shaders to compile.
@@ -47,6 +49,31 @@ const STEPS: &[Step] = &[
     Step {
         name: "defaults",
         toggles: DEFAULTS,
+        level: None,
+    },
+    // The defaults draw large screens at a lower render scale; these measure it.
+    Step {
+        name: "full resolution",
+        toggles: Toggles {
+            render_scale: RenderScale::Percent(100),
+            ..DEFAULTS
+        },
+        level: None,
+    },
+    Step {
+        name: "render scale 85%",
+        toggles: Toggles {
+            render_scale: RenderScale::Percent(85),
+            ..DEFAULTS
+        },
+        level: None,
+    },
+    Step {
+        name: "render scale 70%",
+        toggles: Toggles {
+            render_scale: RenderScale::Percent(70),
+            ..DEFAULTS
+        },
         level: None,
     },
     Step {
@@ -150,7 +177,7 @@ fn run(
     mut diagnostics: ResMut<DiagnosticsStore>,
     terrain: Res<TerrainStats>,
     adapter: Option<Res<RenderAdapterInfo>>,
-    camera: Single<&Camera, With<Camera3d>>,
+    camera: Single<&Camera, With<MapView>>,
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -272,7 +299,7 @@ fn report(adapter: &str, offscreen: bool, results: &[(Step, StepResult)]) -> Str
     out += "\n";
     out += &format!(
         "{:<28} {:>11} {:>6} {:>9} {:>9} {:>9} {:>10} {:>8}\n",
-        "step", "pixels", "FPS", "frame ms", "p99 ms", "GPU ms", "terrain", "ore"
+        "step", "scene px", "FPS", "frame ms", "p99 ms", "GPU ms", "terrain", "ore"
     );
     for (step, r) in results {
         let (mean, p99) = frame_stats(&r.frame_secs);

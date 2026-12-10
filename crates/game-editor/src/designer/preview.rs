@@ -164,8 +164,7 @@ pub fn turn(
         return;
     }
     if preview.camera.is_none() {
-        // Spawned only now, after the first frame: egui puts its context on the first camera
-        // it sees, which must be the window's.
+        // Spawned the first time the preview shows: a map-only session never pays for it.
         let camera = commands.spawn((
             Name::new("preview camera"),
             Camera3d::default(),
