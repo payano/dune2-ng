@@ -139,6 +139,10 @@ apply them while writing.
 - Make invalid states unrepresentable: enums over flag combinations and parallel `Option`s, newtypes over raw
   ids, structs over tuples of three or more.
 - One name per concept across crates; a name says what the thing is (`Staging`, not `Config2`/`Data`/`Info`).
+- No `#[non_exhaustive]`, error enums included. Every crate is internal to this workspace and builds together, so
+  a new variant or field should break the build at each `match` and struct literal that has to handle it; the
+  attribute would only force `_` arms that hide new variants. desloppify's `rust_future_proofing` suggestions are
+  wontfix for this reason.
 
 **Bevy**
 - Write a component or resource only when the value changes: `set_if_neq`, or compare before assigning.
