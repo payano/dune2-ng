@@ -70,6 +70,14 @@ world.checksum()       // u64 over all state, for desync detection and tests
   `World::new`, a unit kind not in validated rules, a generator invariant in `mapgen`): each is documented
   under `# Panics` and carries an `#[expect(clippy::expect_used | clippy::panic, reason = ..)]` that states
   the invariant. Tests may unwrap (`clippy.toml`: `allow-*-in-tests`).
+- `world/`: `World` holds the state and `step`, the one entry point; each phase of `step` is an
+  `impl World` in the module that owns its rules: commands and orders (`command.rs`), production
+  (`production.rs`), placement (`building.rs`), the harvester loop (`economy/harvesters.rs`), combat
+  (`combat.rs`), removal of the dead (`destruction.rs`), defeats (`outcome.rs`) and sight (`vision.rs`). The
+  world's own parts are its children: scenario setup before the first step (`world/setup.rs`), the
+  path queue (`world/paths.rs`), walking along waypoints and the blocked-move line check `blocked_stop`
+  (`world/movement.rs`), and the checksum with its `Fnv1a` hasher (`world/checksum.rs`). Tests sit with the phase they test; `world/tests.rs` holds the helpers they share
+  and the tests of the step as a whole (lockstep, retuning).
 - `grid.rs`: row-major tile indexing (`index`, `tile_at`, `len`) shared by the per-tile layers (map, relief,
   vision, economy's flood, mapgen), cast-free for in-bounds tiles.
 
@@ -490,7 +498,7 @@ Today (`game-core`):
   between searches. Regions (4-connected) are labelled once per map: an unreachable goal is redirected to the
   nearest reachable tile (ring scan within 20 tiles; else the explored tile nearest the goal). `smooth`
   string-pulls the tile path into waypoints using the movement's own line check.
-- `World` (time slicing): a FIFO path queue of unit ids; each tick serves it with `PATH_NODES_PER_TICK` (4096)
+- `World` (time slicing, `world/paths.rs`): a FIFO path queue of unit ids; each tick serves it with `PATH_NODES_PER_TICK` (4096)
   node pops, pausing and resuming a search across ticks. A paused search is a pure function of map, start,
   goal and pops so far, which the checksum hashes. Units wait in place for their path; most paths finish in the
   tick they are ordered. A unit whose leg gets blocked (pushed off its line) requests a new path.
@@ -500,7 +508,8 @@ Today (`game-core`):
   `BuildingType::wall`) are 1×1 buildings never queued: `PlaceBuilding` places one at once if the owner has a
   building that makes it (`Rules::walls_from`; `Rules::made_at` leaves walls out) and pays its cost then. Walls
   count toward the build distance of walls only, keep no player in the game, and armed units pick them last.
-- `economy.rs` (M2-06): credits per player and the harvester loop, run per harvester in id order before paths
+- `economy/` (M2-06): credits per player and the harvester loop (`mod.rs`: the searches and threats;
+  `harvesters.rs`: the loop run on the world), run per harvester in id order before paths
   are served each tick: gather on ore (`per_tick` share of a per-second rate, no rounding drift) → full, drive
   to the nearest dock tile beside an own refinery → unload into credits (one per ore unit) → back to the nearest
   ore; rest 2 s when there is nothing to do; a player's move order takes it out of the loop until it stops.

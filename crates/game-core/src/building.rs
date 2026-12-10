@@ -34,7 +34,7 @@ use crate::combat::Target;
 use crate::map::Map;
 use crate::production::Production;
 use crate::rules::{BuildingKind, PlayerId, Rules};
-use crate::world::Unit;
+use crate::world::{Unit, World};
 
 /// Identifies a building for the lifetime of a world. Ids are assigned in increasing order
 /// and never reused.
@@ -196,6 +196,94 @@ pub(crate) fn check_placement(
         return Err(PlaceError::TooFar);
     }
     Ok(size)
+}
+
+/// Placing buildings: at setup, and by [`Command::PlaceBuilding`](crate::Command::PlaceBuilding).
+impl World {
+    /// Checks the placement rules and, if they pass, adds the building, blocks its tiles and
+    /// refreshes the pathfinder (abandoning the search in progress, which the path queue
+    /// restarts from scratch).
+    pub(crate) fn place(
+        &mut self,
+        owner: PlayerId,
+        kind: BuildingKind,
+        origin: (i32, i32),
+        need_base: bool,
+    ) -> Result<BuildingId, PlaceError> {
+        let size = check_placement(
+            &self.rules,
+            &self.map,
+            &self.units,
+            &self.buildings,
+            owner,
+            kind,
+            origin,
+            need_base,
+        )?;
+        let health = self
+            .rules
+            .building(kind)
+            .ok_or(PlaceError::UnknownKind)?
+            .health;
+        let id = BuildingId(self.next_building_id);
+        self.next_building_id += 1;
+        for (x, y) in Footprint::new(origin, size).tiles() {
+            self.map.set_blocked(x, y, true);
+        }
+        self.pathfinder.refresh(&self.map);
+        self.buildings.push(Building {
+            id,
+            owner,
+            kind,
+            origin,
+            size,
+            production: Production::default(),
+            health,
+            aim: None,
+            cooldown: 0,
+        });
+        Ok(id)
+    }
+
+    /// Applies [`Command::PlaceBuilding`](crate::Command::PlaceBuilding). Invalid placements are ignored, like any command
+    /// that no longer applies.
+    pub(crate) fn apply_placement(
+        &mut self,
+        owner: PlayerId,
+        kind: BuildingKind,
+        origin: (i32, i32),
+    ) {
+        let rules = &self.rules;
+        if let Some(ty) = rules.building(kind)
+            && ty.wall
+        {
+            // Walls: paid now, from a building that makes them.
+            let Some(recipe) = ty.recipe else {
+                return;
+            };
+            let maker = self
+                .buildings
+                .iter()
+                .any(|b| b.owner == owner && b.kind == recipe.made_at);
+            if maker
+                && self.credits(owner) >= recipe.cost
+                && self.place(owner, kind, origin, true).is_ok()
+            {
+                *self.credits_mut(owner) -= recipe.cost;
+            }
+            return;
+        }
+        let Some(producer) = self
+            .buildings
+            .iter()
+            .position(|b| b.owner == owner && b.production.ready_building(rules) == Some(kind))
+        else {
+            return;
+        };
+        if self.place(owner, kind, origin, true).is_ok() {
+            self.buildings[producer].production.pop();
+        }
+    }
 }
 
 #[cfg(test)]
