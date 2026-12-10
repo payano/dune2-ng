@@ -162,6 +162,8 @@ apply them while writing.
 3. `cargo doc --workspace --no-deps` without warnings
 4. `cargo test --workspace --release` (and `cargo test -p game-core` when touching its arithmetic)
 5. A screenshot, viewed, for visual changes
-6. For larger changes: `desloppify --lang rust scan --path .` (`export PATH=$HOME/.local/bin:$PATH`) adds no
-   new issues in the files touched. Open code-health work is the "Q: Code health" milestone.
+6. For larger changes: `desloppify --lang rust --exclude .claude scan --path .` adds no new issues in the files
+   touched (install with `pipx install desloppify`, then `export PATH=$HOME/.local/bin:$PATH`). The exclude keeps
+   copies of our code in `.claude/worktrees/` out of the scan. Open code-health work is the "Q: Code health"
+   milestone.
 7. The issue has its report comment (step 5 of the way of working), and the finishing commit says `Fixes #N`
