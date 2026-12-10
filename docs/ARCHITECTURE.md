@@ -332,15 +332,17 @@ and `View`. `cargo build --release` builds both into `target/release`.
 - `main.rs`: loads the rules and model recipes, then `run_editor` (map file or generated map) and `build_editor`.
 - `editor/`: the map editor (M4-06), `game-editor [file]` (or the map generated from `--seed`); `build_editor`
   (in `main.rs`) builds it in play or screenshot mode with the shared `base` (window, debug tools, egui) and `scene` (sim,
-  terrain, camera, sun, picking, fog) but none of the game's plugins. `edit.rs` (no Bevy, tested): `Doc`, the
-  `MapData` being edited, changed only by `Op`s turned into invertible `Change`s (undo/redo, strokes as one step,
-  dirty since save); `new_map` (`game_setup::blank`); `check` (would the file load). `mod.rs`: `Editor` resource, egui side panel,
-  keys and buttons queue `Action`s that `perform` runs; `show_doc` puts an unstepped `World` on the edited map
+  terrain, camera, sun, picking, fog) but none of the game's plugins. `edit/` (no Bevy, tested): `Doc`, the
+  `MapData` being edited, changed only by `Op`s (`op.rs`) turned into invertible `Change`s (undo/redo, strokes as one step,
+  dirty since save); `new_map` (`game_setup::blank`); `check` (would the file load). `mod.rs`: the `Editor` resource and plugin; `panel.rs`: the egui side panel;
+  `actions.rs`: keys and buttons queue `Action`s that `perform` runs; `files.rs`: the map files (Open's list,
+  labels, Save); `view.rs`: `show_doc` puts an unstepped `World` on the edited map
   into the `Sim` (`Sim::show_edit` bumps `Sim::revision`, so the terrain re-meshes only changed chunks; a new
   size goes through `Sim::replace` and gets a new camera); start rings drawn with gizmos. Play this map saves to
   a scratch file and runs the game program (`game-client` beside `game-editor`) as a child process (`--map`), the editor staying open
   (`play.rs`, `PlayError`; a refused save is a `MapSaveError`).
-  `tools.rs` (M4-07): the toolbox at the top of the panel (sand, dunes, rock, mountain, ore, clear ore; keys 1 to
+  `tools/` (M4-07; a module per tool, `brush.rs`, `height.rs`, `ramp.rs`, `start.rs` and `place.rs`, with `draw.rs`
+  for what is drawn under the cursor and `input.rs` for the mouse and key systems): the toolbox at the top of the panel (sand, dunes, rock, mountain, ore, clear ore; keys 1 to
   6; brush size `[`/`]`; ore amount). `Brush` gives the round patch a brush covers and `swept` the tiles of a drag
   (a line of patches, so fast drags leave no gaps); `stroke` turns one frame of the left button and the picked
   tile (`Pointer`, after `PickingSet`) into `Op`s inside one `Doc` stroke. `draw_brush` outlines the patch on
@@ -378,20 +380,20 @@ and `View`. `cargo build --release` builds both into `target/release`.
   (`fit_error.rs`), shown in the status line.
 
 - `designer/` (X-17): the unit designer, the program's second view (`EditorView`: a switch at the top right,
-  `--designer` starts in it; the map editor's input and panel systems run only in the Map view). `doc.rs` (no
-  Bevy): `DataDoc`, the three rule files as their `game_data` serde types plus their text; `check` is the game's
+  `--designer` starts in it; the map editor's input and panel systems run only in the Map view). `doc/` (no
+  Bevy; `mod.rs` loads, checks and saves, `entries.rs` adds and removes, `references.rs` keeps references whole): `DataDoc`, the three rule files as their `game_data` serde types plus their text; `check` is the game's
   own conversion (`to_rules`, then `ai.ron` against it), `save` patches the changed files (`ron_edit::patch`)
-  and is refused while the check fails. Its errors (`doc_error.rs`): `LoadError`, `CheckError` (whose message
+  and is refused while the check fails. Its errors (`doc/error.rs`): `LoadError`, `CheckError` (whose message
   names entries in backticks, which `DataDoc::entry_in` uses to select the entry), `SaveError`, and `EditError`
-  for a refused delete or rename. `mod.rs`: egui lists per table (units, buildings, weapons, armours), a
-  form per entry, the global values, Save/Revert and the check's message. A running game takes saved values
+  for a refused delete or rename. `panel.rs`: egui lists per table (units, buildings, weapons, armours), a
+  form per entry (`entry_forms.rs`, on the `Form` rows of `form.rs`), the global values, Save/Revert and the check's message. A running game takes saved values
   through hot reload (M4-02). `DataDoc` also holds `ai.ron` (X-18: renames carry into its build order) and
   `models.ron` (X-19: a unit's model is renamed, copied and deleted with it; the check includes the recipes).
   `preview.rs`: the Units tab's turntable, a camera of its own on render layer 7 rendering the selected unit's
   model (built with the kit from the recipe as edited, on a plate with its selection ring) into an image egui
   shows; rebuilt when the recipe, palette, team colour or shown extras change, kept while the recipe is invalid;
   the camera is spawned on the first frame and is off while hidden.
-  `model_form.rs`: the form beside it (ring, parts, mounts, each shape's form, place, turn, size, paint,
+  `model_form/` (`shape.rs`: one shape's form; `fields.rs`: the small fields): the form beside it (ring, parts, mounts, each shape's form, place, turn, size, paint,
   shading, mirror and copies; add, duplicate and remove shapes; extras; the shared palette), numbers rounded to
   thousandths.
   The test fight (X-20) is the program's third view (`EditorView::Fight`, shown in the switch only while it
