@@ -12,6 +12,7 @@
 //! window while it is shown.
 
 pub mod doc;
+pub mod doc_error;
 mod fight;
 mod fight_view;
 mod model_form;
@@ -24,6 +25,7 @@ use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use game_data::{BuildDef, BuildingDef, Decimal, HarvesterDef, UnitDef, WeaponDef};
 
 use doc::{DataDoc, Table};
+use doc_error::LoadError;
 use fight_view::FightView;
 use preview::Preview;
 
@@ -44,7 +46,7 @@ pub enum EditorView {
 #[derive(Resource)]
 pub struct Designer {
     /// The files, or why they could not be read.
-    doc: Result<DataDoc, String>,
+    doc: Result<DataDoc, LoadError>,
     table: Table,
     /// The selected entry of each table.
     selected: [usize; Table::ALL.len()],
@@ -56,7 +58,7 @@ impl Designer {
     /// Reads the shipped data files.
     pub fn load() -> Designer {
         let doc = game_data::find_data_dir()
-            .ok_or_else(|| "no data directory".to_owned())
+            .ok_or(LoadError::NoDataDir)
             .and_then(|dir| DataDoc::load(&dir));
         Designer {
             doc,
@@ -164,7 +166,7 @@ fn panel(
     let doc = match doc {
         Ok(doc) => doc,
         Err(why) => {
-            let why = why.clone();
+            let why = why.to_string();
             egui::CentralPanel::default().show(root, |ui| {
                 ui.colored_label(BAD, format!("cannot read the data files: {why}"));
             });
@@ -199,7 +201,7 @@ fn panel(
             match &check {
                 Ok(_) if doc.dirty() => ui.colored_label(GOOD, "valid, not saved"),
                 Ok(_) => ui.colored_label(GOOD, "valid, saved"),
-                Err(why) => ui.colored_label(BAD, why),
+                Err(why) => ui.colored_label(BAD, why.to_string()),
             };
         });
         if let Some((text, ok)) = &*status {

@@ -29,6 +29,7 @@ use game_core::{PlayerId, Ramp, Relief, Terrain, World};
 use game_data::map_file::{MAX_STARTS, Placed};
 
 use super::edit::Op;
+use super::fit_error::{PieceError, StartSpotError};
 use super::{Editor, Status};
 use game_client::hud::HudHover;
 use game_client::picking::Pointer;
@@ -560,13 +561,10 @@ pub fn piece_fits(
     piece: &Placed,
     building: bool,
     moving: Option<PlacedRef>,
-) -> Result<(), String> {
+) -> Result<(), PieceError> {
     let data = editor.data();
     if usize::from(piece.player) >= data.starts.len() {
-        return Err(format!(
-            "player {} has no start: place one first",
-            piece.player + 1
-        ));
+        return Err(PieceError::NoStart(piece.player));
     }
     let mut others = data.clone();
     match moving {
@@ -579,20 +577,19 @@ pub fn piece_fits(
         _ => {}
     }
     let world = game_setup::editor_world(&others, editor.seed, &editor.rules);
-    fits_on(&world, piece, building)
+    fits_on(&world, piece, building).map_err(PieceError::Problem)
 }
 
 /// Whether `piece` fits on `world` (see [`piece_fits`]).
 ///
 /// # Errors
 /// Why not.
-pub fn fits_on(world: &World, piece: &Placed, building: bool) -> Result<(), String> {
-    let fits = if building {
+pub fn fits_on(world: &World, piece: &Placed, building: bool) -> Result<(), PieceProblem> {
+    if building {
         game_setup::check_placed_building(world, piece).map(drop)
     } else {
         game_setup::check_placed_unit(world, piece).map(drop)
-    };
-    fits.map_err(|why: PieceProblem| why.to_string())
+    }
 }
 
 /// A click of the Place tool at `tile`: the left button picks up the placed piece there for
@@ -715,22 +712,22 @@ pub fn start_fits(
     starts: &[(i32, i32)],
     moving: Option<usize>,
     tile: (i32, i32),
-) -> Result<(), String> {
+) -> Result<(), StartSpotError> {
     let Some((origin, (w, h))) = yard_at(world, tile) else {
-        return Err(format!("no building type '{START_BUILDING}' in the rules"));
+        return Err(StartSpotError::NoYardType);
     };
     let others = (0..starts.len()).filter(|&i| Some(i) != moving);
     for i in others {
         let (x, y) = starts[i];
         if (x - tile.0).abs() < w && (y - tile.1).abs() < h {
-            return Err(format!("too close to player {}'s start", i + 1));
+            return Err(StartSpotError::TooClose(i));
         }
     }
     let kind = world.rules().building_kind(START_BUILDING).expect("a yard");
     match world.can_place(PlayerId(0), kind, origin) {
         // A first building has no base to be near.
         Ok(()) | Err(game_core::PlaceError::TooFar) => Ok(()),
-        Err(error) => Err(format!("the {START_BUILDING} does not fit ({error})")),
+        Err(error) => Err(StartSpotError::DoesNotFit(error)),
     }
 }
 
@@ -1723,10 +1720,19 @@ mod tests {
         assert_eq!(start_fits(&world, starts, None, (21, 16)), Ok(()));
         // Its own place, when moved.
         assert_eq!(start_fits(&world, starts, Some(0), (17, 16)), Ok(()));
-        assert!(start_fits(&world, starts, None, (17, 16)).is_err());
+        assert_eq!(
+            start_fits(&world, starts, None, (17, 16)),
+            Err(StartSpotError::TooClose(0))
+        );
         // Off the map's edge and on sand.
-        assert!(start_fits(&world, starts, None, (0, 0)).is_err());
-        assert!(start_fits(&world, starts, None, (40, 5)).is_err());
+        let does_not_fit = |tile| {
+            matches!(
+                start_fits(&world, starts, None, tile),
+                Err(StartSpotError::DoesNotFit(_))
+            )
+        };
+        assert!(does_not_fit((0, 0)));
+        assert!(does_not_fit((40, 5)));
         // The yard is centred on the start.
         assert_eq!(yard_at(&world, (10, 10)), Some(((9, 9), (3, 3))));
         assert_eq!(start_under(starts, (17, 15)), Some(0));
