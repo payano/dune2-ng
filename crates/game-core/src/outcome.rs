@@ -104,11 +104,11 @@ impl World {
             return;
         }
         let tick = self.tick();
-        for i in 0..self.standings.len() {
+        // One standing per player id, so there are at most 256.
+        for (i, player) in (0..self.standings.len()).zip((0..=u8::MAX).map(PlayerId)) {
             if self.standings[i] != Standing::Playing {
                 continue;
             }
-            let player = PlayerId(u8::try_from(i).expect("player ids are u8"));
             let rules = &self.rules;
             let holds_on = (self.buildings.iter())
                 .any(|b| b.owner == player && rules.building(b.kind).is_some_and(|t| !t.wall))

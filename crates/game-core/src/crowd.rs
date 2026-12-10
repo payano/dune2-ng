@@ -43,6 +43,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::fx::{Fx, FxVec};
+use crate::grid;
 use crate::map::Map;
 use crate::world::{Unit, blocked_stop};
 
@@ -69,11 +70,12 @@ const ONE: i64 = Fx::ONE.raw() as i64;
 
 /// The arrival radius for a group of `n` units (see the module docs).
 pub(crate) fn arrival_radius(n: usize) -> Fx {
-    let mut root = 1;
-    while root * root < n {
+    // The smallest square of unit spacings with room for all `n`.
+    let mut root: i32 = 1;
+    while grid::len(root, root) < n {
         root += 1;
     }
-    UNIT_SPACING * i32::try_from(root).expect("groups are small")
+    UNIT_SPACING * root
 }
 
 /// Units bucketed by tile, each bucket in id order. Scratch space, rebuilt from the units
@@ -112,9 +114,10 @@ impl Grid {
         self.cursor.extend_from_slice(&self.start[..cells]);
         self.items.clear();
         self.items.resize(units.len(), 0);
-        for (i, unit) in units.iter().enumerate() {
+        // Unit indices are kept as u32 (half the memory); a world never holds 2^32 units.
+        for (i, unit) in (0_u32..).zip(units) {
             let cell = self.cell(unit.pos);
-            self.items[self.cursor[cell] as usize] = u32::try_from(i).expect("unit count");
+            self.items[self.cursor[cell] as usize] = i;
             self.cursor[cell] += 1;
         }
     }
@@ -150,7 +153,7 @@ fn dist_sq(a: FxVec, b: FxVec) -> i64 {
 }
 
 fn to_fx(raw: i64) -> Fx {
-    Fx::from_raw(i32::try_from(raw).expect("offsets on a map fit an Fx"))
+    Fx::from_raw_wide(raw)
 }
 
 /// The unit vector (raw, scaled by `ONE`) from a moving unit toward its next waypoint.

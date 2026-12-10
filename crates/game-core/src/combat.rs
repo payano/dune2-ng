@@ -65,7 +65,6 @@ use crate::crowd;
 use crate::economy::{self, Threat};
 use crate::fx::{Fx, FxVec};
 use crate::power::Power;
-#[cfg(doc)]
 use crate::rules::WeaponType;
 use crate::rules::{PlayerId, Rules, WeaponKind};
 use crate::world::{Unit, UnitId, World};
@@ -246,10 +245,12 @@ impl World {
     pub(crate) fn run_combat(&mut self) {
         for i in 0..self.units.len() {
             let unit = &self.units[i];
-            let Some(kind) = self.rules.unit(unit.kind).and_then(|t| t.weapon) else {
+            let Some((kind, weapon)) = armament(
+                &self.rules,
+                self.rules.unit(unit.kind).and_then(|t| t.weapon),
+            ) else {
                 continue;
             };
-            let weapon = self.rules.weapon(kind).expect("validated rules");
             let (range, reload) = (weapon.range, weapon.reload);
             let (owner, pos, had_aim) = (unit.owner, unit.pos, unit.aim.is_some());
             let mode = match unit.order {
@@ -351,20 +352,21 @@ impl World {
         let mut reloads: Vec<(PlayerId, bool)> = Vec::new();
         for i in 0..self.buildings.len() {
             let building = &self.buildings[i];
-            let Some(kind) = self.rules.building(building.kind).and_then(|t| t.weapon) else {
+            let Some((kind, weapon)) = armament(
+                &self.rules,
+                self.rules.building(building.kind).and_then(|t| t.weapon),
+            ) else {
                 continue;
             };
-            let weapon = self.rules.weapon(kind).expect("validated rules");
             let (range, reload) = (weapon.range, weapon.reload);
             let (owner, from) = (building.owner, muzzle(building));
-            let reloading = match reloads.iter().find(|(p, _)| *p == owner) {
-                Some(&(_, r)) => r,
-                None => {
-                    let r = Power::of(&self.rules, &self.buildings, owner)
-                        .advances(self.rules.low_power_min_speed, self.tick());
-                    reloads.push((owner, r));
-                    r
-                }
+            let reloading = if let Some(&(_, r)) = reloads.iter().find(|(p, _)| *p == owner) {
+                r
+            } else {
+                let r = Power::of(&self.rules, &self.buildings, owner)
+                    .advances(self.rules.low_power_min_speed, self.tick());
+                reloads.push((owner, r));
+                r
             };
             let aim = building
                 .aim
@@ -409,7 +411,10 @@ impl World {
             if let Some(point) = self.target_point(p.target, p.pos) {
                 p.aim = point;
             }
-            let weapon = self.rules.weapon(p.weapon).expect("validated rules");
+            // A projectile whose weapon the rules no longer have has nothing to fly with.
+            let Some(weapon) = self.rules.weapon(p.weapon) else {
+                return false;
+            };
             p.pos = p.pos.step_towards(p.aim, weapon.projectile_speed);
             if p.pos != p.aim {
                 return true;
@@ -426,7 +431,9 @@ impl World {
     fn hit(&mut self, projectile: &Projectile) {
         let target = projectile.target;
         let rules: &Rules = &self.rules;
-        let weapon = rules.weapon(projectile.weapon).expect("validated rules");
+        let Some(weapon) = rules.weapon(projectile.weapon) else {
+            return;
+        };
         if let Target::Unit(id) = target
             && let Some(unit) = self.unit(id)
             && unit.harvest.is_some()
@@ -441,26 +448,32 @@ impl World {
             economy::note_threat(&mut self.threats, threat);
         }
         let health = match target {
-            Target::Unit(id) => self.unit_index(id).map(|i| {
+            Target::Unit(id) => self.unit_index(id).and_then(|i| {
                 let unit = &mut self.units[i];
-                let armour = rules.unit(unit.kind).expect("validated rules").armour;
-                (&mut unit.health, armour)
+                let armour = rules.unit(unit.kind)?.armour;
+                Some((&mut unit.health, armour))
             }),
-            Target::Building(id) => {
-                self.buildings
-                    .binary_search_by_key(&id, |b| b.id)
-                    .ok()
-                    .map(|i| {
-                        let building = &mut self.buildings[i];
-                        let armour = rules.building(building.kind).expect("validated").armour;
-                        (&mut building.health, armour)
-                    })
-            }
+            Target::Building(id) => self
+                .buildings
+                .binary_search_by_key(&id, |b| b.id)
+                .ok()
+                .and_then(|i| {
+                    let building = &mut self.buildings[i];
+                    let armour = rules.building(building.kind)?.armour;
+                    Some((&mut building.health, armour))
+                }),
         };
         if let Some((health, armour)) = health {
             *health = health.saturating_sub(weapon.damage_to(armour));
         }
     }
+}
+
+/// The weapon in a unit or building type's weapon slot, with its type: `None` if the slot is
+/// empty or names a weapon the rules lack.
+fn armament(rules: &Rules, slot: Option<WeaponKind>) -> Option<(WeaponKind, &WeaponType)> {
+    let kind = slot?;
+    Some((kind, rules.weapon(kind)?))
 }
 
 /// Whether `unit` is armed under `rules`.

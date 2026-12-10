@@ -31,6 +31,7 @@ pub mod crowd;
 pub mod destruction;
 pub mod economy;
 pub mod fx;
+mod grid;
 pub mod map;
 pub mod mapgen;
 pub mod outcome;

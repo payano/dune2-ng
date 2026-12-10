@@ -17,7 +17,7 @@ use crate::path::{self, Pathfinder};
 use crate::power::Power;
 use crate::production::{self, Item, Production, QUEUE_LIMIT};
 use crate::rng::Rng;
-use crate::rules::{BuildingKind, PlayerId, Rules, UnitKind};
+use crate::rules::{BuildingKind, HarvesterStats, PlayerId, Rules, UnitKind};
 use crate::vision::{Sight, Sighting, Vision};
 
 /// Simulation ticks per second of game time at 1× speed. Game speed changes how many ticks run
@@ -144,12 +144,17 @@ impl World {
     /// seeded from `seed`. Every peer must use the same rules, map and seed.
     ///
     /// # Panics
-    /// If `rules` fail [`Rules::validate`].
+    /// If `rules` fail [`Rules::validate`]. Rules from data files are validated when they are
+    /// loaded, so this only stops a caller that built or changed rules and skipped that.
     #[must_use]
+    #[expect(
+        clippy::expect_used,
+        reason = "invalid rules are a caller bug: loaders and the editor validate them first"
+    )]
     pub fn new(rules: Rules, map: Map, seed: u64) -> World {
-        if let Err(error) = rules.validate() {
-            panic!("World::new with invalid rules: {error}");
-        }
+        rules
+            .validate()
+            .expect("World::new needs rules that pass Rules::validate");
         World {
             tick: 0,
             rules_hash: rules.hash(),
@@ -213,10 +218,20 @@ impl World {
         id
     }
 
-    /// Adds an idle `kind` unit of `owner` at `pos`, with its type's speed and health;
-    /// `kind` exists.
+    /// Adds an idle `kind` unit of `owner` at `pos`, with its type's speed and health.
+    ///
+    /// # Panics
+    /// If `kind` is not in the rules.
+    #[expect(
+        clippy::expect_used,
+        reason = "callers pass kinds from the rules: spawn_unit checks, and validated recipes \
+                  only make unit types that exist"
+    )]
     fn add_unit(&mut self, owner: PlayerId, kind: UnitKind, pos: FxVec) -> UnitId {
-        let ty = self.rules.unit(kind).expect("checked by the caller");
+        let ty = self
+            .rules
+            .unit(kind)
+            .expect("the unit kind is in the rules");
         let (speed, harvest, health) = (ty.speed, ty.harvester.map(|_| Harvest::NEW), ty.health);
         let id = UnitId(self.next_unit_id);
         self.next_unit_id += 1;
@@ -348,13 +363,17 @@ impl World {
             origin,
             need_base,
         )?;
+        let health = self
+            .rules
+            .building(kind)
+            .ok_or(PlaceError::UnknownKind)?
+            .health;
         let id = BuildingId(self.next_building_id);
         self.next_building_id += 1;
         for (x, y) in building::Footprint::new(origin, size).tiles() {
             self.map.set_blocked(x, y, true);
         }
         self.pathfinder.refresh(&self.map);
-        let health = self.rules.building(kind).expect("checked").health;
         self.buildings.push(Building {
             id,
             owner,
@@ -725,78 +744,12 @@ impl World {
                 units,
                 order,
                 queue,
-            } => {
-                let (player, order, queue) = (*player, *order, *queue);
-                if !self.order_valid(player, order) {
-                    return;
-                }
-                let mut ids: Vec<UnitId> = units
-                    .iter()
-                    .copied()
-                    .filter(|&id| {
-                        self.unit(id).is_some_and(|u| {
-                            u.owner == player && order_applies(&self.rules, u, order)
-                        })
-                    })
-                    .collect();
-                ids.sort_unstable();
-                ids.dedup();
-                // Units already under orders queue it; the rest start it now.
-                let mut start = Vec::new();
-                for id in ids {
-                    let unit = self.unit_mut(id).expect("existing units");
-                    if queue && unit.order.is_some() {
-                        unit.queue.push(order);
-                    } else {
-                        unit.queue.clear();
-                        start.push(id);
-                    }
-                }
-                match order {
-                    Order::Move(_) | Order::AttackMove(_) => self.order_group(start, order),
-                    _ => {
-                        for id in start {
-                            let i = self.unit_index(id).expect("existing units");
-                            self.begin(i, order);
-                        }
-                    }
-                }
-            }
+            } => self.apply_order(*player, units, *order, *queue),
             &Command::PlaceBuilding {
                 owner,
                 kind,
                 origin,
-            } => {
-                // Invalid placements are ignored, like any command that no longer applies.
-                let rules = &self.rules;
-                if let Some(ty) = rules.building(kind)
-                    && ty.wall
-                {
-                    // Walls: paid now, from a building that makes them.
-                    let Some(recipe) = ty.recipe else {
-                        return;
-                    };
-                    let maker = self
-                        .buildings
-                        .iter()
-                        .any(|b| b.owner == owner && b.kind == recipe.made_at);
-                    if maker
-                        && self.credits(owner) >= recipe.cost
-                        && self.place(owner, kind, origin, true).is_ok()
-                    {
-                        *self.credits_mut(owner) -= recipe.cost;
-                    }
-                    return;
-                }
-                let Some(producer) = self.buildings.iter().position(|b| {
-                    b.owner == owner && b.production.ready_building(rules) == Some(kind)
-                }) else {
-                    return;
-                };
-                if self.place(owner, kind, origin, true).is_ok() {
-                    self.buildings[producer].production.pop();
-                }
-            }
+            } => self.apply_placement(owner, kind, origin),
             &Command::Queue {
                 player,
                 producer,
@@ -854,6 +807,82 @@ impl World {
         }
     }
 
+    /// Applies [`Command::Order`]: `player`'s `units` that `order` applies to start it, or
+    /// queue it if `queue` is set and they are under orders.
+    fn apply_order(&mut self, player: PlayerId, units: &[UnitId], order: Order, queue: bool) {
+        if !self.order_valid(player, order) {
+            return;
+        }
+        let mut ids: Vec<UnitId> = units
+            .iter()
+            .copied()
+            .filter(|&id| {
+                self.unit(id)
+                    .is_some_and(|u| u.owner == player && order_applies(&self.rules, u, order))
+            })
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        // Units already under orders queue it; the rest start it now.
+        let mut start = Vec::new();
+        for id in ids {
+            let Some(unit) = self.unit_mut(id) else {
+                continue;
+            };
+            if queue && unit.order.is_some() {
+                unit.queue.push(order);
+            } else {
+                unit.queue.clear();
+                start.push(id);
+            }
+        }
+        match order {
+            Order::Move(_) | Order::AttackMove(_) => self.order_group(start, order),
+            _ => {
+                for id in start {
+                    if let Some(i) = self.unit_index(id) {
+                        self.begin(i, order);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Applies [`Command::PlaceBuilding`]. Invalid placements are ignored, like any command
+    /// that no longer applies.
+    fn apply_placement(&mut self, owner: PlayerId, kind: BuildingKind, origin: (i32, i32)) {
+        let rules = &self.rules;
+        if let Some(ty) = rules.building(kind)
+            && ty.wall
+        {
+            // Walls: paid now, from a building that makes them.
+            let Some(recipe) = ty.recipe else {
+                return;
+            };
+            let maker = self
+                .buildings
+                .iter()
+                .any(|b| b.owner == owner && b.kind == recipe.made_at);
+            if maker
+                && self.credits(owner) >= recipe.cost
+                && self.place(owner, kind, origin, true).is_ok()
+            {
+                *self.credits_mut(owner) -= recipe.cost;
+            }
+            return;
+        }
+        let Some(producer) = self
+            .buildings
+            .iter()
+            .position(|b| b.owner == owner && b.production.ready_building(rules) == Some(kind))
+        else {
+            return;
+        };
+        if self.place(owner, kind, origin, true).is_ok() {
+            self.buildings[producer].production.pop();
+        }
+    }
+
     /// Puts `rules` in force (they passed [`Rules::check_change`]): units take their type's
     /// new speed, units and buildings keep their share of full health (rounded up, so none
     /// dies of it), harvesters keep at most a full hold; derived tables are rebuilt.
@@ -893,10 +922,10 @@ impl World {
         self.order_group(ids, Order::Move(target));
     }
 
-    /// Starts `order`, a [`Order::Move`] or [`Order::AttackMove`], for `ids` (existing units
-    /// it applies to, in any order, duplicates allowed) as one group, which shares an arrival
-    /// radius; ignored if its point is on an impassable or off-map tile.
-    fn order_group(&mut self, mut ids: Vec<UnitId>, order: Order) {
+    /// Starts `order`, a [`Order::Move`] or [`Order::AttackMove`], for `ids` (units it applies
+    /// to, in any order, duplicates allowed; ids of units gone are skipped) as one group, which
+    /// shares an arrival radius; ignored if its point is on an impassable or off-map tile.
+    fn order_group(&mut self, ids: Vec<UnitId>, order: Order) {
         let (Order::Move(target) | Order::AttackMove(target)) = order else {
             unreachable!("order_group takes moves and attack-moves");
         };
@@ -904,11 +933,15 @@ impl World {
         if !self.map.is_passable(tx, ty) {
             return;
         }
-        ids.sort_unstable();
-        ids.dedup();
-        let arrive_radius = crowd::arrival_radius(ids.len());
-        for id in ids {
-            let i = self.unit_index(id).expect("existing units");
+        // Units are sorted by id, so sorted indices keep id order.
+        let mut indices: Vec<usize> = ids
+            .into_iter()
+            .filter_map(|id| self.unit_index(id))
+            .collect();
+        indices.sort_unstable();
+        indices.dedup();
+        let arrive_radius = crowd::arrival_radius(indices.len());
+        for i in indices {
             self.begin_move(i, target, arrive_radius);
             self.units[i].order = Some(order);
         }
@@ -985,7 +1018,10 @@ impl World {
         } else {
             unit.order = Some(order);
         }
-        unit.harvest.as_mut().expect("orders for harvesters").job = job;
+        // Harvest and unload orders apply only to harvesters (`order_applies`).
+        if let Some(harvest) = &mut unit.harvest {
+            harvest.job = job;
+        }
         unit.target = Some(target);
         unit.path.clear();
         unit.arrive_radius = crowd::arrival_radius(1);
@@ -1109,12 +1145,11 @@ impl World {
             let Some(mut harvest) = unit.harvest else {
                 continue;
             };
-            let stats = self
-                .rules
-                .unit(unit.kind)
-                .and_then(|t| t.harvester)
-                .expect("harvest state only on harvester types");
-            let (id, owner, tile) = (unit.id, unit.owner, unit.pos.tile());
+            // Harvest state is only made for harvester types.
+            let Some(stats) = self.rules.unit(unit.kind).and_then(|t| t.harvester) else {
+                continue;
+            };
+            let (owner, tile) = (unit.owner, unit.pos.tile());
             let idle = unit.target.is_none();
             let pos = unit.pos;
             // A move order the harvester gives itself, if any, and its route if not left to
@@ -1142,39 +1177,7 @@ impl World {
                     }
                 }
                 Job::Gather if idle => {
-                    let ore = self.map.get(tile.0, tile.1).map_or(0, |t| t.ore);
-                    if harvest.cargo < stats.capacity && ore > 0 {
-                        let room = stats.capacity - harvest.cargo;
-                        let take = per_tick_min(stats.gather_rate, self.tick, room, ore);
-                        harvest.cargo += take;
-                        let left = ore - u16::try_from(take).expect("at most the tile's ore");
-                        self.map.set_ore(tile.0, tile.1, left);
-                    } else {
-                        let found = if harvest.cargo < stats.capacity {
-                            let claimed = economy::claimed_tiles(&self.units, i);
-                            let avoid: Vec<Threat> = self
-                                .threats
-                                .iter()
-                                .filter(|t| t.owner == owner)
-                                .copied()
-                                .collect();
-                            economy::ore_route(&self.map, tile, &claimed, &avoid)
-                                .map(|tiles| (tiles, !avoid.is_empty()))
-                        } else {
-                            None
-                        };
-                        if let Some((tiles, wary)) = found {
-                            let &(x, y) = tiles.last().expect("routes are never empty");
-                            order = Some(FxVec::tile_center(x, y));
-                            // Around threats, the pathfinder's way could lead through one.
-                            route = wary.then_some(tiles);
-                        } else if harvest.cargo > 0 {
-                            (harvest.job, order, route) =
-                                self.route_to_refinery(owner, tile, None, true);
-                        } else {
-                            harvest.job = Job::Rest(self.tick + economy::REST_TICKS);
-                        }
-                    }
+                    (order, route) = self.gather(i, &mut harvest, stats);
                 }
                 Job::Gather => {}
                 Job::Return(refinery) => match self.building(refinery) {
@@ -1203,8 +1206,12 @@ impl World {
                 },
                 Job::Unload(refinery) => {
                     if self.building(refinery).is_some_and(|b| b.owner == owner) {
-                        let amount =
-                            per_tick_min(stats.unload_rate, self.tick, harvest.cargo, u16::MAX);
+                        let amount = u32::from(per_tick_min(
+                            stats.unload_rate,
+                            self.tick,
+                            harvest.cargo,
+                            u16::MAX,
+                        ));
                         harvest.cargo -= amount;
                         let credits = self.credits_mut(owner);
                         *credits = credits.saturating_add(amount);
@@ -1216,26 +1223,80 @@ impl World {
                     }
                 }
             }
-            let unit = &mut self.units[i];
-            unit.harvest = Some(harvest);
+            self.units[i].harvest = Some(harvest);
             if stop {
+                let unit = &mut self.units[i];
                 unit.target = None;
                 unit.path.clear();
                 unit.stall = 0;
             }
             if let Some(target) = order {
-                unit.target = Some(target);
-                unit.path.clear();
-                unit.arrive_radius = crowd::arrival_radius(1);
-                unit.stall = 0;
-                match route {
-                    Some(tiles) => {
-                        unit.path = path::corners(&self.map, unit.pos, &tiles, target);
-                        self.drop_path_request(id);
-                    }
-                    None => self.request_path(id),
-                }
+                self.drive_harvester(i, target, route);
             }
+        }
+    }
+
+    /// One tick of idle harvester `i` gathering on its tile (`harvest` is its state, `stats`
+    /// its type's): it takes ore while there is room and ore, else looks for more ore, else
+    /// heads for a refinery with what it carries, else rests. Returns where it drives, if
+    /// anywhere, and the route if it is not left to the pathfinder.
+    fn gather(
+        &mut self,
+        i: usize,
+        harvest: &mut Harvest,
+        stats: HarvesterStats,
+    ) -> (Option<FxVec>, Option<Route>) {
+        let (owner, tile) = (self.units[i].owner, self.units[i].pos.tile());
+        let ore = self.map.get(tile.0, tile.1).map_or(0, |t| t.ore);
+        if harvest.cargo < stats.capacity && ore > 0 {
+            let room = stats.capacity - harvest.cargo;
+            let take = per_tick_min(stats.gather_rate, self.tick, room, ore);
+            harvest.cargo += u32::from(take);
+            self.map.set_ore(tile.0, tile.1, ore - take);
+            return (None, None);
+        }
+        let found = if harvest.cargo < stats.capacity {
+            let claimed = economy::claimed_tiles(&self.units, i);
+            let avoid: Vec<Threat> = self
+                .threats
+                .iter()
+                .filter(|t| t.owner == owner)
+                .copied()
+                .collect();
+            economy::ore_route(&self.map, tile, &claimed, &avoid)
+                .map(|tiles| (tiles, !avoid.is_empty()))
+        } else {
+            None
+        };
+        if let Some((tiles, wary)) = found
+            && let Some(&(x, y)) = tiles.last()
+        {
+            // Around threats, the pathfinder's way could lead through one.
+            (Some(FxVec::tile_center(x, y)), wary.then_some(tiles))
+        } else if harvest.cargo > 0 {
+            let (job, order, route) = self.route_to_refinery(owner, tile, None, true);
+            harvest.job = job;
+            (order, route)
+        } else {
+            harvest.job = Job::Rest(self.tick + economy::REST_TICKS);
+            (None, None)
+        }
+    }
+
+    /// Sends harvester `i` to `target`, along `route` if given, else by the pathfinder.
+    fn drive_harvester(&mut self, i: usize, target: FxVec, route: Option<Route>) {
+        let unit = &mut self.units[i];
+        let id = unit.id;
+        unit.target = Some(target);
+        unit.path.clear();
+        unit.arrive_radius = crowd::arrival_radius(1);
+        unit.stall = 0;
+        match route {
+            Some(tiles) => {
+                unit.path = path::corners(&self.map, unit.pos, &tiles, target);
+                self.drop_path_request(id);
+            }
+            None => self.request_path(id),
         }
     }
 
@@ -1348,12 +1409,11 @@ impl World {
             tile,
             &avoid,
         ) {
-            Some((refinery, tiles)) => {
-                let &(x, y) = tiles.last().expect("routes are never empty");
+            Some((refinery, tiles)) if let Some(&(x, y)) = tiles.last() => {
                 let route = (!avoid.is_empty()).then_some(tiles);
                 (Job::Return(refinery), Some(FxVec::tile_center(x, y)), route)
             }
-            None => (Job::Rest(self.tick + economy::REST_TICKS), None, None),
+            _ => (Job::Rest(self.tick + economy::REST_TICKS), None, None),
         }
     }
 
@@ -1392,17 +1452,30 @@ impl World {
                 self.path_queue.pop_front();
                 continue;
             };
-            if self.pathfinder.progress().is_none()
-                && !self
+            if self.pathfinder.progress().is_none() {
+                match self
                     .pathfinder
                     .begin(unit.pos.tile(), target.tile(), &mut budget)
-            {
-                break;
+                {
+                    Ok(true) => {}
+                    Ok(false) => break,
+                    // Units stand on passable tiles and targets are on the map, so this is a
+                    // broken invariant; stopping the unit keeps the game running and in step.
+                    Err(_) => {
+                        self.units[i].target = None;
+                        self.path_queue.pop_front();
+                        continue;
+                    }
+                }
             }
             let Some(tiles) = self.pathfinder.advance(&mut budget) else {
                 break;
             };
-            let last = *tiles.last().expect("paths are never empty");
+            // A finished search's path holds at least its start.
+            let Some(&last) = tiles.last() else {
+                self.path_queue.pop_front();
+                continue;
+            };
             let end = if last == target.tile() {
                 target
             } else {
@@ -1428,8 +1501,10 @@ impl World {
 type Route = Vec<(i32, i32)>;
 
 /// The share of `rate` in tick `tick` ([`economy::per_tick`]), but at most `a` and `b`.
-fn per_tick_min(rate: u32, tick: u64, a: u32, b: u16) -> u32 {
-    economy::per_tick(rate, tick).min(a).min(u32::from(b))
+fn per_tick_min(rate: u32, tick: u64, a: u32, b: u16) -> u16 {
+    let share = economy::per_tick(rate, tick).min(a);
+    // Past `u16::MAX` the share is above `b` too.
+    u16::try_from(share).map_or(b, |share| share.min(b))
 }
 
 /// Moves `unit` one tick along its waypoints, if it has any (see [`World::step`]), or one
@@ -1517,8 +1592,8 @@ pub(crate) fn blocked_stop(map: &Map, from: FxVec, to: FxVec) -> Option<FxVec> {
     let (dx, dy) = (x1 - x0, y1 - y0);
     let passable = |tx: i32, ty: i32| map.is_passable(ax.tile(tx), ay.tile(ty));
 
-    let (from_tx, from_ty) = from.tile();
-    let (mut tx, mut ty) = (ax.tile(from_tx), ay.tile(from_ty));
+    let start = from.tile();
+    let (mut tx, mut ty) = (ax.tile(start.0), ay.tile(start.1));
     loop {
         // The boundaries ahead: the far edges of the current column and row.
         let bx = (tx + 1) << Fx::FRAC_BITS;
@@ -1557,7 +1632,8 @@ pub(crate) fn blocked_stop(map: &Map, from: FxVec, to: FxVec) -> Option<FxVec> {
 /// `start + delta * num / den`, rounded toward `start`, for `0 <= num <= den` and `delta >= 0`.
 fn lerp_floor(start: i32, delta: i32, num: i32, den: i32) -> i32 {
     let offset = i64::from(delta) * i64::from(num) / i64::from(den);
-    start + i32::try_from(offset).expect("the offset is at most delta")
+    // `num <= den` keeps the offset within `0..=delta`, so it always fits.
+    start + i32::try_from(offset).unwrap_or(delta)
 }
 
 /// One axis of a move, seen in a frame where the move runs in the non-negative direction, so
@@ -2959,10 +3035,10 @@ mod tests {
             ("credits", |w| *w.credits_mut(PlayerId(0)) = 1),
             ("path queue", |w| w.path_queue.push_back(UnitId(1))),
             ("search", |w| {
-                assert!(w.pathfinder.begin((0, 0), (0, 1), &mut 1));
+                assert!(w.pathfinder.begin((0, 0), (0, 1), &mut 1).unwrap());
             }),
             ("search nodes", |w| {
-                assert!(w.pathfinder.begin((0, 0), (0, 1), &mut 1));
+                assert!(w.pathfinder.begin((0, 0), (0, 1), &mut 1).unwrap());
                 w.pathfinder.advance(&mut 1);
             }),
             ("path nodes", |w| w.path_nodes += 1),

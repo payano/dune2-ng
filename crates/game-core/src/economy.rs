@@ -65,6 +65,7 @@ use core::cmp::Reverse;
 use crate::building::{Building, BuildingId, Footprint};
 use crate::combat::in_range;
 use crate::fx::{Fx, FxVec};
+use crate::grid;
 use crate::map::Map;
 use crate::path::{DIAGONAL_COST, NEIGHBOURS, Pathfinder, STRAIGHT_COST, tile_weight};
 use crate::rules::{PlayerId, Rules};
@@ -261,14 +262,14 @@ pub(crate) fn nearest_dock(
     if !reachable {
         return None;
     }
-    let limit = usize::try_from(map.width() * map.height()).unwrap_or(usize::MAX);
+    let limit = grid::len(map.width(), map.height());
     let goal = |x, y| dock_of(x, y).map(|_| true);
     let route = match avoid {
         [] => None,
         _ => flood(map, from, limit, away_from(avoid, from), goal),
     }
     .or_else(|| flood(map, from, limit, |_, _| true, goal))?;
-    let &(x, y) = route.last().expect("routes are never empty");
+    let &(x, y) = route.last()?;
     dock_of(x, y).map(|id| (id, route))
 }
 
@@ -292,18 +293,15 @@ fn flood(
     step_ok: impl Fn((i32, i32), (i32, i32)) -> bool,
     mut goal: impl FnMut(i32, i32) -> Option<bool>,
 ) -> Option<Vec<(i32, i32)>> {
-    let width = map.width();
-    let index = |x: i32, y: i32| usize::try_from(y * width + x).expect("on the map");
+    let (width, height) = (map.width(), map.height());
     if !map.is_passable(from.0, from.1) {
         return None;
     }
+    let start = grid::index(width, height, from.0, from.1)?;
     let mut cost = vec![u32::MAX; map.terrain_layer().len()];
     // The tile each was reached from, by index; final once a tile is settled.
     let mut came_from = vec![usize::MAX; cost.len()];
-    let tile_of = |i: usize| {
-        let i = i32::try_from(i).expect("maps are at most 1024² tiles");
-        (i % width, i / width)
-    };
+    let tile_of = |i: usize| grid::tile_at(width, i);
     let route_to = |came_from: &[usize], mut i: usize| {
         let mut route = vec![tile_of(i)];
         while came_from[i] != usize::MAX {
@@ -314,8 +312,8 @@ fn flood(
         route
     };
     let mut open = BinaryHeap::new();
-    cost[index(from.0, from.1)] = 0;
-    open.push(Reverse((0_u32, index(from.0, from.1))));
+    cost[start] = 0;
+    open.push(Reverse((0_u32, start)));
     let mut fallback = None;
     let mut settled = 0;
     while let Some(Reverse((c, i))) = open.pop() {
@@ -336,6 +334,10 @@ fn flood(
         let weight = tile_weight(map, x, y);
         for (dx, dy) in NEIGHBOURS {
             let (nx, ny) = (x + dx, y + dy);
+            // Passable tiles are on the map, so they have an index.
+            let Some(n) = grid::index(width, height, nx, ny) else {
+                continue;
+            };
             if !map.is_passable(nx, ny) || !step_ok((x, y), (nx, ny)) {
                 continue;
             }
@@ -348,7 +350,6 @@ fn flood(
                 STRAIGHT_COST
             };
             let next = c + base * (weight + tile_weight(map, nx, ny));
-            let n = index(nx, ny);
             if next < cost[n] {
                 cost[n] = next;
                 came_from[n] = i;

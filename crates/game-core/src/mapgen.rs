@@ -239,7 +239,8 @@ fn mountain_score(rim: u8, elevation: u32, ridge: u32) -> u32 {
 fn ore_amount(above: u32) -> u16 {
     let span = u32::from(ORE_CORE_AMOUNT - ORE_RIM_AMOUNT);
     let amount = u32::from(ORE_RIM_AMOUNT) + span * above.min(ORE_RAMP) / ORE_RAMP;
-    u16::try_from(amount).expect("the ramp ends at ORE_CORE_AMOUNT, a u16")
+    // At most ORE_CORE_AMOUNT, since `above` is capped at ORE_RAMP.
+    u16::try_from(amount).unwrap_or(ORE_CORE_AMOUNT)
 }
 
 /// Which tiles are among the `count` eligible tiles with the highest `scores` (see [`cutoff`]).
@@ -262,7 +263,11 @@ fn select_top(
 /// on the order the selection visits them, so it is deterministic.
 ///
 /// # Panics
-/// If fewer than `count` tiles are eligible.
+/// If fewer than `count` tiles are eligible: callers size `count` to the eligible tiles.
+#[expect(
+    clippy::panic,
+    reason = "callers size `count` to the eligible tiles, so this only stops a generator bug"
+)]
 fn cutoff(
     scores: &[u32],
     eligible: impl Fn(usize) -> bool,
@@ -357,7 +362,7 @@ impl Grid {
 
     /// Every tile's coordinates in row-major order, matching the map's layer layout.
     fn coords(self) -> impl Iterator<Item = (i32, i32)> {
-        let [width, height] = [self.width, self.height].map(|side| side.cast_signed());
+        let [width, height] = [self.width, self.height].map(u32::cast_signed);
         (0..height).flat_map(move |y| (0..width).map(move |x| (x, y)))
     }
 

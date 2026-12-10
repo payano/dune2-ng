@@ -63,6 +63,15 @@ world.checksum()       // u64 over all state, for desync detection and tests
 - The client turns mouse and keyboard input into `Command`s and never touches the world directly.
 - AI players produce `Command`s through the same path as humans.
 - Mission triggers run inside `step`, so they stay deterministic.
+- Inside `step`, a lookup that finds nothing does nothing rather than panic, since a panic ends every peer's
+  game: a rules entry that is missing, a unit gone from a command, a path search that cannot start
+  (`SearchError`; the unit stops). The `expect`s and `panic!`s left in `game-core` guard invariants that only
+  a caller bug breaks (a tile off the map in `Map`/`Relief` setters through `grid::off_grid`, invalid rules in
+  `World::new`, a unit kind not in validated rules, a generator invariant in `mapgen`): each is documented
+  under `# Panics` and carries an `#[expect(clippy::expect_used | clippy::panic, reason = ..)]` that states
+  the invariant. Tests may unwrap (`clippy.toml`: `allow-*-in-tests`).
+- `grid.rs`: row-major tile indexing (`index`, `tile_at`, `len`) shared by the per-tile layers (map, relief,
+  vision, economy's flood, mapgen), cast-free for in-bounds tiles.
 
 ## Client (`crates/game-client`) on Bevy (target)
 Bevy's ECS is a **client-side view** of the simulation. It never holds game state:

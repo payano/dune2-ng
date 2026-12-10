@@ -419,6 +419,10 @@ impl Site {
 
     /// This site's place in the generator's preference order: a seeded hash, distinct for
     /// distinct sites.
+    #[expect(
+        clippy::expect_used,
+        reason = "sites are only made with a ramp direction from DIRECTIONS"
+    )]
     fn rank(&self, seed: u64) -> u64 {
         let dir = DIRECTIONS
             .iter()
@@ -454,6 +458,10 @@ impl Site {
 
     /// Writes the ramp's corners if that keeps every walkable region in one piece; otherwise
     /// leaves the map as it was. Returns whether the ramp was built.
+    #[expect(
+        clippy::expect_used,
+        reason = "sites are only made where the whole ramp and its lanes lie on the map"
+    )]
     fn try_build(&self, map: &mut Map) -> bool {
         // Rows 0..RAMP_LENGTH, lanes -1..=RAMP_WIDTH hold every tile touching a changed corner.
         let changed: Vec<(i32, i32)> = self

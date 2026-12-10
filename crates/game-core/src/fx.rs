@@ -61,6 +61,14 @@ impl Fx {
         self.0
     }
 
+    /// A 64-bit raw value as an [`Fx`], under the crate's overflow policy: checked in debug
+    /// builds, wrapping like `i32` in release.
+    #[must_use]
+    #[inline]
+    pub(crate) const fn from_raw_wide(raw: i64) -> Fx {
+        Fx(narrow(raw))
+    }
+
     /// Converts an integer. Exact for `n` in [`Fx::INT_MIN`]`..=`[`Fx::INT_MAX`]; anything else
     /// is an overflow (see the module docs).
     #[must_use]

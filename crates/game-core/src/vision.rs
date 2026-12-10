@@ -45,6 +45,7 @@ use alloc::vec::Vec;
 
 use crate::building::{BuildingId, Footprint};
 use crate::combat::Target;
+use crate::grid;
 use crate::map::Map;
 use crate::rules::{BuildingKind, PlayerId, Rules};
 use crate::world::World;
@@ -97,11 +98,10 @@ pub struct Vision {
 
 impl Vision {
     fn new(width: i32, height: i32) -> Vision {
-        let len = usize::try_from(width * height).expect("map size is positive");
         Vision {
             width,
             height,
-            tiles: vec![Sight::Unexplored; len],
+            tiles: vec![Sight::Unexplored; grid::len(width, height)],
             remembered: Vec::new(),
         }
     }
@@ -138,8 +138,7 @@ impl Vision {
     }
 
     fn index(&self, x: i32, y: i32) -> Option<usize> {
-        let inside = (0..self.width).contains(&x) && (0..self.height).contains(&y);
-        inside.then(|| usize::try_from(y * self.width + x).expect("inside the map"))
+        grid::index(self.width, self.height, x, y)
     }
 
     /// Visible tiles become explored.
@@ -171,6 +170,14 @@ struct Shape {
 }
 
 impl Shape {
+    /// # Panics
+    /// If `radius` is outside `0..=Rules::MAX_SIGHT` (rules are validated before a world uses
+    /// them).
+    #[expect(
+        clippy::expect_used,
+        reason = "a radius of at most Rules::MAX_SIGHT (16) keeps offsets inside an i8 and the \
+                  shape far below 2^32 steps"
+    )]
     fn new(radius: i32) -> Shape {
         let mut shape = Shape::default();
         let small = |v: i32| i8::try_from(v).expect("sight radius is at most 16");
@@ -198,6 +205,12 @@ impl Shape {
     }
 }
 
+/// Where the shape for sight `radius` is kept in `Sighting::shapes`. Validated rules keep sight
+/// in `1..=Rules::MAX_SIGHT`; the clamp only keeps an unchecked radius from reaching past the end.
+fn shape_slot(radius: i32) -> usize {
+    radius.clamp(0, Rules::MAX_SIGHT).unsigned_abs() as usize
+}
+
 /// `a / b` rounded to the nearest integer, halves away from zero; `b` positive.
 fn div_round(a: i32, b: i32) -> i32 {
     if a >= 0 {
@@ -222,21 +235,19 @@ pub(crate) struct Sighting {
 impl Sighting {
     pub(crate) fn new(rules: &Rules, map: &Map) -> Sighting {
         let (width, height) = (map.width(), map.height());
-        let mut ground = Vec::new();
-        for y in 0..height {
-            for x in 0..width {
-                let corners = map.tile_corners(x, y).expect("inside the map");
-                ground.push(corners.iter().map(|&c| i32::from(c)).sum());
-            }
-        }
-        let mut shapes = vec![Shape::default(); usize::try_from(Rules::MAX_SIGHT + 1).unwrap_or(0)];
+        let ground = (0..height)
+            .flat_map(|y| (0..width).map(move |x| (x, y)))
+            .filter_map(|(x, y)| map.tile_corners(x, y))
+            .map(|corners| corners.iter().map(|&c| i32::from(c)).sum())
+            .collect();
+        let mut shapes = vec![Shape::default(); shape_slot(Rules::MAX_SIGHT) + 1];
         let radii = rules
             .units
             .iter()
             .map(|u| u.sight)
             .chain(rules.buildings.iter().map(|b| b.sight));
         for r in radii {
-            let i = usize::try_from(r).expect("validated sight");
+            let i = shape_slot(r);
             if shapes[i].rays.is_empty() {
                 shapes[i] = Shape::new(r);
             }
@@ -249,8 +260,9 @@ impl Sighting {
         }
     }
 
+    /// The ground height of tile `(x, y)`; 0 off the map.
     fn ground(&self, x: i32, y: i32) -> i32 {
-        self.ground[usize::try_from(y * self.width + x).expect("inside the map")]
+        grid::index(self.width, self.height, x, y).map_or(0, |i| self.ground[i])
     }
 
     /// Marks what a viewer on tile `(x, y)` with sight `radius` sees.
@@ -259,7 +271,7 @@ impl Sighting {
         if !inside(x, y) {
             return;
         }
-        let shape = &self.shapes[usize::try_from(radius).expect("validated sight")];
+        let shape = &self.shapes[shape_slot(radius)];
         let eye = self.ground(x, y) + EYE;
         for ray in &shape.rays {
             let (tx, ty) = (x + i32::from(ray.dx), y + i32::from(ray.dy));
@@ -352,8 +364,8 @@ impl World {
                 }
             }
         }
-        for (player, vision) in self.visions.iter_mut().enumerate() {
-            let player = PlayerId(u8::try_from(player).expect("player ids are u8"));
+        // One vision per player id, so there are at most 256.
+        for (player, vision) in (0..=u8::MAX).map(PlayerId).zip(&mut self.visions) {
             remember(vision, player, &self.buildings);
         }
     }

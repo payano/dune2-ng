@@ -143,6 +143,10 @@ impl Areas {
     /// tile back to a tile of `area`, each a side neighbour of the next. Breadth-first from all of `area`'s tiles in
     /// row-major order, neighbours in [`Grid::sides`] order, so ties go the same way on every
     /// machine. Empty if mountains and the map edge seal `area` off from every other area.
+    #[expect(
+        clippy::expect_used,
+        reason = "a tile is queued only after its predecessor is recorded"
+    )]
     fn way_out(&self, grid: Grid, mountain: &[bool], area: usize) -> Vec<usize> {
         let mut came_from: Vec<Option<usize>> = vec![None; grid.len()];
         let mut queue: VecDeque<usize> = (0..grid.len())
