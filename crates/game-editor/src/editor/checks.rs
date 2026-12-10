@@ -13,7 +13,7 @@ use game_core::Rules;
 use game_data::MapData;
 
 use super::Editor;
-use super::tools::{self, BrushGizmos};
+use super::tools::draw::{self, BrushGizmos};
 use game_client::models::TeamColour;
 use game_client::sim::Sim;
 use game_setup::PLAYERS;
@@ -25,8 +25,8 @@ pub struct Checks {
     pub found: MapCheck,
     /// The document revision they were made on.
     pub revision: u64,
-    /// The border of the closed areas, as tile sides ([`tools::outline`]).
-    pub closed_edges: Vec<tools::Edge>,
+    /// The border of the closed areas, as tile sides ([`draw::outline`]).
+    pub closed_edges: Vec<draw::Edge>,
     /// Checks running on a later revision.
     running: Option<(u64, Task<MapCheck>)>,
 }
@@ -46,7 +46,7 @@ impl Checks {
 
     fn set(&mut self, revision: u64, found: MapCheck) {
         let closed: BTreeSet<(i32, i32)> = found.closed.iter().flatten().copied().collect();
-        self.closed_edges = tools::outline(&closed);
+        self.closed_edges = draw::outline(&closed);
         self.found = found;
         self.revision = revision;
     }
@@ -103,14 +103,14 @@ fn severity(problem: &Problem, start: Option<usize>) -> Color {
 pub fn draw_checks(editor: Res<Editor>, sim: Res<Sim>, mut gizmos: Gizmos<BrushGizmos>) {
     let world = sim.world();
     let checks = &editor.checks;
-    tools::draw_edges(&mut gizmos, world, &checks.closed_edges, STOPS);
+    draw::draw_edges(&mut gizmos, world, &checks.closed_edges, STOPS);
     let starts = &editor.data().starts;
     for (i, (found, &(x, y))) in checks.found.starts.iter().zip(starts).enumerate() {
         let team = TeamColour::ALL[i % TeamColour::ALL.len()].colour();
         if let Ok(base) = &found.base {
             for building in std::iter::once(base.yard).chain(base.refinery) {
-                let tiles = tools::footprint_tiles(world, building);
-                tools::draw_outline(&mut gizmos, world, &tiles, team);
+                let tiles = draw::footprint_tiles(world, building);
+                draw::draw_outline(&mut gizmos, world, &tiles, team);
             }
         }
         let worst = (found.problems.iter())
@@ -118,7 +118,7 @@ pub fn draw_checks(editor: Res<Editor>, sim: Res<Sim>, mut gizmos: Gizmos<BrushG
             .find(|&c| c == STOPS)
             .or_else(|| found.problems.first().map(|_| WARNS));
         if let Some(color) = worst {
-            let at = tools::on_ground(world, Vec2::new(x as f32 + 0.5, y as f32 + 0.5));
+            let at = draw::on_ground(world, Vec2::new(x as f32 + 0.5, y as f32 + 0.5));
             let flat = Isometry3d::new(at, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2));
             gizmos.circle(flat, 2.6, color).resolution(40);
             gizmos.circle(flat, 2.9, color).resolution(40);
@@ -220,7 +220,7 @@ mod tests {
             let mut ed = app.world_mut().resource_mut::<Editor>();
             ed.brush.tool = Tool::Terrain(game_core::Terrain::Sand);
             ed.doc.begin_stroke();
-            ed.stroke = Some(tools::Stroke::default());
+            ed.stroke = Some(crate::editor::tools::Stroke::default());
             let (x, y) = ed.data().starts[0];
             let tiles = (-12..=12)
                 .flat_map(|dy| (-12..=12).map(move |dx| (x + dx, y + dy)))
