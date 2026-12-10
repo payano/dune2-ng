@@ -13,6 +13,8 @@ pub enum StartSpotError {
     NoYardType,
     /// Its yard would overlap this player's (index into the starts).
     TooClose(usize),
+    /// Its yard would stand on a ramp or slope, which a rock pad cannot make flat.
+    NotFlat,
     /// Its yard does not fit on the map there.
     DoesNotFit(PlaceError),
 }
@@ -24,6 +26,12 @@ impl fmt::Display for StartSpotError {
                 write!(f, "no building type '{START_BUILDING}' in the rules")
             }
             StartSpotError::TooClose(i) => write!(f, "too close to player {}'s start", i + 1),
+            StartSpotError::NotFlat => {
+                write!(
+                    f,
+                    "the {START_BUILDING} needs flat ground, not a ramp or slope"
+                )
+            }
             StartSpotError::DoesNotFit(error) => {
                 write!(f, "the {START_BUILDING} does not fit ({error})")
             }
@@ -35,7 +43,9 @@ impl std::error::Error for StartSpotError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             StartSpotError::DoesNotFit(error) => Some(error),
-            StartSpotError::NoYardType | StartSpotError::TooClose(_) => None,
+            StartSpotError::NoYardType | StartSpotError::TooClose(_) | StartSpotError::NotFlat => {
+                None
+            }
         }
     }
 }

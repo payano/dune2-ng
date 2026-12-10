@@ -1,8 +1,11 @@
-//! The Start tool (M4-10): a click places a start position where a construction yard fits
-//! ([`start_fits`]), up to [`MAX_STARTS`]; a drag that begins on a start moves it, a right
-//! click takes it away (with what is placed for its player).
+//! The Start tool (M4-10): a click places a start position, up to [`MAX_STARTS`], on sand too
+//! (#60): it lays a rock pad under the construction yard where the ground is not bare rock
+//! ([`start_spot`]), then the rock its base needs to build on, as a generated map's cramped
+//! bases get it ([`game_setup::room_to_build`]). A drag that begins on a start moves it (onto
+//! flat rock only, so a drag leaves no trail of rock); a right click takes it away (with what
+//! is placed for its player).
 
-use game_core::{PlayerId, World};
+use game_core::{PlaceError, PlayerId, Terrain, World};
 use game_data::map_file::MAX_STARTS;
 use game_setup::START_BUILDING;
 
@@ -11,8 +14,8 @@ use crate::editor::fit_error::StartSpotError;
 use crate::editor::{Editor, Status};
 
 /// A click of the Start tool at `tile`: the left button picks up the start there for the drag
-/// to move, or else places a new one if a yard fits ([`start_fits`]); the right button takes
-/// away the start there.
+/// to move, or else places a new one with its rock pad ([`start_spot`]) and room to build;
+/// the right button takes away the start there.
 pub(super) fn click_start(editor: &mut Editor, tile: (i32, i32), right: bool) {
     let mut starts = editor.data().starts.clone();
     let under = start_under(&starts, tile);
@@ -34,15 +37,115 @@ pub(super) fn click_start(editor: &mut Editor, tile: (i32, i32), right: bool) {
         return;
     }
     // Among the yards and placed buildings too, as the ghost shows it.
-    let fits = start_fits(&editor.world(), &starts, None, tile);
-    match fits {
-        Ok(()) => {
-            starts.push(tile);
-            editor.stroke.as_mut().expect("a stroke is open").start = Some(starts.len() - 1);
-            editor.doc.apply(Op::Starts(starts));
+    let spot = match start_spot(&editor.world(), &starts, tile) {
+        Ok(spot) => spot,
+        Err(why) => {
+            editor.status = Status::error(format!("no start here: {why}"));
+            return;
         }
-        Err(why) => editor.status = Status::error(format!("no start here: {why}")),
+    };
+    // The pad, the start and the rock for its base are one undo step: the click's stroke.
+    let laid_pad = !spot.pad.is_empty();
+    if laid_pad {
+        editor.doc.apply(Op::Terrain {
+            tiles: spot.pad,
+            terrain: Terrain::Rock,
+        });
     }
+    starts.push(spot.at);
+    let player = starts.len();
+    editor.stroke.as_mut().expect("a stroke is open").start = Some(player - 1);
+    editor.doc.apply(Op::Starts(starts));
+    let room = game_setup::room_to_build(editor.data(), player - 1, editor.seed(), &editor.rules);
+    let laid_room = !room.is_empty();
+    if laid_room {
+        editor.doc.apply(Op::Terrain {
+            tiles: room,
+            terrain: Terrain::Rock,
+        });
+    }
+    editor.status = Status::ok(match (laid_pad, laid_room) {
+        (false, false) => format!("player {player}'s start"),
+        (true, false) => format!("player {player}'s start, on a rock pad laid for its yard"),
+        (_, true) => format!("player {player}'s start, with rock laid for its base to build on"),
+    });
+}
+
+/// Where a click of the Start tool puts a new start, and the ground it lays for its yard.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StartSpot {
+    /// The start: the tile clicked, moved in from the map's edge as far as its yard needs.
+    pub at: (i32, i32),
+    /// The yard's tiles that are not bare rock (sand, dunes, mountain, or ore on them): the
+    /// click paints them rock, which clears their ore.
+    pub pad: Vec<(i32, i32)>,
+}
+
+/// Where a new start clicked at `tile` goes on `world`'s map among `starts`: its yard is moved
+/// in from the map's edge, and the yard's tiles that are not bare rock make the rock pad laid
+/// under it. Refused only for what a pad cannot fix: another start's yard, a ramp or slope, a
+/// building or units in the way.
+///
+/// # Errors
+/// Why no start can go there, for the status line.
+pub fn start_spot(
+    world: &World,
+    starts: &[(i32, i32)],
+    tile: (i32, i32),
+) -> Result<StartSpot, StartSpotError> {
+    let Some((_, (w, h))) = yard_at(world, tile) else {
+        return Err(StartSpotError::NoYardType);
+    };
+    let map = world.map();
+    if w > map.width() || h > map.height() {
+        return Err(StartSpotError::DoesNotFit(PlaceError::OutOfBounds));
+    }
+    // The yard reaches w / 2 tiles west of its start and the rest of its width east.
+    let at = (
+        tile.0.clamp(w / 2, map.width() - (w - w / 2)),
+        tile.1.clamp(h / 2, map.height() - (h - h / 2)),
+    );
+    let ground = match start_fits(world, starts, None, at) {
+        Ok(()) => {
+            return Ok(StartSpot {
+                at,
+                pad: Vec::new(),
+            });
+        }
+        Err(StartSpotError::DoesNotFit(PlaceError::NotBuildable | PlaceError::Ore)) => {
+            yard_tiles(world, at)
+        }
+        Err(why) => return Err(why),
+    };
+    // Terrain and ore came first in the game's check: what it did not get to, checked here.
+    for &(x, y) in &ground {
+        if map.slope(x, y) != Some(0) {
+            return Err(StartSpotError::NotFlat);
+        }
+        if map.is_blocked(x, y) {
+            return Err(StartSpotError::DoesNotFit(PlaceError::Building));
+        }
+    }
+    if world.units().iter().any(|u| ground.contains(&u.pos.tile())) {
+        return Err(StartSpotError::DoesNotFit(PlaceError::Unit));
+    }
+    let pad = ground
+        .into_iter()
+        .filter(|&(x, y)| {
+            map.get(x, y)
+                .is_some_and(|t| t.terrain != Terrain::Rock || t.ore > 0)
+        })
+        .collect();
+    Ok(StartSpot { at, pad })
+}
+
+/// The tiles of the yard centred on `at`, row by row; none if the rules have no yard.
+fn yard_tiles(world: &World, at: (i32, i32)) -> Vec<(i32, i32)> {
+    yard_at(world, at).map_or_else(Vec::new, |((x0, y0), (w, h))| {
+        (y0..y0 + h)
+            .flat_map(|y| (x0..x0 + w).map(move |x| (x, y)))
+            .collect()
+    })
 }
 
 /// Moves start `i` to `tile` if a yard fits there ([`start_fits`]); otherwise it stays.
@@ -105,7 +208,7 @@ pub fn start_fits(
     let kind = world.rules().building_kind(START_BUILDING).expect("a yard");
     match world.can_place(PlayerId(0), kind, origin) {
         // A first building has no base to be near.
-        Ok(()) | Err(game_core::PlaceError::TooFar) => Ok(()),
+        Ok(()) | Err(PlaceError::TooFar) => Ok(()),
         Err(error) => Err(StartSpotError::DoesNotFit(error)),
     }
 }
@@ -113,9 +216,14 @@ pub fn start_fits(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::editor::Editor;
+    use crate::editor::edit::Op;
+    use crate::editor::edit::tests::{block, ramp_east};
     use crate::editor::tests::editor;
     use crate::editor::tools::tests::{held, pressed, released, right};
     use crate::editor::tools::{Tool, stroke};
+    use game_core::{Map, Relief};
+    use game_data::map_file::MapData;
 
     #[test]
     fn the_start_tool_places_moves_and_removes_starts() {
@@ -128,10 +236,7 @@ mod tests {
         stroke(&mut ed, right(pressed((30, 10))));
         stroke(&mut ed, released());
         assert!(ed.status.text.contains("no start here"), "{:?}", ed.status);
-        // A click on sand, where no yard fits, and one beside a start.
-        stroke(&mut ed, pressed((40, 5)));
-        stroke(&mut ed, released());
-        assert!(ed.status.text.contains("does not fit"), "{:?}", ed.status);
+        // A click beside a start.
         stroke(&mut ed, pressed((18, 16)));
         stroke(&mut ed, released());
         assert!(
@@ -178,6 +283,114 @@ mod tests {
         stroke(&mut ed, released());
         assert!(ed.status.text.contains("at most 4"), "{:?}", ed.status);
         assert_eq!(ed.data().starts.len(), 4);
+    }
+
+    /// The editor on a blank 64×64 sand map, with the Start tool.
+    fn blank() -> Editor {
+        let mut ed = editor();
+        let map = MapData::new(Map::new(64, 64), Relief::flat(64, 64), Vec::new());
+        ed.doc.apply(Op::Replace(Box::new(map)));
+        ed.brush.tool = Tool::Start;
+        ed
+    }
+
+    fn click(ed: &mut Editor, at: (i32, i32)) {
+        stroke(ed, pressed(at));
+        stroke(ed, released());
+    }
+
+    fn terrain(ed: &Editor, at: (i32, i32)) -> Terrain {
+        ed.data().map.get(at.0, at.1).expect("on the map").terrain
+    }
+
+    #[test]
+    fn a_click_on_sand_lays_rock_for_the_start_and_its_base() {
+        let mut ed = blank();
+        let undos = ed.doc.undo_count();
+        click(&mut ed, (10, 20));
+        assert_eq!(ed.data().starts, [(10, 20)], "{:?}", ed.status);
+        assert!(ed.status.text.contains("rock laid"), "{:?}", ed.status);
+        // Rock under the yard and around it to build on; the far side of the map stays sand.
+        for (x, y) in (8..=12).flat_map(|x| (18..=22).map(move |y| (x, y))) {
+            assert_eq!(terrain(&ed, (x, y)), Terrain::Rock, "({x}, {y})");
+        }
+        assert_eq!(terrain(&ed, (40, 40)), Terrain::Sand);
+        // Pad, start and room are one undo step.
+        assert_eq!(ed.doc.undo_count(), undos + 1);
+        ed.doc.undo();
+        assert!(ed.data().starts.is_empty());
+        assert_eq!(terrain(&ed, (10, 20)), Terrain::Sand);
+        assert_eq!(terrain(&ed, (12, 20)), Terrain::Sand);
+    }
+
+    #[test]
+    fn two_starts_clicked_on_sand_beside_ore_make_a_map_that_plays() {
+        let mut ed = blank();
+        for field in [(14, 30), (49, 33)] {
+            let tiles = (-3..=3)
+                .flat_map(|dx| (-3..=3).map(move |dy| (field.0 + dx, field.1 + dy)))
+                .collect();
+            ed.doc.apply(Op::Ore { tiles, amount: 600 });
+        }
+        click(&mut ed, (14, 46));
+        click(&mut ed, (49, 17));
+        assert_eq!(ed.data().starts, [(14, 46), (49, 17)], "{:?}", ed.status);
+        let found = game_setup::check::check(ed.data(), ed.seed(), &ed.rules);
+        assert!(found.clean(), "{found:#?}");
+    }
+
+    #[test]
+    fn a_click_by_the_edge_moves_the_start_in_and_the_pad_clears_ore() {
+        let mut ed = blank();
+        ed.doc.apply(Op::Ore {
+            tiles: vec![(62, 62)],
+            amount: 100,
+        });
+        click(&mut ed, (0, 0));
+        click(&mut ed, (63, 63));
+        assert_eq!(ed.data().starts, [(1, 1), (62, 62)], "{:?}", ed.status);
+        let ore = ed.data().map.get(62, 62).expect("on the map").ore;
+        assert_eq!(ore, 0);
+        assert_eq!(terrain(&ed, (63, 63)), Terrain::Rock);
+    }
+
+    #[test]
+    fn a_pad_does_not_go_over_a_slope_or_a_building() {
+        let ed = editor();
+        let world = ed.world();
+        let starts = &ed.data().starts;
+        // Bare rock needs no pad; sand does.
+        let spot = start_spot(&world, starts, (21, 16)).expect("fits");
+        assert!(spot.pad.is_empty());
+        assert_eq!(
+            start_spot(&world, starts, (40, 5)).expect("fits").pad.len(),
+            9
+        );
+        // Another start's yard is in the way.
+        assert_eq!(
+            start_spot(&world, starts, (17, 16)),
+            Err(StartSpotError::TooClose(0))
+        );
+        // A ramp is a slope, which a pad cannot level.
+        let mut ramp = blank();
+        ramp.doc.apply(Op::Levels(block((20, 30), (2, 12), 1)));
+        ramp.doc.apply(Op::Ramps(vec![ramp_east()]));
+        let top = ramp_east().top;
+        let world = ramp.world();
+        assert_ne!(world.map().slope(top.0 + 1, top.1), Some(0));
+        assert_eq!(
+            start_spot(&world, &[], (top.0 + 1, top.1)),
+            Err(StartSpotError::NotFlat)
+        );
+        // A building half on sand: the pad would go under it. (The starts are left out, so
+        // only the yard standing at (10, 20) is in the way.)
+        let mut ed = blank();
+        click(&mut ed, (10, 20));
+        let world = ed.world();
+        assert_eq!(
+            start_spot(&world, &[], (12, 20)),
+            Err(StartSpotError::DoesNotFit(PlaceError::Building))
+        );
     }
 
     #[test]

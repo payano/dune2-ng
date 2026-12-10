@@ -1,14 +1,14 @@
 //! Siting the bases on a generated map: each player's yard and refinery where its own ore is a
-//! short drive away and there is room to grow, rock grown around bases that lack it, and the
-//! starting units around them. Also the ore and room measures the editor's checks use.
+//! short drive away and there is room to grow, and the starting units around them (rock grown
+//! around bases that lack room is `paving`). Also the ore and room measures the editor's checks
+//! use.
 
 use std::cmp::Reverse;
 
 use game_core::mapgen::ore;
 use game_core::path::{self, Pathfinder};
 use game_core::{
-    Ai, AiConfig, BuildingId, BuildingKind, FxVec, Item, Map, PlaceError, PlayerId, Terrain,
-    UnitKind, World,
+    Ai, AiConfig, BuildingId, BuildingKind, FxVec, Item, Map, PlaceError, PlayerId, UnitKind, World,
 };
 
 use crate::{GROUP, Note, PLAYERS, START_BUILDING, START_CREDITS, START_REFINERY};
@@ -26,83 +26,6 @@ pub(crate) fn world_map_bare(world: &World) -> Map {
         }
     }
     map
-}
-
-/// How far around a cramped yard's centre [`pave_cramped_bases`] turns sand into rock at most,
-/// in tiles: as far as [`Ai::find_site`] looks for sites.
-const PAVE_RADIUS: i32 = game_core::ai::SITE_RADIUS;
-
-/// How near ore [`pave_cramped_bases`] leaves sand alone, in tiles (as the generator keeps rock
-/// clear of ore), so ore fields keep their sandy rim and buildings stay off the harvesters' way.
-const PAVE_ORE_GAP: i32 = 2;
-
-/// `map` (the one `world` was set up on, before any building) with rock grown around every
-/// yard of `world` that lacks room for a proper base ([`room`] under [`full_room`]): flat sand
-/// and dunes without ore within [`PAVE_ORE_GAP`] tiles become rock in a circle about the yard's
-/// centre, widened a tile at a time up to [`PAVE_RADIUS`] until the base has room. `None` if
-/// every base already has room. Each paved base goes to `notes`.
-pub(crate) fn pave_cramped_bases(
-    world: &World,
-    mut map: Map,
-    seed: u64,
-    notes: &mut Vec<Note>,
-) -> Option<Map> {
-    let yard_kind = world.rules().building_kind(START_BUILDING)?;
-    let full = full_room(world, yard_kind);
-    // The bases alone on `map`: the starting units stand around the yards and leave later.
-    let bases = |map: &Map| {
-        let mut bare = World::new(world.rules().clone(), map.clone(), seed);
-        for b in world.buildings() {
-            // Placed before on this ground, and rock stays rock.
-            let _ = bare.spawn_building(b.owner, b.kind, b.origin);
-        }
-        bare
-    };
-    let mut paved = false;
-    for yard in world.buildings().iter().filter(|b| b.kind == yard_kind) {
-        let home = (
-            yard.origin.0 + yard.size.0 / 2,
-            yard.origin.1 + yard.size.1 / 2,
-        );
-        if room(&bases(&map), yard.owner, yard_kind, home) >= full {
-            continue;
-        }
-        for radius in 1..=PAVE_RADIUS {
-            pave(&mut map, home, radius);
-            if room(&bases(&map), yard.owner, yard_kind, home) >= full {
-                break;
-            }
-        }
-        notes.push(Note::Paved {
-            player: yard.owner,
-            at: home,
-        });
-        paved = true;
-    }
-    paved.then_some(map)
-}
-
-/// Turns the flat sand and dunes of `map` within `radius` tiles of `centre`, and without ore
-/// within [`PAVE_ORE_GAP`] tiles, into rock.
-fn pave(map: &mut Map, centre: (i32, i32), radius: i32) {
-    for y in centre.1 - radius..=centre.1 + radius {
-        for x in centre.0 - radius..=centre.0 + radius {
-            let sandy = map
-                .get(x, y)
-                .is_some_and(|t| matches!(t.terrain, Terrain::Sand | Terrain::Dunes));
-            let near_ore = (-PAVE_ORE_GAP..=PAVE_ORE_GAP).any(|dy| {
-                (-PAVE_ORE_GAP..=PAVE_ORE_GAP)
-                    .any(|dx| map.get(x + dx, y + dy).is_some_and(|t| t.ore > 0))
-            });
-            if distance_sq((x, y), centre) <= radius * radius
-                && sandy
-                && map.slope(x, y) == Some(0)
-                && !near_ore
-            {
-                map.set_terrain(x, y, Terrain::Rock);
-            }
-        }
-    }
 }
 
 /// Gives every player a base on its own side of the map centre ([`place_base`]): a

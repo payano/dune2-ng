@@ -321,7 +321,9 @@ without a yard site) and the program logs them.
   is an error naming the player and start. `start_map` is what `--save-map` writes: the map a seed sets up on
   (paved, without buildings) with each yard's centre as the start, so the same bases come back when it is played.
 - `siting.rs`: the generated-map base search above (`set_up_players`, `place_base` with its `Rank`,
-  `pave_cramped_bases`, `room`, the ore measures).
+  `room`, the ore measures).
+- `paving.rs`: rock grown around a cramped yard, `pave_cramped_bases` for a generated map and `room_to_build`
+  for the editor's Start tool (one start of a map file, room measured as the checks measure it).
 - `bases.rs`: `build_start_bases`, the bases on a map file's starts (`start_on_map`, `editor_world`, the checks).
 - `pieces.rs`: `check_placed_unit` / `check_placed_building` (whether a piece a map places can be) and placing it.
 - `blank.rs`: `new_map`, a blank playable map (the editor's New, and tests).
@@ -361,8 +363,11 @@ and `View`. `cargo build --release` builds both into `target/release`.
   removes the ramp under the cursor). Heights are edited as `Op::Levels` and `Op::Ramps` on the document's
   `Relief`; after every change the document derives the corners the change can reach
   (`Relief::write_corners_at`), and a level edit that breaks a ramp takes the ramp away in the same undo step.
-  M4-10 adds Start (key 9: a click places a start where the yard fits, `start_fits`, up to 4; a drag that
-  begins on a start moves it, one undo step; a right click removes it). `checks.rs`: the live checks, run
+  M4-10 adds Start (key 9: a click places a start, up to 4, on sand too (#60): `start_spot` moves it in from
+  the map's edge and lays a rock pad under the yard, refusing only a ramp or slope, a building, units or
+  another start's yard; then `game_setup::room_to_build` lays the rock its base needs, so the checks pass; all
+  one undo step. A drag that begins on a start moves it, onto flat rock only (`start_fits`), one undo step; a
+  right click removes it). `checks.rs`: the live checks, run
   again on a background task (`AsyncComputeTaskPool`) once the map has changed and no stroke is open (a
   512-tile map takes ~0.3 s), listed under Checks in the panel per start, and drawn on the map: closed areas
   outlined red, each start's yard and refinery where a game builds them, a ring around a start with a problem
