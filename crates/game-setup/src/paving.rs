@@ -8,6 +8,7 @@ use game_data::MapData;
 use crate::bases::{BaseProblem, build_start_bases};
 use crate::siting::{distance_sq, full_room, room};
 use crate::{Note, START_BUILDING, START_REFINERY};
+use game_data::StartBases;
 
 /// How far around a cramped yard's centre [`pave_until`] turns sand into rock at most, in tiles:
 /// as far as `Ai::find_site` looks for sites.
@@ -52,9 +53,10 @@ pub(crate) fn pave_cramped_bases(
 /// into its starts) has room to build, as a generated map's cramped bases get it: flat sand
 /// and dunes without ore within a couple of tiles, in a circle about the start as small as
 /// gives the room. Room is measured as the editor's checks measure it
-/// ([`check`](crate::check::check)), on the bases a game builds, refineries and placed
-/// buildings included. Empty if the base has room already or `start` has no yard; `seed` is
-/// the one the map is played with.
+/// ([`check`](crate::check::check)), on the standard base this start gets (yard and refinery)
+/// among the placed buildings (on a map of standard bases, among every start's standard base).
+/// Empty if the base has room already or its yard does not fit; `seed` is the one the map is
+/// played with.
 pub fn room_to_build(data: &MapData, start: usize, seed: u64, rules: &Rules) -> Vec<(i32, i32)> {
     let Some(&home) = data.starts.get(start) else {
         return Vec::new();
@@ -66,14 +68,26 @@ pub fn room_to_build(data: &MapData, start: usize, seed: u64, rules: &Rules) -> 
         return Vec::new();
     };
     let refinery = rules.building_kind(START_REFINERY);
+    // On placed bases only this start's standard base is built; the others stand as placed.
+    let based: Vec<usize> = match data.bases {
+        StartBases::Placed => vec![start],
+        StartBases::Standard => (0..data.starts.len()).collect(),
+    };
     let has_room = |map: &Map| {
         let mut world = World::new(rules.clone(), map.clone(), seed);
-        let setup = build_start_bases(&mut world, &data.starts, &data.buildings, yard, refinery);
-        match setup.bases.get(start) {
+        let setup = build_start_bases(
+            &mut world,
+            &data.starts,
+            &based,
+            &data.buildings,
+            yard,
+            refinery,
+        );
+        match setup.problems.iter().find(|(i, _)| *i == start) {
             // A yard that does not fit is not this function's to mend: nothing to grow around.
-            None | Some(Err(BaseProblem::Yard(_))) => true,
-            Some(Err(BaseProblem::Refinery)) => false,
-            Some(Ok(_)) => room(&world, PlayerId(player), yard, home) >= full_room(&world, yard),
+            Some((_, BaseProblem::Yard(_))) => true,
+            Some((_, BaseProblem::Refinery)) => false,
+            None => room(&world, PlayerId(player), yard, home) >= full_room(&world, yard),
         }
     };
     let mut map = data.map.clone();

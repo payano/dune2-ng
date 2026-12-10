@@ -6,7 +6,7 @@ use serde::Deserialize;
 
 use super::read::{check_size, for_each_char};
 use super::write::{level_rows, ramp_entries};
-use super::{MAP_FORMAT_VERSION, MapError, MapFile, OreRun};
+use super::{MAP_FORMAT_VERSION, MapError, MapFile, OreRun, StartBases};
 
 /// A version 1 map file: corner heights instead of levels and ramps.
 #[derive(Deserialize)]
@@ -60,6 +60,7 @@ impl MapFileV1 {
             width,
             height,
             starts: self.starts,
+            bases: StartBases::Standard,
             terrain: self.terrain,
             levels: level_rows(&relief),
             ramps: ramp_entries(&relief),
@@ -80,7 +81,7 @@ mod tests {
     fn a_version_1_file_loads_as_levels_and_ramps() {
         let v1 = map_from_str(SMALL_V1).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(v1, map_from_str(SMALL_V2).unwrap());
-        assert!(v1.to_text().unwrap().contains("version: 3,"));
+        assert!(v1.to_text().unwrap().contains("version: 4,"));
     }
 
     #[test]

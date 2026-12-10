@@ -90,6 +90,7 @@ impl MapData {
             width,
             height,
             starts: self.starts.clone(),
+            bases: self.bases,
             terrain,
             levels: level_rows(relief),
             ramps: ramp_entries(relief),
@@ -159,8 +160,12 @@ pub fn file_text(file: &MapFile) -> String {
     version: {version},
     width: {width},
     height: {height},
-    // Per player, player 0 first: the tile its construction yard is centred on.
+    // Per player, player 0 first: the tile its base is around.
     starts: [{starts}],
+    // Placed: the buildings and units below are each player's whole base. Standard: the game
+    // adds a yard centred on each start, a refinery unless one is placed, and the starting
+    // group unless units are placed.
+    bases: {bases:?},
     // One row of tiles per line: s sand, d dunes, r rock, m mountain.
     terrain: [
 {terrain}    ],
@@ -186,6 +191,7 @@ pub fn file_text(file: &MapFile) -> String {
         width = file.width,
         height = file.height,
         starts = starts.join(", "),
+        bases = file.bases,
         terrain = quoted(&file.terrain),
         levels = quoted(&file.levels),
         buildings = placed(&file.buildings),

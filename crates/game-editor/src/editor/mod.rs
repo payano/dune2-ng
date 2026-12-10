@@ -38,7 +38,7 @@ use std::process::Child;
 use bevy::prelude::*;
 use bevy_egui::EguiPrimaryContextPass;
 use game_core::{Rules, World};
-use game_data::MapData;
+use game_data::{MapData, StartBases};
 
 use crate::designer::{EditorView, view_bar};
 use actions::{Actions, keys, perform, watch_game};
@@ -61,7 +61,8 @@ pub struct EditorStart {
     pub fullscreen: bool,
 }
 
-/// The editor's state.
+/// The editor's state. The map it edits always has [`StartBases::Placed`]: maps come in
+/// through [`Editor::new`] and [`Editor::replace_map`], which place standard bases as pieces.
 #[derive(Resource)]
 pub struct Editor {
     doc: Doc,
@@ -132,9 +133,10 @@ impl Editor {
             |p| p.display().to_string(),
         );
         let (w, h) = (start.data.map.width(), start.data.map.height());
-        let checks = checks::Checks::new(&start.data, 0, start.seed, &rules);
+        let data = placed_bases(start.data, start.seed, &rules);
+        let checks = checks::Checks::new(&data, 0, start.seed, &rules);
         Editor {
-            doc: Doc::new(start.data),
+            doc: Doc::new(data),
             rules,
             file,
             source,
@@ -161,6 +163,13 @@ impl Editor {
     /// The map being edited.
     pub fn data(&self) -> &MapData {
         self.doc.data()
+    }
+
+    /// Puts `data` in place of the map being edited (an undo step, or part of the stroke open),
+    /// its standard bases turned into placed pieces ([`placed_bases`]).
+    pub fn replace_map(&mut self, data: MapData) {
+        let data = placed_bases(data, self.seed, &self.rules);
+        self.doc.apply(edit::Op::Replace(Box::new(data)));
     }
 
     /// The seed of the worlds shown and played.
@@ -232,6 +241,17 @@ impl Plugin for EditorPlugin {
     }
 }
 
+/// `data` with its bases as placed pieces: a map of [`StartBases::Standard`] gets every start's
+/// standard base placed ([`game_setup::standard_bases`]) with `seed`, as a game would set it
+/// up, so its yards, refineries and starting groups can be edited like any piece and the map
+/// saved plays as before.
+fn placed_bases(data: MapData, seed: u64, rules: &Rules) -> MapData {
+    match data.bases {
+        StartBases::Placed => data,
+        StartBases::Standard => game_setup::standard_bases(&data, &[], seed, rules),
+    }
+}
+
 /// Whether the map editor shows (not the designer); always, in an app without views.
 fn map_view(view: Option<Res<EditorView>>) -> bool {
     view.is_none_or(|v| *v == EditorView::Map)
@@ -243,7 +263,6 @@ pub(crate) mod tests {
 
     use super::*;
     use actions::{Action, run};
-    use edit::Op;
 
     /// An editor on a new 64 × 64 map, seed 3, with the shipped rules.
     pub(crate) fn editor() -> Editor {
@@ -277,7 +296,7 @@ pub(crate) mod tests {
             Relief::flat(64, 64),
             Vec::new(),
         );
-        ed.doc.apply(Op::Replace(Box::new(blank)));
+        ed.replace_map(blank);
         let click = |ed: &mut Editor, tool: Tool, at: (i32, i32)| {
             ed.brush.tool = tool;
             let press = Press {
@@ -341,13 +360,21 @@ pub(crate) mod tests {
             stroke(ed, Press::default());
             assert!(!ed.status.error, "{at:?}: {:?}", ed.status);
         };
+        // Player 0's standard base down to its yard: its own refinery and units instead.
+        let mut buildings = ed.data().buildings.clone();
+        buildings.retain(|b| b.player != 0 || b.kind == game_setup::START_BUILDING);
+        let mut units = ed.data().units.clone();
+        units.retain(|u| u.player != 0);
+        ed.doc.apply(edit::Op::Buildings(buildings));
+        ed.doc.apply(edit::Op::Units(units));
         place(&mut ed, 0, building("power_plant"), (21, 13));
         place(&mut ed, 0, building("refinery"), (16, 21));
         place(&mut ed, 0, building("gun_turret"), (11, 19));
         place(&mut ed, 0, unit("tank"), (22, 17));
         place(&mut ed, 0, unit("tank"), (23, 17));
         place(&mut ed, 1, building("gun_turret"), (43, 43));
-        assert_eq!(ed.data().buildings.len(), 4);
+        // Two yards, player 1's refinery and the 4 placed.
+        assert_eq!(ed.data().buildings.len(), 7);
 
         let found = game_setup::check::check(ed.data(), ed.seed, &ed.rules);
         assert!(found.plays(), "{found:#?}");
@@ -357,13 +384,15 @@ pub(crate) mod tests {
         assert!(!ed.status.error, "{:?}", ed.status);
         let loaded = game_data::load_map(&path).expect("loads");
         assert_eq!(&loaded, ed.data());
-        assert_eq!(loaded.units[1], Placed::new(0, "tank", (23, 17)));
+        assert_eq!(loaded.bases, StartBases::Placed);
+        let tanks: Vec<&Placed> = loaded.units.iter().filter(|u| u.player == 0).collect();
+        assert_eq!(tanks[1], &Placed::new(0, "tank", (23, 17)));
 
         let world = game_setup::start_on_map(&loaded, ed.seed, &ed.rules)
             .expect("plays")
             .world;
         let owned = |p: u8| world.buildings().iter().filter(|b| b.owner.0 == p).count();
-        // Player 1: yard and its 3 placed; player 2: yard, turret and its own refinery.
+        // Player 1: yard and its 3 placed; player 2: its standard base and a turret.
         assert_eq!((owned(0), owned(1)), (4, 3));
         let units = |p: u8| world.units().iter().filter(|u| u.owner.0 == p).count();
         assert_eq!((units(0), units(1)), (2, game_setup::GROUP.len()));
@@ -372,5 +401,37 @@ pub(crate) mod tests {
         for _ in 0..40 {
             world.step(&[]);
         }
+    }
+
+    #[test]
+    fn an_old_map_opens_with_its_bases_as_pieces_and_plays_the_same() {
+        // #64: a shipped map from before placed bases (version 2) opens with every start's
+        // standard base as pieces; saved, it plays the very game the old file plays.
+        let old = game_data::find_data_dir()
+            .expect("data")
+            .join("../maps/seed_0.ron");
+        let before = game_data::load_map(&old).expect("loads");
+        assert_eq!(before.bases, StartBases::Standard);
+        let mut ed = editor();
+        ed.file = old.display().to_string();
+        run(&mut ed, Action::Open);
+        assert!(!ed.status.error, "{:?}", ed.status);
+        assert!(!ed.doc.is_dirty());
+        let data = ed.data();
+        assert_eq!(data.bases, StartBases::Placed);
+        assert_eq!(data.buildings.len(), 4);
+        assert_eq!(data.units.len(), 2 * game_setup::GROUP.len());
+
+        let path = scratch("opened_old.ron");
+        ed.file = path.display().to_string();
+        run(&mut ed, Action::Save);
+        let saved = game_data::load_map(&path).expect("loads");
+        let play = |data: &MapData| {
+            game_setup::start_on_map(data, ed.seed, &ed.rules)
+                .expect("plays")
+                .world
+                .checksum()
+        };
+        assert_eq!(play(&saved), play(&before));
     }
 }

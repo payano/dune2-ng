@@ -43,5 +43,5 @@ pub use files::{
     UNITS_FILE, UnitDef, UnitsFile, WEAPONS_FILE, WeaponDef, WeaponsFile, parse_ai,
     parse_buildings, parse_units, parse_weapons,
 };
-pub use map_file::{MapData, MapError, load_map, save_map};
+pub use map_file::{MapData, MapError, StartBases, load_map, save_map};
 pub use rules::{load_rules, load_shipped_rules, rules_from_str, to_rules};

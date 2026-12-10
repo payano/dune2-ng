@@ -231,9 +231,9 @@ mod tests {
 
     #[test]
     fn messages_say_what_is_wrong() {
-        let message = error_with("version: 3", "version: 4").to_string();
+        let message = error_with("version: 4", "version: 5").to_string();
         assert!(
-            message.contains("version 4") && message.contains("versions 1 to 3"),
+            message.contains("version 5") && message.contains("versions 1 to 4"),
             "{message}"
         );
         let message = error_with("\"0001\"", "\"000x\"").to_string();

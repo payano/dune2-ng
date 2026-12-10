@@ -35,7 +35,11 @@ fn placed_buildings_and_units_load_and_round_trip() {
     assert!(v2.buildings.is_empty() && v2.units.is_empty());
     assert_eq!(v2.map, data.map);
     assert_eq!(v2.starts, data.starts);
-    assert!(v2.to_text().unwrap().contains("version: 3,"));
+    assert!(v2.to_text().unwrap().contains("version: 4,"));
+    // Its bases are written as they play: standard.
+    assert_eq!(v2.bases, StartBases::Standard);
+    assert!(v2.to_text().unwrap().contains("bases: Standard,"));
+    assert!(text.contains("bases: Placed,"), "{text}");
 }
 
 #[test]

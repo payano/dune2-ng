@@ -7,7 +7,7 @@ use std::process::Child;
 use bevy::prelude::*;
 use game_core::mapgen::MapGenParams;
 
-use super::edit::{self, NEW_MAX_SIDE, NEW_MIN_SIDE, Op};
+use super::edit::{self, NEW_MAX_SIDE, NEW_MIN_SIDE};
 use super::files::{file_label, list_maps, maps_dir, save};
 use super::{Editor, Status, generator, play};
 
@@ -88,7 +88,7 @@ pub(super) fn run(editor: &mut Editor, action: Action) -> Option<AppExit> {
                 w.clamp(NEW_MIN_SIDE, NEW_MAX_SIDE),
                 h.clamp(NEW_MIN_SIDE, NEW_MAX_SIDE),
             );
-            editor.doc.apply(Op::Replace(Box::new(edit::new_map(w, h))));
+            editor.replace_map(edit::new_map(w, h));
             editor.source = "new".to_owned();
             editor.status = Status::ok(format!("new {w}x{h} map"));
         }
@@ -96,7 +96,7 @@ pub(super) fn run(editor: &mut Editor, action: Action) -> Option<AppExit> {
             let path = PathBuf::from(editor.file.trim());
             match game_data::load_map(&path) {
                 Ok(data) => {
-                    editor.doc.apply(Op::Replace(Box::new(data)));
+                    editor.replace_map(data);
                     // The map as in the file: unchanged until edited (undo still goes back).
                     editor.doc.mark_saved();
                     editor.source = file_label(&path);
@@ -176,6 +176,7 @@ pub(super) fn watch_game(mut editor: ResMut<Editor>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::editor::edit::Op;
     use crate::editor::tests::{editor, scratch};
 
     #[test]
