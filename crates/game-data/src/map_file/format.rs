@@ -104,7 +104,7 @@ pub fn parse_map(text: &str) -> Result<MapFile, MapError> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::fixtures::{SMALL, SMALL_V2};
+    use super::super::test_maps::{SMALL, SMALL_V2};
     use super::*;
 
     #[test]

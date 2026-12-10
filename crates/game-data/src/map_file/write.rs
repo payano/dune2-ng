@@ -196,8 +196,8 @@ pub fn file_text(file: &MapFile) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::fixtures::SMALL;
     use super::super::map_from_str;
+    use super::super::test_maps::SMALL;
     use super::*;
 
     #[test]

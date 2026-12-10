@@ -50,6 +50,15 @@ impl std::fmt::Display for BaseProblem {
     }
 }
 
+impl std::error::Error for BaseProblem {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            BaseProblem::Yard(error) => Some(error),
+            BaseProblem::Refinery => None,
+        }
+    }
+}
+
 /// Builds the bases on a map file's `starts`, player `i` on `starts[i]`: every yard (`yard`)
 /// centred on its start first, then the `placed` buildings (of players with a start), then a
 /// refinery (`refinery`, if the rules have one) beside each yard toward its own ore (ore

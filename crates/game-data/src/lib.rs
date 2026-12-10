@@ -1,11 +1,11 @@
 //! Data files: serde types for the RON files in `assets/data`, loading, validation, and the
-//! conversion into the plain rule tables of `game-core` ([`Rules`]).
+//! conversion into the plain rule tables of `game-core` ([`Rules`](game_core::Rules)).
 //!
 //! `game-core` never sees a file or a parser: the client (or a tool, or a test) loads the
-//! files here and builds the [`World`](game_core::World) with the resulting [`Rules`]. All
-//! fixed-point values are converted with integer maths only (see [`decimal`]), so the same
-//! files give bit-identical rules on every machine; the rules' hash is part of the world's
-//! checksum, so peers with different files notice at once.
+//! files here and builds the [`World`](game_core::World) with the resulting
+//! [`Rules`](game_core::Rules). All fixed-point values are converted with integer maths only
+//! (see [`decimal`]), so the same files give bit-identical rules on every machine; the rules'
+//! hash is part of the world's checksum, so peers with different files notice at once.
 //!
 //! # Files
 //! - `units.ron` ([`UnitsFile`]): unit types; speeds in tiles per second; harvesters' hold and
@@ -14,8 +14,8 @@
 //!   how each is produced) and the build distance.
 //! - `weapons.ron` ([`WeaponsFile`]): armour types, weapon types (damage, range, reload,
 //!   projectile speed, damage against each armour type) and how far units chase.
-//! - `ai.ron` ([`AiFile`]): how computer players play ([`AiConfig`]); names building types,
-//!   so it is converted against the rules ([`to_ai`]).
+//! - `ai.ron` ([`AiFile`]): how computer players play ([`AiConfig`](game_core::AiConfig));
+//!   names building types, so it is converted against the rules ([`to_ai`]).
 //!
 //! - Map files in `assets/maps` ([`map_file`]): terrain, heights, ore and start positions.
 //!

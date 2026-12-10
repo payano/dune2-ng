@@ -10,7 +10,7 @@ use crate::{MapError, UNITS_FILE};
 /// Why the data could not be loaded.
 #[derive(Debug)]
 pub enum DataError {
-    /// No data directory was found (see [`find_data_dir`]).
+    /// No data directory was found (see [`find_data_dir`](crate::find_data_dir)).
     NoDataDir,
     /// A file could not be read.
     Io {
@@ -26,7 +26,7 @@ pub enum DataError {
     Value { file: String, message: String },
     /// The tables break a rule of the simulation.
     Rules { error: RulesError },
-    /// A map file is refused (see [`map_file`]).
+    /// A map file is refused (see [`map_file`](crate::map_file)).
     Map { file: String, error: MapError },
 }
 

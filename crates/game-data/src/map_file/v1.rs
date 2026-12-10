@@ -72,8 +72,8 @@ impl MapFileV1 {
 
 #[cfg(test)]
 mod tests {
-    use super::super::fixtures::{SMALL_V1, SMALL_V2, generated};
     use super::super::map_from_str;
+    use super::super::test_maps::{SMALL_V1, SMALL_V2, generated};
     use super::*;
 
     #[test]

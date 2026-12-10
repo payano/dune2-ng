@@ -227,7 +227,7 @@ fn terrain_name(terrain: Terrain) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::super::fixtures::error_with;
+    use super::super::test_maps::error_with;
 
     #[test]
     fn messages_say_what_is_wrong() {

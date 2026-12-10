@@ -201,8 +201,8 @@ pub(super) fn for_each_char(
 
 #[cfg(test)]
 mod tests {
-    use super::super::fixtures::{SMALL_V1, error_with, ramped};
     use super::super::map_from_str;
+    use super::super::test_maps::{SMALL_V1, error_with, ramped};
     use super::*;
 
     #[test]
