@@ -235,7 +235,7 @@ fn the_command_places_valid_buildings_and_ignores_the_rest() {
     world.stock(YARD_ID, PLANT);
     world.stock(second, PLANT);
     world.step(&[place(P0, PLANT, (6, 2)), place(P0, PLANT, (6, 3))]);
-    assert!(world.building(YARD_ID).unwrap().production.queue.is_empty());
+    assert_eq!(world.building(YARD_ID).unwrap().production.queue, []);
     let rules = world.rules().clone();
     let kept = &world.building(second).unwrap().production;
     assert_eq!(kept.ready_building(&rules), Some(PLANT));

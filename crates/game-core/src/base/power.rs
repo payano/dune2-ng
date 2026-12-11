@@ -118,7 +118,7 @@ mod tests {
             assert!(!(w[0] && w[1] && w[2]), "{pattern:?}");
         }
         // Huge ticks do not overflow.
-        assert!(advances_in(power(1, 3), 0, 3) == 1);
+        assert_eq!(advances_in(power(1, 3), 0, 3), 1);
         let late = (u64::MAX - 300..u64::MAX)
             .filter(|&t| p.advances(0, t))
             .count();

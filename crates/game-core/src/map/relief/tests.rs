@@ -114,7 +114,7 @@ fn local_writes_match_a_full_write() {
         .flat_map(|(x, y)| [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)])
         .collect();
     relief.write_corners_at(&mut map, &corners);
-    assert!(map == map_of(&relief));
+    assert_eq!(map, map_of(&relief));
 }
 
 #[test]
@@ -156,5 +156,5 @@ fn relief_is_recovered_from_its_corners() {
     map.set_terrain(0, 0, Terrain::Rock);
     let back = Relief::recover(&map);
     assert_eq!(back.ramps(), relief.ramps());
-    assert!(map_of(&back) == map_of(&relief));
+    assert_eq!(map_of(&back), map_of(&relief));
 }

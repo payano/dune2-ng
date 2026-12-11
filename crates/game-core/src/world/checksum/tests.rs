@@ -145,7 +145,7 @@ fn checksum_changes_when_any_piece_of_state_changes() {
         ("cooldown", |w| w.units[0].cooldown += 1),
         ("aim cleared", |w| w.units[0].aim = None),
         ("aim unit", |w| {
-            w.units[0].aim = Some(Target::Unit(UnitId(0)))
+            w.units[0].aim = Some(Target::Unit(UnitId(0)));
         }),
         ("aim building", |w| {
             w.units[0].aim = Some(Target::Building(BuildingId(1)));
@@ -190,11 +190,11 @@ fn checksum_changes_when_any_piece_of_state_changes() {
             w.wrecks.clear();
         }),
         ("wreck id", |w| {
-            w.wrecks[0].id = crate::destruction::WreckId(1)
+            w.wrecks[0].id = crate::destruction::WreckId(1);
         }),
         ("wreck owner", |w| w.wrecks[0].owner = PlayerId(0)),
         ("wreck kind", |w| {
-            w.wrecks[0].of = Wrecked::Unit(UnitKind(0))
+            w.wrecks[0].of = Wrecked::Unit(UnitKind(0));
         }),
         ("wreck of building", |w| {
             w.wrecks[0].of = Wrecked::Building {
@@ -210,18 +210,18 @@ fn checksum_changes_when_any_piece_of_state_changes() {
             w.projectiles.pop();
         }),
         ("projectile id", |w| {
-            w.projectiles[1].id = combat::ProjectileId(2)
+            w.projectiles[1].id = combat::ProjectileId(2);
         }),
         ("projectile owner", |w| w.projectiles[0].owner = PlayerId(1)),
         ("projectile weapon", |w| {
             w.projectiles[0].weapon = crate::rules::WeaponKind(1);
         }),
         ("projectile from", |w| {
-            w.projectiles[0].from.x += Fx::EPSILON
+            w.projectiles[0].from.x += Fx::EPSILON;
         }),
         ("projectile pos", |w| w.projectiles[0].pos.x += Fx::EPSILON),
         ("projectile prev_pos", |w| {
-            w.projectiles[0].prev_pos.y += Fx::EPSILON
+            w.projectiles[0].prev_pos.y += Fx::EPSILON;
         }),
         ("projectile target", |w| {
             w.projectiles[0].target = Target::Building(BuildingId(1));
@@ -299,22 +299,22 @@ fn checksum_changes_when_any_piece_of_state_changes() {
         ("job manual", |w| set_job(w, Job::Manual)),
         ("order cleared", |w| w.units[0].order = None),
         ("order move", |w| {
-            w.units[1].order = Some(Order::Move(FxVec::ZERO))
+            w.units[1].order = Some(Order::Move(FxVec::ZERO));
         }),
         ("move target", |w| {
             w.units[0].order = Some(Order::Move(FxVec::ZERO));
         }),
         ("order harvest", |w| {
-            w.units[1].order = Some(Order::Harvest((0, 0)))
+            w.units[1].order = Some(Order::Harvest((0, 0)));
         }),
         ("harvest tile", |w| {
-            w.units[1].order = Some(Order::Harvest((0, 1)))
+            w.units[1].order = Some(Order::Harvest((0, 1)));
         }),
         ("order unload", |w| {
             w.units[1].order = Some(Order::Unload(BuildingId(0)));
         }),
         ("unload at", |w| {
-            w.units[1].order = Some(Order::Unload(BuildingId(1)))
+            w.units[1].order = Some(Order::Unload(BuildingId(1)));
         }),
         ("queued", |w| w.units[0].queue.push(Order::Harvest((0, 0)))),
         ("queued order", |w| {
@@ -364,7 +364,7 @@ fn checksum_changes_when_any_piece_of_state_changes() {
         ("progress", |w| w.buildings[0].production.progress += 1),
         ("spent", |w| w.buildings[0].production.spent += 1),
         ("rally", |w| {
-            w.buildings[0].production.rally = Some(FxVec::ZERO)
+            w.buildings[0].production.rally = Some(FxVec::ZERO);
         }),
         ("rally x", |w| {
             w.buildings[0].production.rally = Some(FxVec::new(Fx::EPSILON, Fx::ZERO));

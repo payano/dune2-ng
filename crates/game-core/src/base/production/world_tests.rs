@@ -82,7 +82,7 @@ fn a_unit_is_paid_for_tick_by_tick_and_rolls_out_south() {
     assert_eq!(world.credits(P0), 975);
     run(&mut world, 2);
     assert_eq!(world.credits(P0), 925);
-    assert!(world.units().is_empty());
+    assert_eq!(world.units(), []);
     world.step(&[]);
     // Finished on the fourth tick: out on the middle tile below the yard.
     assert_eq!(world.credits(P0), 900);
@@ -99,7 +99,7 @@ fn a_unit_is_paid_for_tick_by_tick_and_rolls_out_south() {
     run(&mut world, 4);
     assert_eq!(world.units().len(), 2);
     assert_ne!(world.units()[1].pos.tile(), (3, 5));
-    assert!(production(&world).queue.is_empty());
+    assert_eq!(production(&world).queue, []);
     assert_eq!(world.credits(P0), 800);
 }
 
@@ -115,9 +115,9 @@ fn production_waits_for_money_and_a_cancel_refunds_it() {
     );
     assert_eq!(world.credits(P0), 10);
     world.step(&[cancel(UNIT)]);
-    assert!(production(&world).queue.is_empty());
+    assert_eq!(production(&world).queue, []);
     assert_eq!(world.credits(P0), 60);
-    assert!(world.units().is_empty());
+    assert_eq!(world.units(), []);
 }
 
 #[test]
@@ -204,7 +204,7 @@ fn a_ready_building_waits_for_placement_and_holds_up_the_queue() {
         Some(BuildingKind(2))
     );
     assert_eq!(world.credits(P0), 950, "the unit behind it has not started");
-    assert!(world.units().is_empty());
+    assert_eq!(world.units(), []);
     // A bad site is refused and the post stays ready; a good one takes it.
     let place = |origin| Command::PlaceBuilding {
         owner: P0,
@@ -357,7 +357,7 @@ fn a_walled_in_producer_keeps_its_unit_inside() {
     world.set_credits(P0, 1000);
     world.step(&[queue(UNIT), queue(UNIT)]);
     run(&mut world, 20);
-    assert!(world.units().is_empty());
+    assert_eq!(world.units(), []);
     assert_eq!(production(&world).queue, [UNIT, UNIT]);
     assert_eq!(world.credits(P0), 900, "only the first is paid for");
 }

@@ -58,7 +58,7 @@ fn a_wall_is_placed_at_once_and_paid_when_placed() {
         producer: BuildingId(0),
         item: Item::Building(WALL),
     }]);
-    assert!(world.buildings()[0].production.queue.is_empty());
+    assert_eq!(world.buildings()[0].production.queue, []);
     // A refused site costs nothing.
     world.step(&[wall(P0, (3, 3)), wall(P0, (15, 9))]);
     assert_eq!(world.credits(P0), 50);

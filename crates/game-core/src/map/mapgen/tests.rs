@@ -5,6 +5,7 @@ use super::*;
 use crate::Rng;
 use alloc::string::String;
 use alloc::vec;
+use alloc::vec::Vec;
 
 /// Terrain mixes `(rock, mountain, dunes, ore)` covering the defaults, every extreme and
 /// awkward roundings.
@@ -142,7 +143,7 @@ fn check_elevation(map: &Map, report: &ElevationReport, params: &MapGenParams) {
 
     // Regions: every walkable tile lies in one region, apart from the closed ones.
     let regions = walkable_regions(map);
-    let main = regions.iter().map(|region| region.len()).max().unwrap_or(0);
+    let main = regions.iter().map(Vec::len).max().unwrap_or(0);
     let mut open = 0;
     for region in &regions {
         let first = region
