@@ -13,6 +13,7 @@ use crate::destruction::{Wreck, Wrecked};
 use crate::map::Map;
 use crate::map::vision::{Sight, Vision};
 use crate::outcome::Standing;
+use crate::storm::Weather;
 use crate::units::combat::{Projectile, Target};
 
 impl World {
@@ -70,6 +71,9 @@ impl World {
     ///     (`u64`).
     /// 12. The threats: their count (`u64`), then each in order: owner (`u8`), centre (x
     ///     then y), reach, and the tick last noted (`u64`).
+    /// 13. The weather: storms on (`u8` 0 or 1), the tick the next storm forms (`u64`), then
+    ///     the storm (`u8` `0` for none, or `1` followed by `pos`, `prev_pos` and `goal`, x
+    ///     then y, and the ticks it formed and ends, `u64`).
     ///
     /// The last step's [`World::events`] are output, not state, and are not included.
     ///
@@ -118,6 +122,7 @@ impl World {
         for threat in &self.threats {
             hash_threat(&mut hash, threat);
         }
+        hash_weather(&mut hash, &self.weather);
         hash.finish()
     }
 
@@ -183,6 +188,23 @@ fn hash_vision(hash: &mut Fnv1a, vision: &Vision) {
         hash.i32(r.origin.1);
         hash.i32(r.size.0);
         hash.i32(r.size.1);
+    }
+}
+
+/// Feeds the `weather` into `hash` (see [`World::checksum`]).
+fn hash_weather(hash: &mut Fnv1a, weather: &Weather) {
+    hash.u8(u8::from(weather.on));
+    hash.u64(weather.next);
+    match &weather.storm {
+        None => hash.u8(0),
+        Some(storm) => {
+            hash.u8(1);
+            hash.fx_vec(storm.pos);
+            hash.fx_vec(storm.prev_pos);
+            hash.fx_vec(storm.goal);
+            hash.u64(storm.formed);
+            hash.u64(storm.ends);
+        }
     }
 }
 

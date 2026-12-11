@@ -13,7 +13,8 @@
 //! - `buildings.ron` ([`BuildingsFile`]): building types (footprints, which are refineries,
 //!   how each is produced) and the build distance.
 //! - `weapons.ron` ([`WeaponsFile`]): armour types, weapon types (damage, range, reload,
-//!   projectile speed, damage against each armour type) and how far units chase.
+//!   projectile speed, damage against each armour type), how far units chase, and the storm
+//!   ([`StormDef`]) of games that have storms.
 //! - `ai.ron` ([`AiFile`]): how computer players play ([`AiConfig`](game_core::AiConfig));
 //!   names building types, so it is converted against the rules ([`to_ai`]).
 //!
@@ -39,7 +40,7 @@ pub use data_dir::find_data_dir;
 pub use decimal::Decimal;
 pub use error::DataError;
 pub use files::{
-    AI_FILE, AiFile, BUILDINGS_FILE, BuildDef, BuildingDef, BuildingsFile, HarvesterDef,
+    AI_FILE, AiFile, BUILDINGS_FILE, BuildDef, BuildingDef, BuildingsFile, HarvesterDef, StormDef,
     UNITS_FILE, UnitDef, UnitsFile, WEAPONS_FILE, WeaponDef, WeaponsFile, parse_ai,
     parse_buildings, parse_units, parse_weapons,
 };

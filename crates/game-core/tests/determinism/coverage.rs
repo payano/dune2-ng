@@ -89,11 +89,13 @@ fn the_script_exercises_the_rules() {
         tally.harvesting(&world, &before, commands);
         tally.queues(&world, &before);
         tally.movement(&world, &before);
+        tally.storms(&world, &before);
     }
     tally.check_movement(&world);
     tally.check_harvesting(&world, ore_at_start);
     tally.check_combat(&world);
     tally.check_production();
+    tally.check_storms();
 }
 
 /// The ore left on the map.
@@ -200,9 +202,34 @@ struct Tally {
     defeats: usize,
     threatened: usize,
     fled: usize,
+    storms: usize,
+    storm_hits: usize,
 }
 
 impl Tally {
+    /// Storms forming, and the units in a storm's reach that lost health when it hit.
+    fn storms(&mut self, world: &World, before: &Before) {
+        let (Some(storm), Some(stats)) = (world.storm(), world.rules().storm.as_ref()) else {
+            return;
+        };
+        let tick = world.tick() - 1;
+        self.storms += usize::from(storm.formed == tick);
+        if (tick - storm.formed).is_multiple_of(u64::from(stats.interval)) {
+            self.storm_hits += before
+                .kept(world)
+                .filter(|(was, unit)| {
+                    unit.health < was.health && (unit.pos - storm.pos).length() <= stats.radius
+                })
+                .count();
+        }
+    }
+
+    fn check_storms(&self) {
+        // 15 s of calm before each 20 s storm: three in 100 s.
+        assert_eq!(self.storms, 3, "storms formed");
+        assert!(self.storm_hits > 5, "{} storm hits", self.storm_hits);
+    }
+
     /// Power shortages, and producers paying as they go.
     fn power(&mut self, world: &World, before: &Before) {
         for p in 0..PLAYERS {

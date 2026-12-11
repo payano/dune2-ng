@@ -15,7 +15,9 @@ impl Rules {
     /// count (`u64`) and each name; the weapon count (`u64`), then per weapon its name, damage
     /// (`u32`), range, reload (`u32`), projectile speed, the versus count (`u64`) and each
     /// percentage (`u32`); then `chase_range`, `wreck_ticks` and `ruin_ticks` (`u32`), `threat_margin` and
-    /// `threat_ticks` (`u32`). A recipe is `u8` `0`
+    /// `threat_ticks` (`u32`); then the storm: `u8` `0` for none, or `1` followed by its
+    /// radius, speed, damage and interval (`u32`), the versus count (`u64`) and each
+    /// percentage (`u32`), the duration and the calm (`u32`). A recipe is `u8` `0`
     /// for none, or `1` followed by `made_at` (`u16`), cost and ticks (`u32`).
     #[must_use]
     pub fn hash(&self) -> u64 {
@@ -76,6 +78,22 @@ impl Rules {
         hash.u32(self.ruin_ticks);
         hash.fx(self.threat_margin);
         hash.u32(self.threat_ticks);
+        match &self.storm {
+            None => hash.u8(0),
+            Some(storm) => {
+                hash.u8(1);
+                hash.fx(storm.radius);
+                hash.fx(storm.speed);
+                hash.u32(storm.damage);
+                hash.u32(storm.interval);
+                hash.u64(storm.versus.len() as u64);
+                for &pct in &storm.versus {
+                    hash.u32(pct);
+                }
+                hash.u32(storm.duration);
+                hash.u32(storm.calm);
+            }
+        }
         hash.finish()
     }
 }

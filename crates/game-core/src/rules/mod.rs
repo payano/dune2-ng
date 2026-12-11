@@ -72,13 +72,45 @@ impl WeaponType {
     /// The hit points a hit takes from a target with `armour`.
     #[must_use]
     pub fn damage_to(&self, armour: ArmourKind) -> u32 {
-        let pct = self
-            .versus
-            .get(usize::from(armour.0))
-            .copied()
-            .unwrap_or(100);
-        u32::try_from(u64::from(self.damage) * u64::from(pct) / 100).unwrap_or(u32::MAX)
+        percent_of(self.damage, &self.versus, armour)
     }
+}
+
+/// The stats of the storms that cross the map in a game that has them (see
+/// [`storm`](crate::storm)). Storms belong to no one and hit everyone alike.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct StormType {
+    /// How far from its centre a storm reaches, in tiles: to a unit's position or the nearest
+    /// point of a building's footprint. `(0, `[`Rules::MAX_RANGE`]`]`.
+    pub radius: Fx,
+    /// How far it drifts per tick, in tiles. Positive.
+    pub speed: Fx,
+    /// Hit points each hit takes from everything in reach, before armour,
+    /// `1..=`[`Rules::MAX_HEALTH`].
+    pub damage: u32,
+    /// Ticks from one hit to the next. Positive.
+    pub interval: u32,
+    /// Percent of `damage` dealt to each armour type, indexed by [`ArmourKind`]; one entry
+    /// per armour type, each at most [`Rules::MAX_VERSUS`].
+    pub versus: Vec<u32>,
+    /// Ticks a storm lasts. Positive.
+    pub duration: u32,
+    /// Ticks of calm before the first storm and after each one. Positive.
+    pub calm: u32,
+}
+
+impl StormType {
+    /// The hit points a hit takes from something with `armour`.
+    #[must_use]
+    pub fn damage_to(&self, armour: ArmourKind) -> u32 {
+        percent_of(self.damage, &self.versus, armour)
+    }
+}
+
+/// `damage` times the percentage `versus` gives `armour` (100 if it has none), rounded down.
+fn percent_of(damage: u32, versus: &[u32], armour: ArmourKind) -> u32 {
+    let pct = versus.get(usize::from(armour.0)).copied().unwrap_or(100);
+    u32::try_from(u64::from(damage) * u64::from(pct) / 100).unwrap_or(u32::MAX)
 }
 
 /// The stats of one unit type.
@@ -192,6 +224,9 @@ pub struct Rules {
     pub threat_margin: Fx,
     /// Ticks a player's harvesters remember where they met an armed enemy.
     pub threat_ticks: u32,
+    /// The storms of games that have them on; `None` for rules without storms, which no game
+    /// with these rules sees (see [`storm`](crate::storm)).
+    pub storm: Option<StormType>,
 }
 
 impl Rules {

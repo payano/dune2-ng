@@ -14,15 +14,15 @@ use crate::{
     BUILDINGS_FILE, BuildingsFile, DataError, Decimal, UNITS_FILE, UnitsFile, WEAPONS_FILE,
     WeaponsFile, find_data_dir, parse_buildings, parse_units, parse_weapons,
 };
-use tables::{Names, building_types, unit_types, weapon_types};
+use tables::{Names, building_types, storm_type, unit_types, weapon_types};
 
 /// Converts parsed files into the simulation's rule tables and validates them.
 ///
-/// Speeds (of units and projectiles) go from tiles per second to tiles per tick
+/// Speeds (of units, projectiles and the storm) go from tiles per second to tiles per tick
 /// (÷ [`TICKS_PER_SECOND`](game_core::TICKS_PER_SECOND)), rounded toward zero to a raw fixed-point unit
-/// ([`Decimal::to_fx_per`]). Production, reload, wreck, ruin and threat times go from seconds to
-/// ticks, rounded down; `at`, `armour` and `weapon` names, and the armour names in `versus`, are looked up
-/// in their tables.
+/// ([`Decimal::to_fx_per`]). Production, reload, wreck, ruin and threat times, and the storm's
+/// interval, duration and calm, go from seconds to ticks, rounded down; `at`, `armour` and
+/// `weapon` names, and the armour names in `versus`, are looked up in their tables.
 ///
 /// # Errors
 /// A value out of range, an unknown name, or tables [`Rules::validate`] rejects.
@@ -45,6 +45,7 @@ pub fn to_rules(
         ruin_ticks: lifetime(WEAPONS_FILE, "ruin_time", weapons.ruin_time)?,
         threat_margin: distance("threat_margin", weapons.threat_margin)?,
         threat_ticks: lifetime(WEAPONS_FILE, "threat_time", weapons.threat_time)?,
+        storm: storm_type(weapons, &names)?,
     };
     rules
         .validate()

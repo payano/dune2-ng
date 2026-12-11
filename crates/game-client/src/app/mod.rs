@@ -68,6 +68,7 @@ pub fn build(
 ) -> Result<App, StagingError> {
     let mut app = App::new();
     let game_setup::Started { mut world, notes } = started;
+    world.set_storms(!game.no_storms);
     // Once the log is set up.
     app.add_systems(Startup, move || scenario::log_notes(&notes));
     let staging: Option<Staging> = mode.staging().cloned();
@@ -108,6 +109,7 @@ pub fn build(
         GroupsPlugin,
         crate::view::combat::CombatViewPlugin,
         crate::view::wrecks::WrecksPlugin,
+        crate::view::storm::StormPlugin,
     ));
     scene(&mut app, Sim::new(world, seed), recipes, view);
     Ok(app)

@@ -32,6 +32,7 @@ pub mod map;
 pub mod outcome;
 pub mod rng;
 pub mod rules;
+pub mod storm;
 pub mod units;
 pub mod world;
 
@@ -51,7 +52,8 @@ pub use outcome::{Outcome, Standing};
 pub use rng::Rng;
 pub use rules::{
     ArmourKind, BuildingKind, BuildingType, HarvesterStats, PlayerId, Recipe, Rules,
-    RulesChangeError, RulesError, UnitKind, UnitType, WeaponKind, WeaponType,
+    RulesChangeError, RulesError, StormType, UnitKind, UnitType, WeaponKind, WeaponType,
 };
+pub use storm::Storm;
 pub use units::combat::{Projectile, ProjectileId, Target};
 pub use world::{Sketch, TICKS_PER_SECOND, Unit, UnitId, World};

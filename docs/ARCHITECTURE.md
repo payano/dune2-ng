@@ -71,7 +71,7 @@ world.checksum()       // u64 over all state, for desync detection and tests
   under `# Panics` and carries an `#[expect(clippy::expect_used | clippy::panic, reason = ..)]` that states
   the invariant. Tests may unwrap (`clippy.toml`: `allow-*-in-tests`).
 - `src/` is grouped by domain (Q-08). Top level: `world/` (the state and `step`), `command/`, `rules/`,
-  `ai/`, `destruction.rs`, `outcome.rs`, and the numeric base `fx/` (`Fx` in `mod.rs`, `FxVec` in `vec.rs`)
+  `ai/`, `destruction.rs`, `outcome.rs`, `storm/`, and the numeric base `fx/` (`Fx` in `mod.rs`, `FxVec` in `vec.rs`)
   and `rng.rs`. Three domain folders hold the rest:
   - `map/`: the tile map itself (`mod.rs`), `grid.rs` (row-major tile indexing: `index`, `tile_at`, `len`,
     cast-free for in-bounds tiles, shared by every per-tile layer), `relief/`, `mapgen/` and `vision/`.
@@ -87,7 +87,7 @@ world.checksum()       // u64 over all state, for desync detection and tests
 - `world/`: `World` holds the state and `step`, the one entry point; each phase of `step` is an
   `impl World` in the module that owns its rules: commands and orders (`command/orders.rs`), production
   (`base/production/world.rs`), placement (`base/building/placement.rs`), the harvester loop
-  (`base/economy/harvesters/`), combat (`units/combat/`), removal of the dead (`destruction.rs`), defeats
+  (`base/economy/harvesters/`), combat (`units/combat/`), storms (`storm/`), removal of the dead (`destruction.rs`), defeats
   (`outcome.rs`) and sight (`map/vision/`). The world's own parts are its children: scenario setup before the
   first step (`world/setup.rs`), `Sketch` for trying building layouts during setup without refreshing the
   pathfinder and vision after each building, with `mark`/`rewind` (`world/sketch.rs`), the path queue (`world/paths.rs`), walking along waypoints (`world/movement/`,
@@ -116,14 +116,14 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
 - `lib.rs`: the modules below; those the game program and `game-editor` use are public; the game's own
   wiring is `pub(crate)` inside `app/`. Folders group by concern: `app/` (the app per mode, with computer
   players, debug tools, display, data reload, restart and screenshot staging), `args/`, `input/` (selection,
-  orders, formation, groups, placement, game speed), `view/` (units, buildings, wrecks, combat effects), `hud/`,
+  orders, formation, groups, placement, game speed), `view/` (units, buildings, wrecks, combat effects, storms), `hud/`,
   `camera/`, `picking/`, `terrain/`, `models/`, `fog/`.
 - `main.rs`: parses arguments and loads the data files (`game_data::load_shipped_rules`, exit 65 if they fail)
   before Bevy starts, builds the app, maps `AppExit` to the process exit code.
 - `args/`: the game's CLI, parsed into a `Command::Run { mode, game }`. `Mode` (play, `--bench`,
   `--screenshot <path> [--frames <n>]`) carries a `View` (`--zoom`, `--center`, `--yaw`, `--terrain-lod`,
   `--debug-panel`), the one part both programs share; `Game` holds the game's own options (`--map`, `--seed`,
-  `--no-fog`, `--no-ai`); `Staging` holds the twelve screenshot-only flags (`--pick`, `--select`, `--ghost`,
+  `--no-fog`, `--no-ai`, `--no-storms`); `Staging` holds the twelve screenshot-only flags (`--pick`, `--select`, `--ghost`,
   `--ticks`, `--ai`, `--produce`, `--rally`, `--ping`, `--place`, `--spawn`, `--construct`, `--order`) and only
   `Mode::Screenshot` has one (`args/staging.rs`: the flags, their values and which needs which). Also
   `--save-map`, `--help`; exit 64 on bad usage. The value parsers (`args/values.rs`) are public for the editor's
@@ -179,6 +179,9 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   soft edges (bilinear plus a 4-tap blur). Enemy units out of sight are hidden (so not pickable); buildings
   shown are the player's own and the remembered enemy ones (`known_buildings`); shells, flashes, explosions,
   wrecks, smoke, health bars and the minimap only show what is in sight. F2 or `--no-fog` turns it off.
+- `view/storm.rs`: `StormPlugin` (M3-08): the sim's storm as a cloud of translucent dust puffs filling its
+  radius, piled up toward the middle and circling it in game time; it follows the storm between ticks, grows
+  as the storm forms and thins before it ends, and shows through the fog.
 - `view/combat.rs`: `CombatViewPlugin` (M3-01): a glowing ball with a streak per sim projectile (interpolated
   like units, at muzzle height), a fading fire puff where each vanished projectile was heading, and health
   bars (gizmos over everything, along the screen's horizontal) over damaged units and buildings and selected
@@ -206,9 +209,9 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   buttons it uses. `ShotGhost` (`--ghost`, `--ghost wall,X,Y,X2,Y2` for a line) for screenshots.
 - `hud/`: `HudPlugin` (M2-09), the heads-up interface. `top_bar.rs`: credits, a power meter (use against
   supply: green, amber past 80%, red and "LOW POWER: production N%" when short), game speed and game time.
-  `minimap.rs`: bottom left, drawn on the CPU into an image (terrain shaded by height, rebuilt with the ore
-  every second; buildings, units in team colours, selected units white, pings and the camera's ground
-  footprint at 15 Hz); left click/drag moves the camera (snaps), right click orders the selection there,
+  `minimap/`: bottom left, drawn on the CPU into an image (`canvas.rs`: the pixel buffer and its shapes;
+  terrain shaded by height, rebuilt with the ore every second; buildings, units in team colours, selected units
+  white, the storm's reach, pings and the camera's ground footprint at 15 Hz); left click/drag moves the camera (snaps), right click orders the selection there,
   Ctrl+click pings. `selection_panel.rs`: bottom centre, one unit's details (harvester load bar and job) or
   per-type buttons (click keeps that type, Shift+click drops it). `pings.rs`: Ctrl+click on the ground or G
   pings, Space jumps the camera to the latest; a pool of fading ground rings; `--ping` pins one for
@@ -624,6 +627,13 @@ Today (`game-core`):
   nothing. Each removal records an `Event` (`UnitDestroyed`, `BuildingDestroyed`, with the wreck's id) in
   `World::events`, which every step empties first: the step's output for the client, not state, so not in the
   checksum.
+- `storm/` (M3-08): the map hazard that threatens everyone. With storm stats in the rules (`weapons.ron`'s
+  optional `storm`) and storms switched on at setup (`World::set_storms`; a new world has them off, the game
+  client on unless `--no-storms`), a storm forms after each calm over a random edge tile, drifts from one random
+  tile centre to the next (the world's `Rng`, its first user in a step), and on forming and every `interval`
+  ticks hits every unit and building within its radius, whoever owns it, for its damage against their armour.
+  It blows out after its duration, and the next calm begins. Runs after the projectiles, before the dead are
+  removed. `Weather` (on, the storm, the next storm's tick) is in the checksum.
 - `outcome.rs` (M3-06): win and lose conditions. A player who owns something at setup joins the game
   (`Standing::Playing`, others `Absent`). After the dead are removed each step, a playing player who owns no
   building and no armed unit is `Defeated { tick }` (unarmed harvesters alone do not count) and a

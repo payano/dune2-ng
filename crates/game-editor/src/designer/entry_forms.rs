@@ -270,8 +270,8 @@ pub(super) fn armour_form(ui: &mut egui::Ui, armour: &str, lists: &Lists) -> Opt
             Table::Armours,
             armour,
             &lists.armours,
-            "units and buildings name it in `armour`, weapons in `versus`; renaming carries \
-             through to them",
+            "units and buildings name it in `armour`, weapons and the storm in `versus`; \
+             renaming carries through to them",
         );
     })
 }

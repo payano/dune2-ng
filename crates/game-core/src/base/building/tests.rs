@@ -16,7 +16,8 @@ const YARD: BuildingKind = BuildingKind(0);
 const PLANT: BuildingKind = BuildingKind(1);
 const POST: BuildingKind = BuildingKind(2);
 
-fn rock_map(width: i32, height: i32) -> Map {
+/// A `width` × `height` map of rock, where buildings may stand anywhere.
+pub(crate) fn rock_map(width: i32, height: i32) -> Map {
     let mut map = Map::new(width, height);
     for y in 0..height {
         for x in 0..width {

@@ -160,6 +160,25 @@ pub(crate) fn rules() -> Rules {
         ruin_ticks: 200,
         threat_margin: Fx::ONE,
         threat_ticks: 100,
+        storm: None,
+    }
+}
+
+/// [`rules`] with storms: 2 tiles across the middle, drifting a quarter tile per tick, hitting
+/// for 10 (light armour all of it, heavy half) every 4 ticks; each lasts 40 ticks after a calm
+/// of 10.
+pub(crate) fn with_storm() -> Rules {
+    Rules {
+        storm: Some(StormType {
+            radius: Fx::from_int(2),
+            speed: Fx::from_ratio(1, 4),
+            damage: 10,
+            interval: 4,
+            versus: vec![100, 50],
+            duration: 40,
+            calm: 10,
+        }),
+        ..rules()
     }
 }
 

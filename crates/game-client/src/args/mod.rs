@@ -116,6 +116,8 @@ pub struct Game {
     pub no_fog: bool,
     /// Play mode: no computer opponent (player 1 stays idle).
     pub no_ai: bool,
+    /// A game without storms ([`World::set_storms`](game_core::World::set_storms)).
+    pub no_storms: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -258,7 +260,7 @@ impl fmt::Display for ArgError {
 impl std::error::Error for ArgError {}
 
 /// The game's options that take no value or one value, as matched in [`parse`].
-const FLAGS: [&str; 30] = [
+const FLAGS: [&str; 31] = [
     "-h",
     "--help",
     "--windowed",
@@ -267,6 +269,7 @@ const FLAGS: [&str; 30] = [
     "--no-fog",
     "--debug-panel",
     "--no-ai",
+    "--no-storms",
     "--screenshot",
     "--frames",
     "--map",
@@ -326,6 +329,8 @@ Options:
   --no-fog              Start with the fog of war off: the whole map shows (F2 switches it)
   --debug-panel         Start with the debug panel open (F1 switches it)
   --no-ai               No computer opponent: the other player's base stands idle
+  --no-storms           A game without storms (they otherwise cross the map now and then,
+                        hurting everything under them)
   --map <PATH>          Play the map file PATH (see assets/maps) instead of a generated map
   --seed <N>            Seed of the generated map and the simulation (default 0; the F3
                         overlay shows the current one); decimal or hex like 0x1f
@@ -448,6 +453,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
             "--no-fog" => game.no_fog = true,
             "--debug-panel" => view.debug_panel = true,
             "--no-ai" => game.no_ai = true,
+            "--no-storms" => game.no_storms = true,
             "--screenshot" => set_once(&mut screenshot, path(&mut args, flag)?, flag)?,
             "--frames" => set_once(&mut frames, parse_frames(value(&mut args, flag)?)?, flag)?,
             "--map" => set_once(&mut game.map, path(&mut args, flag)?, flag)?,
@@ -743,10 +749,10 @@ mod tests {
 
     #[test]
     fn game_switches_apply_in_any_mode() {
-        let off = game(&["--no-fog", "--no-ai"]);
-        assert!(off.no_fog && off.no_ai);
+        let off = game(&["--no-fog", "--no-ai", "--no-storms"]);
+        assert!(off.no_fog && off.no_ai && off.no_storms);
         let shot = game(&["--screenshot", "a.png", "--no-fog"]);
-        assert!(shot.no_fog && !shot.no_ai);
+        assert!(shot.no_fog && !shot.no_ai && !shot.no_storms);
         assert_eq!(game(&[]), Game::default());
     }
 

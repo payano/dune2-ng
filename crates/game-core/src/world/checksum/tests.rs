@@ -5,6 +5,7 @@ use crate::fx::{Fx, FxVec};
 use crate::map::Terrain;
 use crate::rules::tests::rules;
 use crate::rules::{BuildingKind, PlayerId, UnitKind};
+use crate::storm::Storm;
 use crate::units::combat;
 use crate::world::UnitId;
 use crate::world::tests::{TILE, centre, map_with_mountains, move_to, raw_vec};
@@ -43,6 +44,18 @@ fn small_scenario() -> World {
         reach: Fx::from_int(4),
         seen: 1,
     });
+    // A storm, as if storms were on (these rules have none, so it never moves).
+    world.weather = Weather {
+        on: true,
+        storm: Some(Storm {
+            pos: centre(1, 1),
+            prev_pos: centre(0, 1),
+            goal: centre(2, 0),
+            formed: 1,
+            ends: 50,
+        }),
+        next: 7,
+    };
     world
 }
 
@@ -50,7 +63,7 @@ fn small_scenario() -> World {
 // state is added to the checksum (update the value), and a desync bug otherwise. The value
 // before combat state was cross-checked against an independent Python implementation of
 // the documented order; M3-01 updated it from this implementation, with the new state
-// pinned field by field above it.
+// pinned field by field above it; M3-08 added the weather.
 #[test]
 fn checksum_matches_frozen_value() {
     let world = small_scenario();
@@ -123,7 +136,7 @@ fn checksum_matches_frozen_value() {
             expires: 90,
         }]
     );
-    assert_eq!(world.checksum(), 0xf854_bd0a_e8e8_84c8);
+    assert_eq!(world.checksum(), 0xffc6_a625_ee11_4869);
 }
 
 /// Half a tile in raw units.
@@ -136,11 +149,28 @@ fn set_job(world: &mut World, job: Job) {
     world.units[1].harvest = Some(Harvest { cargo: 0, job });
 }
 
+/// The storm of [`small_scenario`], to change.
+fn storm(world: &mut World) -> &mut Storm {
+    world
+        .weather
+        .storm
+        .as_mut()
+        .expect("small_scenario has a storm")
+}
+
 #[test]
 fn checksum_changes_when_any_piece_of_state_changes() {
     type Mutation = (&'static str, fn(&mut World));
     let base = small_scenario();
-    let mutations: [Mutation; 111] = [
+    let mutations: [Mutation; 119] = [
+        ("storms off", |w| w.weather.on = false),
+        ("next storm", |w| w.weather.next += 1),
+        ("no storm", |w| w.weather.storm = None),
+        ("storm pos", |w| storm(w).pos.x += Fx::EPSILON),
+        ("storm prev_pos", |w| storm(w).prev_pos.y += Fx::EPSILON),
+        ("storm goal", |w| storm(w).goal.x += Fx::EPSILON),
+        ("storm formed", |w| storm(w).formed += 1),
+        ("storm ends", |w| storm(w).ends += 1),
         ("health", |w| w.units[0].health -= 1),
         ("cooldown", |w| w.units[0].cooldown += 1),
         ("aim cleared", |w| w.units[0].aim = None),
