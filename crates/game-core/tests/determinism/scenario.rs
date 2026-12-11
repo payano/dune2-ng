@@ -49,6 +49,7 @@ impl Scenario {
         let map = mapgen::generate(&self.map);
         let (width, height) = (map.width(), map.height());
         let mut world = World::new(rules(), map, self.world_seed);
+        world.set_storms(true);
         let mut rng = Rng::new(self.script_seed);
 
         let yards = place_bases(&mut world, &mut rng);

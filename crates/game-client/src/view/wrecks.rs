@@ -127,7 +127,7 @@ fn load_assets(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
 }
 
 /// A repeatable pseudo-random number in `[0, 1)` from `seed` and `i` (looks only).
-fn jitter(seed: u32, i: u32) -> f32 {
+pub(crate) fn jitter(seed: u32, i: u32) -> f32 {
     let mut x = seed.wrapping_mul(0x9E37_79B9) ^ i.wrapping_mul(0x85EB_CA6B);
     x ^= x >> 15;
     x = x.wrapping_mul(0x2C1B_3C6D);
@@ -190,12 +190,12 @@ fn sink(left: f32) -> f32 {
 
 /// Ticks as seconds of game time.
 #[expect(clippy::cast_precision_loss, reason = "game ticks stay far below 2^24")]
-fn ticks_to_seconds(ticks: i64) -> f32 {
+pub(crate) fn ticks_to_seconds(ticks: i64) -> f32 {
     ticks as f32 / TICKS_PER_SECOND as f32
 }
 
 /// A map point at `lift` world units over the sim's ground.
-fn over_ground(world: &World, p: Vec2, lift: f32) -> Vec3 {
+pub(crate) fn over_ground(world: &World, p: Vec2, lift: f32) -> Vec3 {
     Vec3::new(p.x, terrain::ground_height(world, p) + lift, p.y)
 }
 

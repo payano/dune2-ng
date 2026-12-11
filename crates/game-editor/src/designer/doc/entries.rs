@@ -86,7 +86,7 @@ impl DataDoc {
     }
 
     /// Removes entry `i` of `table` (nothing if there is none). An armour takes its entries in
-    /// the weapons' `versus` with it, a unit its model.
+    /// the weapons' and the storm's `versus` with it, a unit its model.
     ///
     /// # Errors
     /// The entry is still named somewhere ([`DataDoc::uses`]): where.
@@ -111,8 +111,8 @@ impl DataDoc {
             Table::Weapons => drop(self.weapons.weapons.remove(i)),
             Table::Armours => {
                 self.weapons.armours.remove(i);
-                for weapon in &mut self.weapons.weapons {
-                    weapon.versus.remove(&name);
+                for versus in self.versus_tables() {
+                    versus.remove(&name);
                 }
             }
         }

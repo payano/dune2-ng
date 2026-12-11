@@ -80,6 +80,6 @@ impl Building {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 #[cfg(test)]
 mod wall_tests;

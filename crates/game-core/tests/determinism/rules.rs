@@ -1,7 +1,7 @@
 //! The test rules table and the building kinds the scenario uses by name.
 
 use game_core::{
-    ArmourKind, BuildingKind, BuildingType, Fx, HarvesterStats, Recipe, Rules, UnitType,
+    ArmourKind, BuildingKind, BuildingType, Fx, HarvesterStats, Recipe, Rules, StormType, UnitType,
     WeaponKind, WeaponType,
 };
 
@@ -20,7 +20,8 @@ pub(crate) const WALL: BuildingKind = BuildingKind(5);
 /// every player starts short (production at 60%) until they place a 2×2, which supplies 40.
 /// Combat: light, heavy and structure armour; a quick light `gun` and a slow, long `cannon`;
 /// the fast unit type and the harvester are unarmed. Units chase 3 tiles beyond range.
-/// Wrecks last 15 s and ruins 25 s, well within the run, so some are cleared.
+/// Wrecks last 15 s and ruins 25 s, well within the run, so some are cleared. Storms of 3
+/// tiles last 20 s after 15 s of calm, so several cross the map in the run.
 pub(crate) fn rules() -> Rules {
     let made = |made_at, cost, ticks| {
         Some(Recipe {
@@ -126,5 +127,14 @@ pub(crate) fn rules() -> Rules {
         // Short: the script fights across both bases all game, and harvesters must still earn.
         threat_margin: Fx::ONE,
         threat_ticks: 100,
+        storm: Some(StormType {
+            radius: Fx::from_int(3),
+            speed: Fx::from_ratio(1, 10),
+            damage: 12,
+            interval: 20,
+            versus: vec![100, 60, 30],
+            duration: 400,
+            calm: 300,
+        }),
     }
 }

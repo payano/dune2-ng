@@ -155,6 +155,31 @@ pub struct WeaponsFile {
     /// Armour type names.
     pub armours: Vec<String>,
     pub weapons: Vec<WeaponDef>,
+    /// The storms that cross the map in games that have them; absent for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storm: Option<StormDef>,
+}
+
+/// The storm in `weapons.ron` (see [`StormType`](game_core::StormType)).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StormDef {
+    /// How far from its centre it reaches, in tiles.
+    pub radius: Decimal,
+    /// Drift speed in tiles per second at 1× game speed.
+    pub speed: Decimal,
+    /// Hit points each hit takes before armour.
+    pub damage: u32,
+    /// Seconds between hits at 1× game speed; rounded down to whole ticks, at least one.
+    pub interval: Decimal,
+    /// Percent of `damage` dealt to each armour type, by name; armour types left out take
+    /// 100%.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub versus: BTreeMap<String, u32>,
+    /// Seconds a storm lasts, like `interval`.
+    pub duration: Decimal,
+    /// Seconds of calm before the first storm and after each one, like `interval`.
+    pub calm: Decimal,
 }
 
 /// One weapon type in `weapons.ron` (see [`WeaponType`](game_core::WeaponType)).

@@ -42,6 +42,8 @@ pub enum RulesError {
     BadChaseRange,
     /// `threat_margin` outside `0..=MAX_RANGE`.
     BadThreatMargin,
+    /// The storm has a value out of range, or not one `versus` entry per armour type.
+    BadStorm,
     /// A unit or building whose sight is outside `1..=MAX_SIGHT`.
     BadSight(String),
     /// A wall that is not 1×1, or not made at a building with a `0`-tick recipe.
@@ -101,6 +103,14 @@ impl fmt::Display for RulesError {
                 "threat_margin must be 0..={} tiles",
                 Rules::MAX_RANGE.to_int_floor()
             ),
+            RulesError::BadStorm => write!(
+                f,
+                "storm: radius up to {} tiles, positive speed, damage 1..={}, positive interval, \
+                 duration and calm, and one versus entry (at most {}%) per armour type",
+                Rules::MAX_RANGE.to_int_floor(),
+                Rules::MAX_HEALTH,
+                Rules::MAX_VERSUS
+            ),
             RulesError::BadSight(name) => {
                 write!(f, "`{name}`: sight must be 1..={} tiles", Rules::MAX_SIGHT)
             }
@@ -152,7 +162,8 @@ impl Rules {
         {
             return Err(RulesError::BadSight(name.clone()));
         }
-        self.validate_combat()
+        self.validate_combat()?;
+        self.validate_storm()
     }
 
     /// The production part of [`Rules::validate`]: walls and recipes.
@@ -204,6 +215,11 @@ impl Rules {
         Ok(())
     }
 
+    /// Whether `versus` has one percentage, at most [`Rules::MAX_VERSUS`], per armour type.
+    fn versus_fits(&self, versus: &[u32]) -> bool {
+        versus.len() == self.armours.len() && versus.iter().all(|&v| v <= Self::MAX_VERSUS)
+    }
+
     /// The combat part of [`Rules::validate`].
     fn validate_combat(&self) -> Result<(), RulesError> {
         if self.armours.len() > usize::from(u16::MAX) || self.weapons.len() > usize::from(u16::MAX)
@@ -219,8 +235,7 @@ impl Rules {
                 || !range(w.range)
                 || w.reload == 0
                 || w.projectile_speed <= Fx::ZERO
-                || w.versus.len() != self.armours.len()
-                || w.versus.iter().any(|&v| v > Self::MAX_VERSUS)
+                || !self.versus_fits(&w.versus)
         }) {
             return Err(RulesError::BadWeapon(w.name.clone()));
         }
@@ -258,6 +273,26 @@ impl Rules {
         }
         Ok(())
     }
+
+    /// The storm part of [`Rules::validate`].
+    fn validate_storm(&self) -> Result<(), RulesError> {
+        let Some(s) = &self.storm else {
+            return Ok(());
+        };
+        let fits = s.radius > Fx::ZERO
+            && s.radius <= Self::MAX_RANGE
+            && s.speed > Fx::ZERO
+            && (1..=Self::MAX_HEALTH).contains(&s.damage)
+            && s.interval > 0
+            && s.duration > 0
+            && s.calm > 0
+            && self.versus_fits(&s.versus);
+        if fits {
+            Ok(())
+        } else {
+            Err(RulesError::BadStorm)
+        }
+    }
 }
 
 /// Whether the names of one table are all non-empty and different from each other.
@@ -278,8 +313,8 @@ fn check_names<'a>(names: impl Iterator<Item = &'a str>) -> Result<(), RulesErro
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rules::tests::{WALL, rules, with_wall};
-    use crate::rules::{BuildingKind, BuildingType, Item, WeaponKind, WeaponType};
+    use crate::rules::tests::{WALL, rules, with_storm, with_wall};
+    use crate::rules::{BuildingKind, BuildingType, Item, StormType, WeaponKind, WeaponType};
 
     #[test]
     fn invalid_rules_are_reported() {
@@ -395,6 +430,24 @@ mod tests {
         let mut r = rules();
         r.threat_margin = Rules::MAX_RANGE + Fx::EPSILON;
         assert_eq!(r.validate(), Err(RulesError::BadThreatMargin));
+        let storm = |f: fn(&mut StormType)| {
+            let mut r = with_storm();
+            f(r.storm.as_mut().unwrap());
+            r.validate()
+        };
+        let bad = Err(RulesError::BadStorm);
+        assert_eq!(storm(|_| ()), Ok(()));
+        assert_eq!(storm(|s| s.radius = Fx::ZERO), bad);
+        assert_eq!(storm(|s| s.radius = Rules::MAX_RANGE + Fx::EPSILON), bad);
+        assert_eq!(storm(|s| s.speed = Fx::ZERO), bad);
+        assert_eq!(storm(|s| s.damage = 0), bad);
+        assert_eq!(storm(|s| s.damage = Rules::MAX_HEALTH + 1), bad);
+        assert_eq!(storm(|s| s.interval = 0), bad);
+        assert_eq!(storm(|s| s.duration = 0), bad);
+        assert_eq!(storm(|s| s.calm = 0), bad);
+        assert_eq!(storm(|s| s.versus.push(100)), bad);
+        assert_eq!(storm(|s| s.versus[0] = Rules::MAX_VERSUS + 1), bad);
+        assert_eq!(storm(|s| s.radius = Rules::MAX_RANGE), Ok(()));
         let mut r = rules();
         r.armours[1] = "light".into();
         assert_eq!(r.validate(), Err(RulesError::DuplicateName("light".into())));

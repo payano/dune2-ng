@@ -125,6 +125,28 @@ fn weapon_stats_come_from_the_files() {
 }
 
 #[test]
+fn the_storm_comes_from_the_files() {
+    let (_, _, weapons, rules) = shipped();
+    let def = weapons.storm.expect("the shipped data has storms");
+    let storm = rules.storm.expect("converted");
+    assert_eq!(Some(storm.radius), def.radius.to_fx());
+    assert_eq!(Some(storm.speed), def.speed.to_fx_per(20));
+    assert_eq!(storm.damage, def.damage);
+    let ticks = |seconds: Decimal| {
+        let (units, scale) = seconds.parts();
+        u32::try_from(units * 20 / 10i64.pow(scale)).unwrap()
+    };
+    assert_eq!(storm.interval, ticks(def.interval));
+    assert_eq!(storm.duration, ticks(def.duration));
+    assert_eq!(storm.calm, ticks(def.calm));
+    for (i, name) in rules.armours.iter().enumerate() {
+        let pct = def.versus.get(name).copied().unwrap_or(100);
+        let armour = ArmourKind(u16::try_from(i).unwrap());
+        assert_eq!(storm.damage_to(armour), storm.damage * pct / 100);
+    }
+}
+
+#[test]
 fn production_comes_from_the_files() {
     let (units, _, _, rules) = shipped();
     // The wall: placed from the yard at once, cheap, one tile, and the only wall.

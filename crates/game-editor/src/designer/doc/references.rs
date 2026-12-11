@@ -2,6 +2,8 @@
 //! ([`DataDoc::uses`], which keeps a named entry from being deleted), and a rename that
 //! carries through to everything naming it ([`DataDoc::rename`]).
 
+use std::collections::BTreeMap;
+
 use game_data::AI_FILE;
 
 use super::error::EditError;
@@ -46,7 +48,7 @@ impl DataDoc {
     }
 
     /// Renames entry `i` of `table` to `to`, and everything that names it: units' and
-    /// buildings' armour, weapon and made-at, weapons' `versus`, the AI's build order, and a
+    /// buildings' armour, weapon and made-at, weapons' and the storm's `versus`, the AI's build order, and a
     /// unit's model (unless another model already has the new name: the unit is then drawn
     /// with that one).
     ///
@@ -72,6 +74,12 @@ impl DataDoc {
         }
         self.carry_rename(table, i, &from, to);
         Ok(())
+    }
+
+    /// The damage percentages by armour name: each weapon's `versus`, then the storm's.
+    pub(super) fn versus_tables(&mut self) -> impl Iterator<Item = &mut BTreeMap<String, u32>> {
+        let weapons = self.weapons.weapons.iter_mut().map(|w| &mut w.versus);
+        weapons.chain(self.weapons.storm.as_mut().map(|s| &mut s.versus))
     }
 
     /// Renames entry `i` of `table`, named `from`, to `to`, and everything naming it.
@@ -112,9 +120,9 @@ impl DataDoc {
                 let armours = (self.units.units.iter_mut().map(|u| &mut u.armour))
                     .chain(self.buildings.buildings.iter_mut().map(|b| &mut b.armour));
                 armours.for_each(carry);
-                for weapon in &mut self.weapons.weapons {
-                    if let Some(pct) = weapon.versus.remove(from) {
-                        weapon.versus.insert(to.to_owned(), pct);
+                for versus in self.versus_tables() {
+                    if let Some(pct) = versus.remove(from) {
+                        versus.insert(to.to_owned(), pct);
                     }
                 }
             }
@@ -159,12 +167,17 @@ mod tests {
         doc.weapons.weapons[cannon]
             .versus
             .insert("new_armour".into(), 50);
+        fn storm(doc: &mut DataDoc) -> &mut BTreeMap<String, u32> {
+            &mut doc.weapons.storm.as_mut().expect("shipped").versus
+        }
+        storm(&mut doc).insert("new_armour".into(), 70);
         doc.remove(Table::Armours, armour).expect("only in versus");
         assert!(
             !doc.weapons.weapons[cannon]
                 .versus
                 .contains_key("new_armour")
         );
+        assert!(!storm(&mut doc).contains_key("new_armour"));
         assert!(!doc.dirty());
         assert_eq!(doc.uses(Table::Units, "tank"), Vec::<String>::new());
 
@@ -211,6 +224,8 @@ mod tests {
         let versus = doc.weapons.weapons.iter().flat_map(|w| w.versus.keys());
         assert!(versus.clone().any(|k| k == "plate"));
         assert!(versus.clone().all(|k| *k != armour));
+        let storm = &doc.weapons.storm.as_ref().expect("shipped").versus;
+        assert!(storm.contains_key("plate") && !storm.contains_key(&armour));
         doc.check().expect("still valid");
 
         // Taken or empty names are refused and change nothing.

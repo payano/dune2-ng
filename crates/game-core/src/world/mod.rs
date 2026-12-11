@@ -31,6 +31,7 @@ use crate::map::vision::{Sighting, Vision};
 use crate::outcome::Standing;
 use crate::rng::Rng;
 use crate::rules::{PlayerId, Rules, UnitKind};
+use crate::storm::Weather;
 use crate::units::combat::{Projectile, Target};
 use crate::units::crowd::Grid;
 use crate::units::path::Pathfinder;
@@ -116,7 +117,7 @@ pub struct World {
     /// [`Rules::hash`] of `rules`, computed once.
     rules_hash: u64,
     pub(crate) map: Map,
-    rng: Rng,
+    pub(crate) rng: Rng,
     /// Sorted by id; ids increase monotonically, so pushing keeps it sorted.
     pub(crate) units: Vec<Unit>,
     next_unit_id: u32,
@@ -159,6 +160,9 @@ pub struct World {
     /// Where each player's harvesters met armed enemies, in the order first noted (see
     /// [`economy`](crate::base::economy)).
     pub(crate) threats: Vec<Threat>,
+    /// Whether the game has storms, and the storm or calm under way (see
+    /// [`storm`](crate::storm)).
+    pub(crate) weather: Weather,
 }
 
 impl World {
@@ -202,6 +206,7 @@ impl World {
             events: Vec::new(),
             standings: Vec::new(),
             threats: Vec::new(),
+            weather: Weather::default(),
         }
     }
 
@@ -351,9 +356,11 @@ impl World {
     /// 9. Units whose move was blocked (see below) request a new path, in id order.
     /// 10. **Projectiles**, in id order: each flies toward its target and hits it on arrival
     ///     ([`combat`](crate::units::combat)).
-    /// 11. Units and buildings with no health left are removed; a building's tiles become
+    /// 11. **Storms**, if the game has them: the storm under way drifts, or one forms after
+    ///     the calm, and hits everything in reach when it is time ([`storm`](crate::storm)).
+    /// 12. Units and buildings with no health left are removed; a building's tiles become
     ///     passable and the pathfinder is refreshed.
-    /// 12. Increments [`World::tick`].
+    /// 13. Increments [`World::tick`].
     ///
     /// # Blocked moves
     /// A unit never enters an impassable tile ([`Map::is_passable`]: mountains and cliffs) or
@@ -382,6 +389,7 @@ impl World {
 
         self.move_units();
         self.run_projectiles();
+        self.run_storms();
         self.remove_dead();
         self.check_defeats();
         self.update_vision();
@@ -390,7 +398,8 @@ impl World {
 
     /// Puts `rules` in force (they passed [`Rules::check_change`]): units take their type's
     /// new speed, units and buildings keep their share of full health (rounded up, so none
-    /// dies of it), harvesters keep at most a full hold; derived tables are rebuilt.
+    /// dies of it), harvesters keep at most a full hold; a storm under way blows out if the
+    /// new rules have none; derived tables are rebuilt.
     pub(crate) fn set_rules(&mut self, rules: Rules) {
         let share = |health: u32, old: u32, new: u32| {
             let scaled = (u64::from(health) * u64::from(new)).div_ceil(u64::from(old.max(1)));
@@ -414,6 +423,9 @@ impl World {
                 continue;
             };
             building.health = share(building.health, old.health, new.health);
+        }
+        if rules.storm.is_none() {
+            self.weather.storm = None;
         }
         self.sighting = Sighting::new(&rules, &self.map);
         self.rules_hash = rules.hash();

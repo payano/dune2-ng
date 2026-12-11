@@ -180,8 +180,9 @@ fn to_fx(v: f32) -> Fx {
     Fx::from_raw((v * ONE).round() as i32)
 }
 
+/// A fixed-point length or coordinate (tile units) as a float, for rendering.
 #[expect(clippy::cast_precision_loss, reason = "for rendering only")]
-fn from_fx(v: Fx) -> f32 {
+pub fn from_fx(v: Fx) -> f32 {
     v.raw() as f32 / ONE
 }
 

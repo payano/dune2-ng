@@ -19,6 +19,17 @@
 //     reload:           seconds between shots at 1x game speed (rounded down to whole ticks).
 //     projectile_speed: tiles per second.
 //     versus:           percent of `damage` dealt to each armour type; types left out take 100.
+//   storm:       the storms that cross the map in games that have them (leave it out for none).
+//                One at a time: it forms on the map's edge, drifts from one random spot to the
+//                next and hits everything within reach, whoever owns it.
+//     radius:   tiles from its centre to a unit's centre or the nearest edge of a building.
+//     speed:    tiles per second.
+//     damage:   hit points each hit takes before armour.
+//     interval: seconds between hits.
+//     versus:   percent of `damage` dealt to each armour type, as for weapons.
+//     duration: seconds a storm lasts.
+//     calm:     seconds before the first storm and between storms.
+#![enable(implicit_some)]
 (
     chase_range: "4",
     wreck_time: "60",
@@ -45,4 +56,15 @@
             versus: {"light": 100, "heavy": 75, "structure": 50},
         ),
     ],
+    // A pass over a tank takes about a quarter of its health; one parked under it the whole
+    // storm does not survive.
+    storm: (
+        radius: "3",
+        speed: "0.8",
+        damage: 15,
+        interval: "1",
+        versus: {"light": 100, "heavy": 60, "structure": 30},
+        duration: "45",
+        calm: "120",
+    ),
 )

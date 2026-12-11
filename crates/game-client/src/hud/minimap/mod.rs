@@ -4,11 +4,16 @@
 //! shaded by height so plateaus and ridges read), ore on top (rebuilt every second, so fields
 //! shrink as they are mined), then each refresh the fog of war (unexplored ground dark,
 //! explored ground out of sight dimmed), the buildings and units the local player knows of in
-//! their owners' colours (selected units white), the pings and the ground the camera sees.
+//! their owners' colours (selected units white), the storm's reach, the pings and the ground
+//! the camera sees.
 //!
 //! - Left click or drag: the camera looks at that point.
 //! - Right click: the selected units move there (as a right click on the ground does).
 //! - Ctrl+left click: a ping there.
+//!
+//! The pixel buffer it draws into, and its shapes, are in `canvas`.
+
+mod canvas;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
@@ -27,6 +32,9 @@ use crate::models::Roster;
 use crate::models::TeamColour;
 use crate::sim::LOCAL_PLAYER;
 use crate::sim::{self, PendingCommands, Sim};
+use canvas::to_px;
+
+pub use canvas::Canvas;
 
 /// The minimap's longest side, logical pixels; the image has as many pixels.
 pub const SIZE: u32 = 220;
@@ -44,6 +52,9 @@ const MOUNTAIN: [f32; 3] = [0.36, 0.31, 0.26];
 const ORE: [f32; 3] = [0.16, 0.68, 0.64];
 const SELECTED: [u8; 4] = [255, 255, 255, 255];
 const VIEW: [u8; 4] = [255, 255, 255, 230];
+/// A storm's reach, and its edge.
+const STORM_FILL: [u8; 4] = [120, 86, 52, 150];
+const STORM_EDGE: [u8; 4] = [70, 48, 28, 230];
 /// Ground never seen.
 const SHROUD: [u8; 4] = [14, 12, 11, 255];
 
@@ -163,86 +174,6 @@ pub fn base_pixels(map: &Map, width: u32, height: u32, scale: f32, ore_full: u16
         }
     }
     out
-}
-
-/// A pixel buffer to draw the minimap's layers into. Coordinates are pixels from the top left:
-/// whole pixels as [`IVec2`] ([`Canvas::blend`], [`Canvas::fill`]), points between them as
-/// [`Vec2`] ([`Canvas::line`], [`Canvas::circle`]).
-pub struct Canvas {
-    pub width: u32,
-    pub height: u32,
-    pub pixels: Vec<[u8; 4]>,
-}
-
-impl Canvas {
-    fn index(&self, px: IVec2) -> Option<usize> {
-        let w = i32::try_from(self.width).ok()?;
-        let h = i32::try_from(self.height).ok()?;
-        if !(0..w).contains(&px.x) || !(0..h).contains(&px.y) {
-            return None;
-        }
-        usize::try_from(px.y * w + px.x).ok()
-    }
-
-    /// Blends `colour` (its alpha as opacity) into the pixel, if on the canvas.
-    pub fn blend(&mut self, px: IVec2, colour: [u8; 4]) {
-        let Some(i) = self.index(px) else {
-            return;
-        };
-        let a = u32::from(colour[3]);
-        let px = &mut self.pixels[i];
-        for c in 0..3 {
-            let mixed = (u32::from(colour[c]) * a + u32::from(px[c]) * (255 - a)) / 255;
-            px[c] = u8::try_from(mixed).unwrap_or(255);
-        }
-    }
-
-    /// Fills the pixels from `from` to `to`, both included.
-    pub fn fill(&mut self, from: IVec2, to: IVec2, colour: [u8; 4]) {
-        for y in from.y..=to.y {
-            for x in from.x..=to.x {
-                self.blend(IVec2::new(x, y), colour);
-            }
-        }
-    }
-
-    /// A one-pixel line from `a` to `b` (pixel coordinates).
-    pub fn line(&mut self, a: Vec2, b: Vec2, colour: [u8; 4]) {
-        let steps = (b - a).abs().max_element().ceil().max(1.0);
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "a pixel count"
-        )]
-        for i in 0..=steps as u32 {
-            #[expect(clippy::cast_precision_loss, reason = "a pixel count")]
-            self.blend(to_px(a.lerp(b, i as f32 / steps)), colour);
-        }
-    }
-
-    /// A one-pixel circle around `centre` (pixels).
-    pub fn circle(&mut self, centre: Vec2, radius: f32, colour: [u8; 4]) {
-        let steps = (radius * std::f32::consts::TAU).ceil().max(8.0);
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "a pixel count"
-        )]
-        for i in 0..steps as u32 {
-            #[expect(clippy::cast_precision_loss, reason = "a pixel count")]
-            let angle = i as f32 / steps * std::f32::consts::TAU;
-            self.blend(to_px(centre + Vec2::from_angle(angle) * radius), colour);
-        }
-    }
-
-    fn bytes(&self) -> Vec<u8> {
-        self.pixels.iter().flatten().copied().collect()
-    }
-}
-
-/// The pixel a point lies in.
-fn to_px(p: Vec2) -> IVec2 {
-    p.floor().as_ivec2()
 }
 
 fn rgba(colour: Color) -> [u8; 4] {
@@ -564,6 +495,15 @@ fn draw_world(
         let to = to_px(p + half - 0.01);
         canvas.fill(from, to.max(from + 1), colour);
     }
+    // The storm over everything, seen through the fog like on the ground.
+    if let (Some(storm), Some(stats)) = (world.storm(), world.rules().storm.as_ref()) {
+        let (centre, radius) = (
+            sim::to_vec2(storm.pos) * scale,
+            sim::from_fx(stats.radius) * scale,
+        );
+        canvas.disc(centre, radius, STORM_FILL);
+        canvas.circle(centre, radius, STORM_EDGE);
+    }
 }
 
 #[cfg(test)]
@@ -673,23 +613,35 @@ mod tests {
     }
 
     #[test]
-    fn the_canvas_blends_and_clips() {
-        let mut canvas = Canvas {
-            width: 4,
-            height: 4,
-            pixels: vec![[0, 0, 0, 255]; 16],
+    fn the_storm_shows_over_its_reach() {
+        let rules = game_core::Rules {
+            storm: Some(game_core::StormType {
+                radius: game_core::Fx::from_int(3),
+                speed: game_core::Fx::from_ratio(1, 10),
+                damage: 1,
+                interval: 20,
+                versus: Vec::new(),
+                duration: 100,
+                calm: 1,
+            }),
+            ..game_core::Rules::default()
         };
-        canvas.blend(IVec2::new(1, 1), [255, 255, 255, 255]);
-        canvas.blend(IVec2::new(2, 1), [200, 100, 0, 128]);
-        canvas.blend(IVec2::new(-1, 0), [255, 255, 255, 255]);
-        canvas.blend(IVec2::new(4, 0), [255, 255, 255, 255]);
-        assert_eq!(canvas.pixels[5], [255, 255, 255, 255]);
-        assert_eq!(canvas.pixels[6], [100, 50, 0, 255]);
-        canvas.line(Vec2::new(0.5, 3.5), Vec2::new(3.5, 3.5), [9, 9, 9, 255]);
-        assert!(canvas.pixels[12..16].iter().all(|p| *p == [9, 9, 9, 255]));
-        canvas.fill(IVec2::ZERO, IVec2::new(1, 0), [7, 7, 7, 255]);
-        assert_eq!(canvas.pixels[0], [7, 7, 7, 255]);
-        assert_eq!(canvas.pixels[1], [7, 7, 7, 255]);
-        assert_eq!(canvas.bytes().len(), 64);
+        let mut world = World::new(rules, Map::new(20, 20), 1);
+        world.set_storms(true);
+        world.step(&[]);
+        world.step(&[]);
+        let storm = world.storm().expect("formed after a tick of calm").pos;
+        let sand = [200, 160, 100, 255];
+        let mut canvas = Canvas {
+            width: 20,
+            height: 20,
+            pixels: vec![sand; 400],
+        };
+        draw_world(&mut canvas, &world, None, 1.0, &Default::default());
+        let (x, y) = storm.tile();
+        let at = |x: i32, y: i32| canvas.pixels[usize::try_from(y * 20 + x).unwrap()];
+        assert_ne!(at(x, y), sand, "under the storm");
+        let far = (x + 10).rem_euclid(20);
+        assert_eq!(at(far, (y + 10).rem_euclid(20)), sand, "out of reach");
     }
 }

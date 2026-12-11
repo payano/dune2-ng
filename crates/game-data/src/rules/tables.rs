@@ -1,9 +1,11 @@
 //! The rule tables of the data files: unit, building and weapon types, with the names they
 //! give looked up ([`Names`]).
 
+use std::collections::BTreeMap;
+
 use game_core::{
-    ArmourKind, BuildingKind, BuildingType, HarvesterStats, Recipe, TICKS_PER_SECOND, UnitType,
-    WeaponKind, WeaponType,
+    ArmourKind, BuildingKind, BuildingType, HarvesterStats, Recipe, StormType, TICKS_PER_SECOND,
+    UnitType, WeaponKind, WeaponType,
 };
 
 use crate::ticks::seconds_to_ticks;
@@ -34,6 +36,17 @@ impl Names<'_> {
                 file: file.into(),
                 message: format!("`{name}`: unknown armour `{armour}`"),
             })
+    }
+
+    /// The percentages of `versus` (by armour name, given by `owner` in `weapons.ron`) per
+    /// armour type, 100 for those left out.
+    fn versus(&self, owner: &str, versus: &BTreeMap<String, u32>) -> Result<Vec<u32>, DataError> {
+        let mut table = vec![100; self.weapons.armours.len()];
+        for (name, &pct) in versus {
+            let ArmourKind(i) = self.armour(WEAPONS_FILE, owner, name)?;
+            table[usize::from(i)] = pct;
+        }
+        Ok(table)
     }
 
     /// The weapon type `weapon`, if any, named by type `name` in `file`.
@@ -149,11 +162,7 @@ pub(super) fn weapon_types(
                 file: WEAPONS_FILE.into(),
                 message: format!("weapon `{}`: {what} {value} out of range", def.name),
             };
-            let mut versus = vec![100; weapons.armours.len()];
-            for (name, &pct) in &def.versus {
-                let ArmourKind(i) = names.armour(WEAPONS_FILE, &def.name, name)?;
-                versus[usize::from(i)] = pct;
-            }
+            let versus = names.versus(&format!("weapon `{}`", def.name), &def.versus)?;
             Ok(WeaponType {
                 name: def.name.clone(),
                 damage: def.damage,
@@ -165,6 +174,32 @@ pub(super) fn weapon_types(
             })
         })
         .collect()
+}
+
+/// The storm of `weapons.ron`, if it has one.
+pub(super) fn storm_type(
+    weapons: &WeaponsFile,
+    names: &Names<'_>,
+) -> Result<Option<StormType>, DataError> {
+    let Some(def) = &weapons.storm else {
+        return Ok(None);
+    };
+    let error = |what: &str, value: &Decimal| DataError::Value {
+        file: WEAPONS_FILE.into(),
+        message: format!("storm: {what} {value} out of range"),
+    };
+    let ticks =
+        |what: &str, value: Decimal| seconds_to_ticks(value).ok_or_else(|| error(what, &value));
+    Ok(Some(StormType {
+        radius: (def.radius.to_fx()).ok_or_else(|| error("radius", &def.radius))?,
+        speed: (def.speed.to_fx_per(ticks_per_second()))
+            .ok_or_else(|| error("speed", &def.speed))?,
+        damage: def.damage,
+        interval: ticks("interval", def.interval)?,
+        versus: names.versus("storm", &def.versus)?,
+        duration: ticks("duration", def.duration)?,
+        calm: ticks("calm", def.calm)?,
+    }))
 }
 
 #[cfg(test)]
@@ -216,6 +251,52 @@ mod tests {
     const WEAPONS: &str = r#"(chase_range: "2", wreck_time: "1.5", ruin_time: "0",
         threat_margin: "1.5", threat_time: "2", armours: ["a"], weapons: [(name: "w",
         damage: 5, range: "3", reload: "1", projectile_speed: "10")])"#;
+
+    #[test]
+    fn a_storm_is_read_with_its_armour_names_and_times() {
+        let units = r#"(units: [(name: "t", speed: "1", health: 10, sight: 3, armour: "a")])"#;
+        let buildings = r#"(build_distance: 2, low_power_min_speed: 25, buildings: [])"#;
+        let with_storm = |storm: &str| {
+            let weapons = WEAPONS.replace("])", &format!("], storm: ({storm}))"));
+            format!("#![enable(implicit_some)] {weapons}")
+        };
+        let storm = |fields: &str| rules_from_str(units, buildings, &with_storm(fields));
+        let good = r#"radius: "2.5", speed: "2", damage: 7, interval: "0.5", duration: "30",
+            calm: "60", versus: {"a": 40}"#;
+        let rules = storm(good).unwrap();
+        assert_eq!(
+            rules.storm,
+            Some(StormType {
+                radius: Fx::from_ratio(5, 2),
+                speed: Fx::from_ratio(1, 10),
+                damage: 7,
+                interval: 10,
+                versus: vec![40],
+                duration: 600,
+                calm: 1200,
+            })
+        );
+        assert_eq!(
+            rules_from_str(units, buildings, WEAPONS).unwrap().storm,
+            None
+        );
+        let error = storm(&good.replace(r#""a": 40"#, r#""z": 40"#)).unwrap_err();
+        assert!(
+            error.to_string().contains("`storm`: unknown armour `z`"),
+            "{error}"
+        );
+        let error = storm(&good.replace(r#"calm: "60""#, r#"calm: "0""#)).unwrap_err();
+        assert!(
+            error.to_string().contains("storm: calm 0 out of range"),
+            "{error}"
+        );
+        assert!(matches!(
+            storm(&good.replace("damage: 7", "damage: 0")),
+            Err(DataError::Rules {
+                error: RulesError::BadStorm
+            })
+        ));
+    }
 
     #[test]
     fn mistakes_are_reported() {
