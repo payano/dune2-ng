@@ -1,52 +1,4 @@
-//! Pathfinding: A* over the tile grid, resumable under a node budget, plus path smoothing.
-//!
-//! # Graph
-//! Nodes are the passable tiles ([`Map::is_passable`]). A tile connects to its eight
-//! neighbours, but a diagonal step also needs both tiles beside it passable, so paths never cut
-//! a corner: the rule unit movement follows ([`World::step`](crate::World::step)). Passable
-//! neighbours always share their edge's corner heights, so cliffs block simply by being
-//! impassable tiles and plateaus are climbed only by ramps; nothing here looks at heights
-//! except the slope cost.
-//!
-//! # Costs
-//! All integer. Every passable tile has a *weight*: 2 on sand and rock, 3 on dunes, plus its
-//! slope in steps (1 on a ramp). A step between neighbours costs `base × (w_from + w_to)`
-//! with `base` = [`STRAIGHT_COST`] or [`DIAGONAL_COST`] (99/70 is √2 to 0.01 %), so a step on
-//! flat sand costs 280 and the cost of a path is the same in both directions. Costs are a
-//! route preference only: units move at the same speed on every passable tile (for now).
-//!
-//! The heuristic is the octile distance priced at the lowest weight sum (4), which never
-//! overestimates and is consistent, so every path found is a cheapest one.
-//!
-//! # Determinism
-//! The open list is a binary heap ordered by `f`, then larger `g` (deeper nodes first, which
-//! also saves work), then lower tile index. Keys are unique per tile and cost, so the order of
-//! expansion, and with it the result, depends only on the map, the start, the goal and nothing
-//! else. A search can be paused after any number of node pops ([`Pathfinder::advance`]): its
-//! state is a pure function of the map, start, goal and the number of pops so far
-//! ([`SearchProgress`]), which is what [`World::checksum`](crate::World::checksum) hashes.
-//!
-//! # Buffers
-//! Per-tile arrays are allocated once per map and reused: a generation stamp marks which
-//! entries belong to the current search, so starting a search costs nothing per tile.
-//!
-//! # Unreachable goals
-//! Connected regions are labelled once per map (4-connectivity, which is the same as the
-//! no-corner-cutting 8-connectivity). If the goal lies in another region than the start, the
-//! search is redirected to the tile of the start's region nearest to the goal (Euclidean, ties
-//! to the lower index), looked for within [`REDIRECT_RADIUS`] tiles of the goal. If there is
-//! none that close, the search explores the whole start region and ends on the explored tile
-//! with the smallest heuristic distance to the goal. Either way the path ends on the reachable
-//! tile closest to the goal.
-//!
-//! A goal on an impassable tile (one a building was placed on after the order) is treated the
-//! same way: it lies in no region, so the path ends on the nearest reachable tile.
-//!
-//! # Map changes
-//! A [`Pathfinder`] caches tile weights and regions of the map it was built from. When
-//! passability changes (a building is placed), [`Pathfinder::refresh`] recomputes them and
-//! abandons the search in progress; the world then starts that search over, so the result
-//! is again a pure function of the map, start, goal and pops.
+//! The resumable A* search over the tile grid (see the module docs of [`path`](super)).
 
 use alloc::collections::BinaryHeap;
 use alloc::vec;
@@ -54,16 +6,9 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 use core::fmt;
 
-use crate::fx::FxVec;
-use crate::map::{Map, Terrain};
-use crate::world::blocked_stop;
-
-/// Cost factor of a straight step.
-pub const STRAIGHT_COST: u32 = 70;
-/// Cost factor of a diagonal step: `STRAIGHT_COST × √2`, rounded.
-pub const DIAGONAL_COST: u32 = 99;
-/// The lowest weight of a passable tile.
-const MIN_WEIGHT: u32 = 2;
+use super::regions::label_regions;
+use super::{DIAGONAL_COST, MIN_WEIGHT, NEIGHBOURS, STRAIGHT_COST, tile_weight};
+use crate::map::Map;
 
 /// How far from an unreachable goal (Chebyshev, in tiles) the search looks for the nearest
 /// reachable tile before falling back to exploring the start's whole region.
@@ -72,50 +17,6 @@ pub const REDIRECT_RADIUS: i32 = 20;
 /// The most tiles the redirect scan can look at: a search needs this much budget to start
 /// when its goal is unreachable.
 pub const REDIRECT_MAX_COST: u32 = (2 * REDIRECT_RADIUS.unsigned_abs() + 1).pow(2);
-
-/// How many path corners ahead smoothing tries to see from each waypoint. Bounds its work.
-const SMOOTH_WINDOW: usize = 24;
-
-/// The eight neighbour offsets: straight ones first.
-pub(crate) const NEIGHBOURS: [(i32, i32); 8] = [
-    (1, 0),
-    (-1, 0),
-    (0, 1),
-    (0, -1),
-    (1, 1),
-    (-1, 1),
-    (1, -1),
-    (-1, -1),
-];
-
-/// The weight of `(x, y)` for path costs, or `0` if it is impassable (see the module docs).
-#[must_use]
-pub fn tile_weight(map: &Map, x: i32, y: i32) -> u32 {
-    if !map.is_passable(x, y) {
-        return 0;
-    }
-    let terrain = map.get(x, y).map_or(Terrain::Mountain, |tile| tile.terrain);
-    let base = if terrain == Terrain::Dunes { 3 } else { 2 };
-    base + u32::from(map.slope(x, y).unwrap_or(0))
-}
-
-/// The cost of a path given as consecutive neighbouring tiles (see the module docs), or
-/// `None` if two consecutive tiles are not neighbours.
-#[must_use]
-pub fn path_cost(map: &Map, tiles: &[(i32, i32)]) -> Option<u32> {
-    tiles
-        .windows(2)
-        .map(|pair| {
-            let ((ax, ay), (bx, by)) = (pair[0], pair[1]);
-            let base = match ((bx - ax).abs(), (by - ay).abs()) {
-                (1, 0) | (0, 1) => STRAIGHT_COST,
-                (1, 1) => DIAGONAL_COST,
-                _ => return None,
-            };
-            Some(base * (tile_weight(map, ax, ay) + tile_weight(map, bx, by)))
-        })
-        .sum()
-}
 
 /// Why a search cannot start: its ends must be tiles the search can stand on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -494,186 +395,14 @@ impl Pathfinder {
     }
 }
 
-/// Labels the 4-connected regions of tiles with non-zero weight, from 1 in row-major order of
-/// their first tile; impassable tiles get 0.
-fn label_regions(width: i32, height: i32, weights: &[u8]) -> Vec<u32> {
-    let mut regions = vec![0u32; weights.len()];
-    let mut next = 0;
-    let mut stack = Vec::new();
-    let w = width.unsigned_abs() as usize;
-    for start in 0..weights.len() {
-        if weights[start] == 0 || regions[start] != 0 {
-            continue;
-        }
-        next += 1;
-        regions[start] = next;
-        stack.push(start);
-        while let Some(i) = stack.pop() {
-            let (x, y) = (i % w, i / w);
-            let mut visit = |n: usize| {
-                if weights[n] != 0 && regions[n] == 0 {
-                    regions[n] = next;
-                    stack.push(n);
-                }
-            };
-            if x > 0 {
-                visit(i - 1);
-            }
-            if x + 1 < w {
-                visit(i + 1);
-            }
-            if y > 0 {
-                visit(i - w);
-            }
-            if y + 1 < height.unsigned_abs() as usize {
-                visit(i + w);
-            }
-        }
-    }
-    regions
-}
-
-/// Turns a tile path into waypoints for a unit standing at `from`: string pulling over the
-/// path's corners, keeping only the corners it cannot see past.
-///
-/// `tiles` runs from the tile the search started on to the last tile; `end` is the exact
-/// destination inside the last tile. The result ends with `end`, and every leg between
-/// consecutive waypoints (and from `from` to the first) is a straight move that movement
-/// does not block, provided `from` is still on the start tile. Candidates are the start
-/// tile's centre, the centres of the tiles where the path turns, and `end`; from each waypoint
-/// the next is the farthest of the following 24 candidates such that all candidates up to it
-/// are visible. Consecutive candidates are always visible from each other, since a straight
-/// run of neighbouring tiles with no cut corners is a clear line.
-///
-/// # Panics
-/// If `tiles` is empty.
-#[must_use]
-pub fn smooth(map: &Map, from: FxVec, tiles: &[(i32, i32)], end: FxVec) -> Vec<FxVec> {
-    pull(map, from, tiles, end, SMOOTH_WINDOW)
-}
-
-/// Turns a tile path into waypoints that keep to its tiles: like [`smooth`], but every
-/// candidate is a waypoint, so the unit cuts no corner of the path and each leg is a
-/// straight run of the path's own tiles. For routes chosen for more than terrain (see
-/// [`economy::ore_route`](crate::base::economy::ore_route)).
-///
-/// # Panics
-/// If `tiles` is empty.
-#[must_use]
-pub fn corners(map: &Map, from: FxVec, tiles: &[(i32, i32)], end: FxVec) -> Vec<FxVec> {
-    pull(map, from, tiles, end, 1)
-}
-
-/// String pulling as [`smooth`] describes, looking up to `window` candidates ahead.
-fn pull(map: &Map, from: FxVec, tiles: &[(i32, i32)], end: FxVec, window: usize) -> Vec<FxVec> {
-    assert!(!tiles.is_empty(), "smooth: empty path");
-    let mut candidates = Vec::with_capacity(tiles.len().min(16) + 1);
-    candidates.push(FxVec::tile_center(tiles[0].0, tiles[0].1));
-    for k in 1..tiles.len().saturating_sub(1) {
-        let (a, b, c) = (tiles[k - 1], tiles[k], tiles[k + 1]);
-        if (b.0 - a.0, b.1 - a.1) != (c.0 - b.0, c.1 - b.1) {
-            candidates.push(FxVec::tile_center(b.0, b.1));
-        }
-    }
-    candidates.push(end);
-
-    let clear = |a: FxVec, b: FxVec| blocked_stop(map, a, b).is_none();
-    let mut waypoints = Vec::new();
-    let mut anchor = from;
-    let mut k = 0;
-    while k < candidates.len() {
-        let mut j = k;
-        while j + 1 < candidates.len() && j + 1 - k < window && clear(anchor, candidates[j + 1]) {
-            j += 1;
-        }
-        // The start tile's centre is only a waypoint if the unit cannot head past it.
-        if !(j == 0 && candidates[0] == from) {
-            waypoints.push(candidates[j]);
-        }
-        anchor = candidates[j];
-        k = j + 1;
-    }
-    if waypoints.is_empty() {
-        waypoints.push(end);
-    }
-    waypoints
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fx::Fx;
-
-    /// Builds a map from rows of characters: `.` sand, `~` dunes, `r` rock, `#` mountain.
-    fn parse(rows: &[&str]) -> Map {
-        let height = i32::try_from(rows.len()).expect("small");
-        let width = i32::try_from(rows[0].len()).expect("small");
-        let mut map = Map::new(width, height);
-        for (y, row) in (0..).zip(rows) {
-            for (x, c) in (0..).zip(row.chars()) {
-                let terrain = match c {
-                    '.' => Terrain::Sand,
-                    '~' => Terrain::Dunes,
-                    'r' => Terrain::Rock,
-                    '#' => Terrain::Mountain,
-                    _ => panic!("bad map char {c:?}"),
-                };
-                map.set_terrain(x, y, terrain);
-            }
-        }
-        map
-    }
-
-    /// Every step is to a passable neighbour without cutting a corner.
-    fn assert_valid(map: &Map, tiles: &[(i32, i32)]) {
-        for &(x, y) in tiles {
-            assert!(map.is_passable(x, y), "({x}, {y}) in {tiles:?}");
-        }
-        for pair in tiles.windows(2) {
-            let ((ax, ay), (bx, by)) = (pair[0], pair[1]);
-            let (dx, dy) = (bx - ax, by - ay);
-            assert!(
-                dx.abs() <= 1 && dy.abs() <= 1 && (dx, dy) != (0, 0),
-                "{tiles:?}"
-            );
-            if dx != 0 && dy != 0 {
-                assert!(map.is_passable(ax + dx, ay) && map.is_passable(ax, ay + dy));
-            }
-        }
-    }
-
-    /// Reference cheapest costs from `start` to every tile, by Bellman-Ford relaxation.
-    fn reference_costs(map: &Map, start: (i32, i32)) -> Vec<Option<u32>> {
-        let (w, h) = (map.width(), map.height());
-        let idx = |x: i32, y: i32| usize::try_from(y * w + x).expect("in bounds");
-        let mut cost: Vec<Option<u32>> = vec![None; idx(w - 1, h - 1) + 1];
-        cost[idx(start.0, start.1)] = Some(0);
-        let mut changed = true;
-        while changed {
-            changed = false;
-            for y in 0..h {
-                for x in 0..w {
-                    let Some(c) = cost[idx(x, y)] else { continue };
-                    for (dx, dy) in NEIGHBOURS {
-                        let (nx, ny) = (x + dx, y + dy);
-                        if !map.is_passable(nx, ny)
-                            || (dx != 0
-                                && dy != 0
-                                && !(map.is_passable(nx, y) && map.is_passable(x, ny)))
-                        {
-                            continue;
-                        }
-                        let nc = c + path_cost(map, &[(x, y), (nx, ny)]).unwrap();
-                        if cost[idx(nx, ny)].is_none_or(|old| nc < old) {
-                            cost[idx(nx, ny)] = Some(nc);
-                            changed = true;
-                        }
-                    }
-                }
-            }
-        }
-        cost
-    }
+    use crate::map::Terrain;
+    use crate::units::path::path_cost;
+    use crate::units::path::test_support::{
+        assert_valid, parse, plateau_with_ramp, reference_costs,
+    };
 
     #[test]
     fn open_ground_takes_the_octile_path() {
@@ -788,31 +517,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    /// A 12×7 map with a plateau (level 1) east of a cliff in column 5 and a ramp in rows
-    /// 2..=4 climbing it eastward over columns 2..=5 (the world tests use the same map).
-    fn plateau_with_ramp() -> Map {
-        let mut map = Map::new(12, 7);
-        let top = Map::STEPS_PER_LEVEL;
-        for cy in 0..=7 {
-            for cx in 6..=12 {
-                map.set_corner_height(cx, cy, top);
-            }
-        }
-        for cy in 2..=5 {
-            for (cx, height) in (2..=5).zip(0..) {
-                map.set_corner_height(cx, cy, height);
-            }
-        }
-        map
-    }
-
-    #[test]
-    fn path_cost_is_none_for_a_gap() {
-        let map = Map::new(4, 1);
-        assert_eq!(path_cost(&map, &[(0, 0), (2, 0)]), None);
-        assert_eq!(path_cost(&map, &[(0, 0)]), Some(0));
     }
 
     #[test]
@@ -987,63 +691,5 @@ mod tests {
         assert!(!finder.begin((0, 0), (4, 0), &mut budget).unwrap());
         assert_eq!(budget, REDIRECT_MAX_COST - 1);
         assert!(finder.begin((0, 0), (1, 0), &mut budget).unwrap());
-    }
-
-    #[test]
-    fn corners_keep_every_turn_of_the_path() {
-        // In the open, an L of tiles: east along y = 1, then south along x = 4.
-        let map = Map::new(10, 10);
-        let tiles = [(1, 1), (2, 1), (3, 1), (4, 1), (4, 2), (4, 3)];
-        let end = FxVec::tile_center(4, 3);
-        let c = FxVec::tile_center;
-        // Smoothing cuts straight across; corners keep the turn.
-        assert_eq!(smooth(&map, c(1, 1), &tiles, end), [end]);
-        assert_eq!(corners(&map, c(1, 1), &tiles, end), [c(4, 1), end]);
-        // From off the start tile's centre, the centre comes first.
-        let from = FxVec::new(Fx::from_ratio(13, 10), Fx::from_ratio(17, 10));
-        assert_eq!(corners(&map, from, &tiles, end), [c(1, 1), c(4, 1), end]);
-    }
-
-    #[test]
-    fn smoothing_keeps_only_corners_that_block_the_view() {
-        let map = parse(&[
-            "..........",
-            "....#.....",
-            "....#.....",
-            "....#.....",
-            "..........",
-        ]);
-        let mut finder = Pathfinder::new(&map);
-        let start = FxVec::tile_center(1, 3);
-        let end = FxVec::new(Fx::from_ratio(81, 10), Fx::from_ratio(35, 10));
-        let tiles = finder.find((1, 3), (8, 3)).unwrap();
-        let waypoints = smooth(&map, start, &tiles, end);
-        assert_eq!(waypoints.last(), Some(&end));
-        assert!(waypoints.len() <= 3, "{waypoints:?}");
-        let mut at = start;
-        for &w in &waypoints {
-            assert_eq!(blocked_stop(&map, at, w), None, "{at:?} -> {w:?}");
-            at = w;
-        }
-
-        // In the open it is a straight line, even from off the tile centre.
-        let map = Map::new(10, 10);
-        let from = FxVec::new(Fx::from_ratio(13, 10), Fx::from_ratio(17, 10));
-        let tiles = Pathfinder::new(&map).find((1, 1), (8, 4)).unwrap();
-        assert_eq!(
-            smooth(&map, from, &tiles, FxVec::tile_center(8, 4)),
-            [FxVec::tile_center(8, 4)]
-        );
-    }
-
-    #[test]
-    fn regions_split_at_cliffs_and_mountains() {
-        let map = parse(&["..#..", "..#..", "....."]);
-        let finder = Pathfinder::new(&map);
-        assert_eq!(finder.regions[0], finder.regions[4]);
-        let map = parse(&["..#..", "..#..", "..#.."]);
-        let finder = Pathfinder::new(&map);
-        assert_ne!(finder.regions[0], finder.regions[4]);
-        assert_eq!(finder.regions[2], 0);
     }
 }
