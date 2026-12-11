@@ -460,7 +460,7 @@ and `View`. `cargo build --release` builds both into `target/release`.
   shading, mirror and copies; add, duplicate and remove shapes; extras; the shared palette), numbers rounded to
   thousandths.
   The test fight (X-20) is the program's third view (`EditorView::Fight`, shown in the switch only while it
-  runs; `--fight` starts in one). `fight.rs` (no Bevy): `Fight::new` builds a flat 40×28 arena world under the
+  runs; `--fight` starts in one). `fight/` (no Bevy; `counters.rs`, tests only: the shipped roster's roles, X-02): `Fight::new` builds a flat 40×28 arena world under the
   designer's current rules (saved or not) with N units a side, nudged by the seed; `orders` gives each step's
   commands from the world alone (every second, each side's idle armed units attack-move to the enemy nearest
   their middle), so the live view and a run at once give the same fight; `score`/`end` count units, health

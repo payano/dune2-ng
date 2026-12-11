@@ -42,5 +42,36 @@
             harvester: (capacity: 700, gather_rate: 50, unload_rate: 200),
             build: (at: "factory", cost: 1000, time: "16"),
         ),
+        (
+            // Fast and lightly armoured: hunts harvesters and light vehicles, runs from tanks.
+            name: "raider",
+            speed: "4",
+            health: 140,
+            armour: "light",
+            weapon: "machine_gun",
+            sight: 7,
+            build: (at: "factory", cost: 300, time: "6"),
+        ),
+        (
+            // Anti-armour: rockets that beat tanks, but too slow to aim at raiders.
+            name: "lancer",
+            speed: "1.8",
+            health: 170,
+            armour: "light",
+            weapon: "rockets",
+            sight: 7,
+            build: (at: "factory", cost: 450, time: "11"),
+        ),
+        (
+            // Slow, long range: shells bases and slow columns from beyond turret range; raiders
+            // get under its guns.
+            name: "artillery",
+            speed: "1.4",
+            health: 120,
+            armour: "light",
+            weapon: "howitzer",
+            sight: 8,
+            build: (at: "factory", cost: 550, time: "13"),
+        ),
     ],
 )

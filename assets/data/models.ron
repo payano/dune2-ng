@@ -183,5 +183,128 @@
                 ),
             ],
         ),
+        // A raider: a low four-wheeled buggy with a roll cage and a pintle machine gun.
+        (
+            name: "raider",
+            ring: 0.5,
+            parts: [
+                (
+                    name: Body,
+                    shapes: [
+                        // Big soft tyres at the corners, hubs outside.
+                        (form: Cylinder(segments: 12, radius: 0.12, height: 0.1), at: (0.22, 0.12, -0.26),
+                            rot: (0, 0, -90), paint: "rubber", mirror: true, copies: [(0.22, 0.12, 0.24)]),
+                        (form: Prism(sides: 6, bottom: 0.05, top: 0.04, height: 0.02), at: (0.32, 0.12, -0.26),
+                            rot: (0, 0, -90), paint: "body_dark", mirror: true, copies: [(0.32, 0.12, 0.24)]),
+                        // Chassis and a team-coloured body tub with a sloped nose.
+                        (form: Box(size: (0.3, 0.08, 0.7), bevel: 0.02), at: (0.0, 0.14, 0.0), paint: "body_dark"),
+                        (form: Box(size: (0.34, 0.1, 0.4), bevel: 0.025), at: (0.0, 0.22, 0.08), paint: "team"),
+                        (form: Wedge(size: (0.34, 0.1, 0.2), low: 0.03), at: (0.0, 0.22, -0.22),
+                            rot: (0, 180, 0), paint: "team"),
+                        // Mudguards over the front wheels.
+                        (form: Box(size: (0.12, 0.025, 0.2), bevel: 0.008), at: (0.22, 0.25, -0.26),
+                            paint: "team_dark", mirror: true),
+                        // Roll cage: two hoops' uprights and a roof bar.
+                        (form: Box(size: (0.025, 0.16, 0.025)), at: (0.13, 0.35, -0.02), paint: "rubber",
+                            mirror: true, copies: [(0.13, 0.35, 0.2)]),
+                        (form: Box(size: (0.29, 0.025, 0.025)), at: (0.0, 0.43, -0.02), paint: "rubber",
+                            copies: [(0.0, 0.43, 0.09), (0.0, 0.43, 0.2)]),
+                        (form: Box(size: (0.025, 0.025, 0.25)), at: (0.13, 0.43, 0.09), paint: "rubber",
+                            mirror: true),
+                        // Engine block at the back.
+                        (form: Box(size: (0.22, 0.08, 0.12), bevel: 0.015), at: (0.0, 0.3, 0.3), paint: "body_dark"),
+                    ],
+                ),
+                (
+                    name: Turret,
+                    at: (0.0, 0.46, 0.09),
+                    shapes: [
+                        // Pintle mount and a short machine gun with a drum.
+                        (form: Cylinder(segments: 8, radius: 0.035, height: 0.05), paint: "body_dark"),
+                        (form: Box(size: (0.05, 0.05, 0.16), bevel: 0.01), at: (0.0, 0.07, -0.04), paint: "body_dark"),
+                        (form: Cylinder(segments: 6, radius: 0.012, height: 0.34), at: (0.0, 0.075, -0.1),
+                            rot: (-90, 0, 0), paint: "rubber"),
+                        (form: Cylinder(segments: 10, radius: 0.035, height: 0.03), at: (0.04, 0.06, -0.01),
+                            rot: (0, 0, -90), paint: "team_dark"),
+                    ],
+                ),
+            ],
+        ),
+        // A lancer: a tracked carrier with a team-coloured rocket box on a turntable.
+        (
+            name: "lancer",
+            ring: 0.6,
+            parts: [
+                (
+                    name: Body,
+                    shapes: [
+                        (form: Box(size: (0.14, 0.15, 0.82), bevel: 0.05), at: (0.23, 0.075, 0.0),
+                            paint: "rubber", shading: Soft, mirror: true),
+                        (form: Cylinder(segments: 8, radius: 0.05, height: 0.02),
+                            at: (0.3, 0.075, -0.24), rot: (0, 0, -90), paint: "body_dark", mirror: true,
+                            copies: [(0.3, 0.075, 0.0), (0.3, 0.075, 0.24)]),
+                        // Flat hull deck between and over the tracks.
+                        (form: Box(size: (0.52, 0.1, 0.76), bevel: 0.025), at: (0.0, 0.19, 0.02), paint: "body"),
+                        (form: Wedge(size: (0.52, 0.1, 0.14), low: 0.03), at: (0.0, 0.19, -0.42),
+                            rot: (0, 180, 0), paint: "body"),
+                        // Low cab at the front left; a team stripe along each side.
+                        (form: Box(size: (0.18, 0.1, 0.2), bevel: 0.02), at: (-0.14, 0.29, -0.24), paint: "team_dark"),
+                        (form: Box(size: (0.17, 0.04, 0.01)), at: (-0.14, 0.31, -0.345), paint: "glass"),
+                        (form: Box(size: (0.02, 0.04, 0.6)), at: (0.265, 0.2, 0.05), paint: "team", mirror: true),
+                    ],
+                ),
+                (
+                    name: Turret,
+                    at: (0.04, 0.24, 0.12),
+                    shapes: [
+                        (form: Cylinder(segments: 10, radius: 0.12, height: 0.04), paint: "body_dark"),
+                        // The launcher box, raised a little at the front, with tube mouths.
+                        (form: Box(size: (0.34, 0.16, 0.5), bevel: 0.02), at: (0.0, 0.13, -0.1),
+                            rot: (8, 0, 0), paint: "team"),
+                        (form: Cylinder(segments: 8, radius: 0.035, height: 0.08), at: (-0.09, 0.13, -0.34),
+                            rot: (-82, 0, 0), paint: "rubber",
+                            copies: [(0.0, 0.13, -0.34), (0.09, 0.13, -0.34),
+                                (-0.09, 0.21, -0.33), (0.0, 0.21, -0.33), (0.09, 0.21, -0.33)]),
+                    ],
+                ),
+            ],
+        ),
+        // Artillery: a long tracked chassis with an open gun mount and a long raised barrel.
+        (
+            name: "artillery",
+            ring: 0.66,
+            parts: [
+                (
+                    name: Body,
+                    shapes: [
+                        (form: Box(size: (0.14, 0.15, 0.96), bevel: 0.05), at: (0.25, 0.075, 0.0),
+                            paint: "rubber", shading: Soft, mirror: true),
+                        (form: Cylinder(segments: 8, radius: 0.05, height: 0.02),
+                            at: (0.32, 0.075, -0.3), rot: (0, 0, -90), paint: "body_dark", mirror: true,
+                            copies: [(0.32, 0.075, -0.1), (0.32, 0.075, 0.1), (0.32, 0.075, 0.3)]),
+                        (form: Box(size: (0.18, 0.04, 0.9), bevel: 0.012), at: (0.25, 0.17, 0.0),
+                            paint: "team", mirror: true),
+                        (form: Box(size: (0.34, 0.12, 0.86), bevel: 0.025), at: (0.0, 0.18, 0.0), paint: "body"),
+                        // Recoil spades folded up at the back.
+                        (form: Box(size: (0.08, 0.1, 0.03)), at: (0.12, 0.2, 0.46), paint: "hazard", mirror: true),
+                    ],
+                ),
+                (
+                    name: Turret,
+                    at: (0.0, 0.24, 0.12),
+                    shapes: [
+                        // Open-topped gun shield in team colour, and the breech.
+                        (form: Box(size: (0.36, 0.14, 0.34), bevel: 0.02), at: (0.0, 0.07, 0.0), paint: "team"),
+                        (form: Box(size: (0.38, 0.03, 0.36), bevel: 0.01), paint: "team_dark"),
+                        (form: Box(size: (0.12, 0.1, 0.16), bevel: 0.02), at: (0.0, 0.15, -0.08), paint: "body_dark"),
+                        // A long barrel at about 25 degrees, with a muzzle brake.
+                        (form: Cylinder(segments: 8, radius: 0.03, height: 0.7), at: (0.0, 0.16, -0.12),
+                            rot: (-65, 0, 0), paint: "body_dark"),
+                        (form: Box(size: (0.08, 0.05, 0.07)), at: (0.0, 0.45, -0.75), rot: (25, 0, 0),
+                            paint: "rubber"),
+                    ],
+                ),
+            ],
+        ),
     ],
 )

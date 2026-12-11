@@ -327,3 +327,6 @@ mod tests {
         assert_eq!(world.units().len(), 2 * MAX_COUNT as usize);
     }
 }
+
+#[cfg(test)]
+mod counters;

@@ -206,7 +206,10 @@ mod tests {
     fn a_removed_entry_takes_its_comment_with_it() {
         let text = shipped(crate::WEAPONS_FILE);
         let mut weapons: WeaponsFile = load(&text);
-        weapons.weapons.pop();
+        let turret = (weapons.weapons.iter())
+            .position(|w| w.name == "turret_cannon")
+            .expect("shipped");
+        weapons.weapons.remove(turret);
         let out = patch(&text, &weapons).expect("patches");
         assert!(!out.contains("turret_cannon"));
         assert!(!out.contains("Gun turrets: outranges"), "{out}");
