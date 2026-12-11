@@ -1,0 +1,392 @@
+//! Placement through the world: the rules, the command, and what buildings do to movement.
+
+use alloc::vec::Vec;
+
+use super::*;
+use crate::command::Command;
+use crate::fx::{Fx, FxVec};
+use crate::map::{Map, Terrain};
+use crate::rules::tests::rules;
+use crate::world::{UnitId, World};
+
+const P0: PlayerId = PlayerId(0);
+const P1: PlayerId = PlayerId(1);
+/// Kinds of the test rules: 3×3, 2×2 and 1×1.
+const YARD: BuildingKind = BuildingKind(0);
+const PLANT: BuildingKind = BuildingKind(1);
+const POST: BuildingKind = BuildingKind(2);
+
+fn rock_map(width: i32, height: i32) -> Map {
+    let mut map = Map::new(width, height);
+    for y in 0..height {
+        for x in 0..width {
+            map.set_terrain(x, y, Terrain::Rock);
+        }
+    }
+    map
+}
+
+/// The yard of [`base_world`].
+const YARD_ID: BuildingId = BuildingId(0);
+
+/// A rock world with a yard of player 0 at (2, 2), covering (2..5, 2..5).
+fn base_world(width: i32, height: i32) -> World {
+    let mut world = World::new(rules(), rock_map(width, height), 1);
+    world.spawn_building(P0, YARD, (2, 2)).expect("rock");
+    world
+}
+
+fn place(owner: PlayerId, kind: BuildingKind, origin: (i32, i32)) -> Command {
+    Command::PlaceBuilding {
+        owner,
+        kind,
+        origin,
+    }
+}
+
+fn move_to(player: PlayerId, units: &[UnitId], target: FxVec) -> Command {
+    Command::move_to(player, units.to_vec(), target)
+}
+
+/// Steps until every unit is idle; panics past `limit` steps. Checks every tick that no
+/// unit stands on a blocked tile.
+fn run_until_idle(world: &mut World, limit: u32) {
+    for _ in 0..limit {
+        for unit in world.units() {
+            let (x, y) = unit.pos.tile();
+            assert!(world.map().is_passable(x, y), "{unit:?}");
+        }
+        if world.units().iter().all(|u| u.target.is_none()) {
+            return;
+        }
+        world.step(&[]);
+    }
+    panic!("units still moving after {limit} steps");
+}
+
+#[test]
+fn placement_needs_a_known_kind_on_the_map() {
+    let world = base_world(12, 10);
+    assert_eq!(
+        world.can_place(P0, BuildingKind(3), (6, 2)),
+        Err(PlaceError::UnknownKind)
+    );
+    assert_eq!(
+        world.can_place(P0, POST, (-1, 2)),
+        Err(PlaceError::OutOfBounds)
+    );
+    // A 3×3 whose last column would be x = 12, past the edge.
+    assert_eq!(
+        world.can_place(P0, YARD, (10, 2)),
+        Err(PlaceError::OutOfBounds)
+    );
+    assert_eq!(
+        world.can_place(P0, YARD, (i32::MAX, i32::MAX)),
+        Err(PlaceError::OutOfBounds)
+    );
+    assert_eq!(world.can_place(P0, YARD, (6, 2)), Ok(()));
+    assert_eq!(world.can_place(P0, POST, (11, 5)), Err(PlaceError::TooFar));
+}
+
+#[test]
+fn placement_needs_flat_rock() {
+    let mut map = rock_map(12, 10);
+    map.set_terrain(7, 3, Terrain::Sand);
+    map.set_terrain(8, 6, Terrain::Mountain);
+    // A ramp tile: one raised corner.
+    map.set_corner_height(3, 7, 1);
+    let mut world = World::new(rules(), map, 1);
+    world.spawn_building(P0, YARD, (2, 2)).expect("rock");
+    assert_eq!(
+        world.can_place(P0, PLANT, (6, 2)),
+        Err(PlaceError::NotBuildable),
+        "sand"
+    );
+    assert_eq!(
+        world.can_place(P0, PLANT, (7, 5)),
+        Err(PlaceError::NotBuildable),
+        "mountain"
+    );
+    assert_eq!(
+        world.can_place(P0, POST, (2, 6)),
+        Err(PlaceError::NotBuildable),
+        "ramp"
+    );
+    assert_eq!(world.can_place(P0, POST, (5, 6)), Ok(()));
+}
+
+#[test]
+fn a_raised_plateau_is_fine_but_a_cliff_is_not() {
+    // Rock everywhere, the east half raised one level: x = 6 is the cliff column.
+    let mut map = rock_map(12, 8);
+    for cy in 0..=8 {
+        for cx in 7..=12 {
+            map.set_corner_height(cx, cy, Map::STEPS_PER_LEVEL);
+        }
+    }
+    let mut world = World::new(rules(), map, 1);
+    world.spawn_building(P0, YARD, (3, 2)).expect("low ground");
+    assert_eq!(
+        world.can_place(P0, PLANT, (6, 2)),
+        Err(PlaceError::NotBuildable)
+    );
+    assert_eq!(world.can_place(P0, PLANT, (7, 2)), Ok(()), "on the plateau");
+    assert_eq!(world.can_place(P0, PLANT, (4, 5)), Ok(()), "below");
+}
+
+#[test]
+fn placement_avoids_ore_buildings_and_units() {
+    let mut map = rock_map(12, 10);
+    map.set_ore(6, 3, 10);
+    let mut world = World::new(rules(), map, 1);
+    world.spawn_building(P0, YARD, (2, 2)).expect("rock");
+    let unit = world.spawn_with_speed(FxVec::tile_center(3, 7), Fx::ONE);
+    assert_eq!(world.can_place(P0, POST, (6, 3)), Err(PlaceError::Ore));
+    assert_eq!(
+        world.can_place(P0, PLANT, (4, 4)),
+        Err(PlaceError::Building)
+    );
+    assert_eq!(world.can_place(P0, POST, (3, 7)), Err(PlaceError::Unit));
+    assert_eq!(world.can_place(P0, PLANT, (2, 6)), Err(PlaceError::Unit));
+    assert_eq!(world.can_place(P0, PLANT, (4, 6)), Ok(()));
+    // Ore and units are checked against the state of the moment.
+    assert!(world.unit(unit).is_some());
+}
+
+#[test]
+fn placement_must_be_near_the_owners_base() {
+    let mut world = base_world(16, 12);
+    world.spawn_building(P1, YARD, (11, 2)).expect("rock");
+    // The yard ends at x = 4: a gap of 2 tiles is allowed, 3 is not.
+    assert_eq!(world.can_place(P0, POST, (7, 3)), Ok(()));
+    assert_eq!(world.can_place(P0, POST, (8, 3)), Err(PlaceError::TooFar));
+    // Diagonal gaps count by the larger axis.
+    assert_eq!(world.can_place(P0, POST, (7, 7)), Ok(()));
+    assert_eq!(world.can_place(P0, POST, (7, 8)), Err(PlaceError::TooFar));
+    // Player 1's yard does not count for player 0, and the other way round.
+    assert_eq!(world.can_place(P0, POST, (10, 3)), Err(PlaceError::TooFar));
+    assert_eq!(world.can_place(P1, POST, (10, 3)), Ok(()));
+    assert_eq!(
+        world.can_place(PlayerId(2), POST, (7, 3)),
+        Err(PlaceError::TooFar)
+    );
+    // Setup placement skips the distance rule, nothing else.
+    assert!(world.spawn_building(PlayerId(2), POST, (8, 9)).is_ok());
+    assert_eq!(
+        world.spawn_building(PlayerId(2), POST, (8, 9)),
+        Err(PlaceError::Building)
+    );
+}
+
+#[test]
+fn a_base_grows_from_building_to_building() {
+    let mut world = base_world(20, 8);
+    // Each post extends the reach by its own range.
+    for (i, x) in [7, 10, 13, 16].into_iter().enumerate() {
+        assert_eq!(
+            world.can_place(P0, POST, (x + 3, 3)),
+            Err(PlaceError::TooFar)
+        );
+        world.stock(YARD_ID, POST);
+        world.step(&[place(P0, POST, (x, 3))]);
+        assert_eq!(world.buildings().len(), i + 2);
+    }
+}
+
+#[test]
+fn the_command_places_valid_buildings_and_ignores_the_rest() {
+    let mut world = base_world(12, 10);
+    // A second yard in the south-west corner, far from everything tried below.
+    let second = world.spawn_building(P0, YARD, (0, 7)).expect("rock");
+    let unit = world.spawn_with_speed(FxVec::tile_center(8, 8), Fx::ONE);
+    world.stock(YARD_ID, POST);
+    let before = world.clone();
+    // All invalid: unknown kind, off the map, too far, on the yard, on a unit, wrong
+    // owner, and a valid site for a kind that is not ready.
+    let invalid = [
+        place(P0, BuildingKind(9), (6, 2)),
+        place(P0, POST, (12, 0)),
+        place(P0, POST, (10, 9)),
+        place(P0, POST, (3, 3)),
+        place(P0, POST, (8, 8)),
+        place(P1, POST, (6, 2)),
+        place(P0, PLANT, (6, 2)),
+    ];
+    for command in &invalid[..6] {
+        let Command::PlaceBuilding {
+            owner,
+            kind,
+            origin,
+        } = *command
+        else {
+            unreachable!()
+        };
+        assert!(world.can_place(owner, kind, origin).is_err(), "{command:?}");
+    }
+    assert_eq!(world.can_place(P0, PLANT, (6, 2)), Ok(()));
+    world.step(&invalid);
+    let mut idle = before.clone();
+    idle.step(&[]);
+    assert_eq!(world.checksum(), idle.checksum(), "nothing changed");
+    assert!(world.unit(unit).is_some());
+
+    // Two in one tick, applied in order: the first takes the lowest producer's plant, the
+    // second, on top of it, is refused and the second yard keeps its plant.
+    world.stock(YARD_ID, PLANT);
+    world.stock(second, PLANT);
+    world.step(&[place(P0, PLANT, (6, 2)), place(P0, PLANT, (6, 3))]);
+    assert!(world.building(YARD_ID).unwrap().production.queue.is_empty());
+    let rules = world.rules().clone();
+    let kept = &world.building(second).unwrap().production;
+    assert_eq!(kept.ready_building(&rules), Some(PLANT));
+    world.stock(YARD_ID, POST);
+    world.step(&[place(P0, POST, (6, 4))]);
+    let placed: Vec<_> = world
+        .buildings()
+        .iter()
+        .map(|b| (b.id, b.owner, b.kind, b.origin, b.size))
+        .collect();
+    assert_eq!(
+        placed,
+        [
+            (BuildingId(0), P0, YARD, (2, 2), (3, 3)),
+            (BuildingId(1), P0, YARD, (0, 7), (3, 3)),
+            (BuildingId(2), P0, PLANT, (6, 2), (2, 2)),
+            (BuildingId(3), P0, POST, (6, 4), (1, 1)),
+        ]
+    );
+    for (x, y) in [(6, 2), (7, 3), (6, 4), (2, 2), (4, 4)] {
+        assert!(world.map().is_blocked(x, y), "({x}, {y})");
+        assert!(!world.map().is_passable(x, y));
+    }
+    assert!(!world.map().is_blocked(7, 4) && !world.map().is_blocked(8, 2));
+    assert_eq!(world.building_at(7, 3).map(|b| b.id), Some(BuildingId(2)));
+    assert_eq!(world.building_at(7, 4), None);
+    assert_eq!(
+        world.building(BuildingId(3)).map(|b| b.origin),
+        Some((6, 4))
+    );
+    assert_eq!(world.building(BuildingId(4)), None);
+}
+
+#[test]
+fn move_targets_on_buildings_are_refused() {
+    let mut world = base_world(12, 10);
+    let id = world.spawn_with_speed(FxVec::tile_center(8, 8), Fx::ONE);
+    world.step(&[move_to(P0, &[id], FxVec::tile_center(3, 3))]);
+    assert_eq!(world.unit(id).unwrap().target, None);
+}
+
+#[test]
+fn only_the_owner_can_order_a_unit() {
+    let mut world = base_world(12, 10);
+    let mine = world.spawn_with_speed(FxVec::tile_center(8, 8), Fx::ONE);
+    let theirs = world.spawn_with_speed(FxVec::tile_center(9, 8), Fx::ONE);
+    world.unit_mut(theirs).expect("spawned").owner = P1;
+    let target = FxVec::tile_center(10, 6);
+    world.step(&[move_to(P0, &[mine, theirs], target)]);
+    assert_eq!(world.unit(mine).unwrap().target, Some(target));
+    assert_eq!(world.unit(theirs).unwrap().target, None);
+    world.step(&[move_to(P1, &[mine, theirs], FxVec::tile_center(6, 8))]);
+    assert_eq!(world.unit(mine).unwrap().target, Some(target));
+    assert!(world.unit(theirs).unwrap().target.is_some());
+}
+
+#[test]
+fn a_unit_on_its_way_walks_around_a_new_building() {
+    // The yard at (2..5, 2..5); the unit walks along row 6 from west to east.
+    let mut world = base_world(20, 12);
+    let id = world.spawn_with_speed(FxVec::tile_center(0, 6), Fx::from_ratio(1, 4));
+    let target = FxVec::tile_center(18, 6);
+    world.step(&[move_to(P0, &[id], target)]);
+    assert_eq!(world.unit(id).unwrap().path, [target], "straight line");
+    // A 2×2 plant across its line, touching the yard's south-east corner.
+    world.stock(YARD_ID, PLANT);
+    world.step(&[place(P0, PLANT, (5, 5))]);
+    assert_eq!(world.buildings().len(), 2);
+    run_until_idle(&mut world, 400);
+    assert_eq!(world.unit(id).unwrap().pos, target);
+}
+
+#[test]
+fn new_orders_path_around_buildings() {
+    let mut world = base_world(20, 12);
+    let id = world.spawn_with_speed(FxVec::tile_center(1, 8), Fx::from_ratio(1, 3));
+    // A wall of posts south of the yard, down to the map's bottom edge but one row:
+    // the only way east is through the gap at y = 11.
+    for y in 5..11 {
+        world.stock(YARD_ID, POST);
+        world.step(&[place(P0, POST, (4, y))]);
+    }
+    assert_eq!(world.buildings().len(), 7);
+    let target = FxVec::tile_center(8, 8);
+    world.step(&[move_to(P0, &[id], target)]);
+    let path = world.unit(id).unwrap().path.clone();
+    assert!(path.len() > 1, "{path:?}");
+    assert!(path.iter().any(|p| p.tile().1 == 11), "{path:?}");
+    run_until_idle(&mut world, 400);
+    assert_eq!(world.unit(id).unwrap().pos, target);
+}
+
+#[test]
+fn a_target_covered_by_a_building_ends_next_to_it() {
+    let mut world = base_world(16, 10);
+    let id = world.spawn_with_speed(FxVec::tile_center(12, 8), Fx::from_ratio(1, 3));
+    // The order and then, in the same tick, a building on its target.
+    world.stock(YARD_ID, POST);
+    world.step(&[
+        move_to(P0, &[id], FxVec::tile_center(6, 3)),
+        place(P0, POST, (6, 3)),
+    ]);
+    assert!(world.map().is_blocked(6, 3));
+    run_until_idle(&mut world, 400);
+    let (x, y) = world.unit(id).unwrap().pos.tile();
+    assert!((x - 6).abs() <= 1 && (y - 3).abs() <= 1, "({x}, {y})");
+    assert_ne!((x, y), (6, 3));
+}
+
+/// A long search on a 128-tile map split by a wall, so it pauses for the node budget,
+/// with a rock patch and a yard far from the route.
+fn paused_search_world() -> (World, UnitId) {
+    let mut map = Map::new(128, 128);
+    for y in 0..127 {
+        map.set_terrain(64, y, Terrain::Mountain);
+    }
+    for y in 100..110 {
+        for x in 10..20 {
+            map.set_terrain(x, y, Terrain::Rock);
+        }
+    }
+    let mut world = World::new(rules(), map, 1);
+    world.spawn_building(P0, YARD, (10, 100)).expect("rock");
+    let id = world.spawn_with_speed(FxVec::tile_center(2, 2), Fx::ONE);
+    (world, id)
+}
+
+#[test]
+fn placing_a_building_restarts_a_paused_search() {
+    let order = move_to(P0, &[UnitId(0)], FxVec::tile_center(126, 2));
+    let (mut world, id) = paused_search_world();
+    world.step(core::slice::from_ref(&order));
+    assert!(world.unit(id).unwrap().path.is_empty(), "search paused");
+    let before = world.path_queue().collect::<Vec<_>>();
+    assert_eq!(before, [id]);
+    world.stock(YARD_ID, POST);
+    world.step(&[place(P0, POST, (14, 100))]);
+    assert_eq!(world.buildings().len(), 2);
+    while world.unit(id).unwrap().path.is_empty() {
+        world.step(&[]);
+    }
+
+    // The same as a world that had the building from the start.
+    let (mut reference, _) = paused_search_world();
+    reference.spawn_building(P0, POST, (14, 100)).expect("rock");
+    reference.step(&[order]);
+    while reference.unit(id).unwrap().path.is_empty() {
+        reference.step(&[]);
+    }
+    assert_eq!(
+        world.unit(id).unwrap().path,
+        reference.unit(id).unwrap().path
+    );
+}
