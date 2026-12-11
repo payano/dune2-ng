@@ -21,8 +21,9 @@
 //! ```
 //!
 //! Terrain letters: `s` sand, `d` dunes, `r` rock, `m` mountain. Levels are digits `0` to
-//! [`MAX_LEVEL`](game_core::relief::MAX_LEVEL). The corner heights the game uses are not stored: they follow from the levels
-//! and ramps by the rule all maps share ([`game_core::relief`]). Terrain and levels are
+//! [`MAX_LEVEL`](game_core::map::relief::MAX_LEVEL). The corner heights the game uses are not
+//! stored: they follow from the levels and ramps by the rule all maps share
+//! ([`game_core::map::relief`]). Terrain and levels are
 //! independent: a mountain stands high because its level is. A ramp `(x, y, East)` has its top
 //! tile (first lane, on the cliff ring) at `(x, y)` and runs east, down one level; its three
 //! lanes lie to the right looking downhill, and it is four tiles long. Ore amounts are in ore

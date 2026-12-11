@@ -1,6 +1,6 @@
 //! Map files and maps the tests of this module share.
 
-use game_core::mapgen::{self, MapGenParams};
+use game_core::map::mapgen::{self, MapGenParams};
 use game_core::{Map, Relief, Terrain};
 
 use super::{MapData, MapError, map_from_str};

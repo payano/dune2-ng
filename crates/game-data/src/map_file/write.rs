@@ -1,7 +1,7 @@
 //! Writing a map as a file: its RON form ([`MapData::to_file`]) and the commented text
 //! ([`file_text`]).
 
-use game_core::relief::MAX_LEVEL;
+use game_core::map::relief::MAX_LEVEL;
 use game_core::{Relief, Terrain};
 
 use super::{

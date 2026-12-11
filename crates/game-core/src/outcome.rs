@@ -137,12 +137,12 @@ mod tests {
     use alloc::vec::Vec;
 
     use super::*;
-    use crate::combat::Target;
     use crate::command::{Command, Order};
     use crate::fx::FxVec;
     use crate::map::{Map, Terrain};
     use crate::rules::tests::rules;
     use crate::rules::{BuildingKind, UnitKind};
+    use crate::units::combat::Target;
 
     const P0: PlayerId = PlayerId(0);
     const P1: PlayerId = PlayerId(1);

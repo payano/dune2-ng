@@ -1,6 +1,6 @@
 //! Why no starting world could be made ([`StartError`]).
 
-use game_core::mapgen::MapGenParams;
+use game_core::map::mapgen::MapGenParams;
 
 use crate::{BaseProblem, PLAYERS, PieceProblem, START_BUILDING};
 

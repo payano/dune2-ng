@@ -19,7 +19,7 @@ use crate::bases::placed_bases;
 use crate::pieces::spawn_placed_building;
 use crate::siting::{field_drives, full_room, room, without_own_ore};
 use crate::{BaseProblem, PLAYERS, PieceProblem, START_BUILDING, check_placed_unit};
-use game_core::path::Pathfinder;
+use game_core::units::path::Pathfinder;
 use game_core::{PlayerId, Rules, World};
 use game_data::MapData;
 

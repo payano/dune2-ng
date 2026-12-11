@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use game_core::Relief;
-use game_core::relief::MAX_LEVEL;
+use game_core::map::relief::MAX_LEVEL;
 
 use crate::editor::edit::Op;
 

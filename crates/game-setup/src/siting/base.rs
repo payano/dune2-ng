@@ -3,7 +3,7 @@
 
 use std::cmp::Reverse;
 
-use game_core::path;
+use game_core::units::path;
 use game_core::{BuildingId, BuildingKind, Map, PlaceError, PlayerId, World};
 
 use super::ore::{OwnOreGuess, drive_to_ore, reaches_ore, to_ore, without_own_ore};

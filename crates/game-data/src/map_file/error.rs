@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use game_core::relief::MAX_LEVEL;
+use game_core::map::relief::MAX_LEVEL;
 use game_core::{Map, Terrain};
 
 use super::{MAP_FORMAT_VERSION, MAX_STARTS, MIN_STARTS, OLDEST_MAP_FORMAT_VERSION};

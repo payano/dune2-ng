@@ -176,7 +176,8 @@ pub fn status(
                 };
             }
             let percent = production.progress * 100 / recipe.ticks;
-            let due = game_core::production::due(recipe, production.progress, production.spent);
+            let due =
+                game_core::base::production::due(recipe, production.progress, production.spent);
             Status::Building {
                 count,
                 percent,

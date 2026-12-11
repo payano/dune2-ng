@@ -403,7 +403,7 @@ fn triangle_corners(cx: i32, cz: i32, main_diagonal: bool, tri: usize) -> [(i32,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use game_core::mapgen::{self, MapGenParams};
+    use game_core::map::mapgen::{self, MapGenParams};
     use game_core::{Map, Terrain};
 
     fn plateau() -> Surface {

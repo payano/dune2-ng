@@ -455,7 +455,7 @@ pub fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use game_core::mapgen::{self, MapGenParams};
+    use game_core::map::mapgen::{self, MapGenParams};
     use game_core::{Fx, FxVec};
 
     /// A 20×16 map with a level-1 plateau over tiles 3..15 × 3..12 (cliff ring included).

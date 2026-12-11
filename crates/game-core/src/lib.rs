@@ -24,43 +24,34 @@
 extern crate alloc;
 
 pub mod ai;
-pub mod building;
-pub mod combat;
+pub mod base;
 pub mod command;
-pub mod crowd;
 pub mod destruction;
-pub mod economy;
 pub mod fx;
-mod grid;
 pub mod map;
-pub mod mapgen;
 pub mod outcome;
-pub mod path;
-pub mod power;
-pub mod production;
-pub mod relief;
 pub mod rng;
 pub mod rules;
-pub mod vision;
+pub mod units;
 pub mod world;
 
 pub use ai::{Ai, AiConfig};
-pub use building::{Building, BuildingId, PlaceError};
-pub use combat::{Projectile, ProjectileId, Target};
+pub use base::building::{Building, BuildingId, PlaceError};
+pub use base::economy::{Harvest, Job, Threat};
+pub use base::power::Power;
+pub use base::production::{Item, Production, QUEUE_LIMIT};
 pub use command::{Command, Order};
 pub use destruction::{Event, Wreck, WreckId, Wrecked};
-pub use economy::{Harvest, Job, Threat};
 pub use fx::{Fx, FxVec};
+pub use map::mapgen::MapGenParams;
+pub use map::relief::{Ramp, Relief};
+pub use map::vision::{Remembered, Sight, Vision};
 pub use map::{Map, Terrain, Tile};
-pub use mapgen::MapGenParams;
 pub use outcome::{Outcome, Standing};
-pub use power::Power;
-pub use production::{Item, Production, QUEUE_LIMIT};
-pub use relief::{Ramp, Relief};
 pub use rng::Rng;
 pub use rules::{
     ArmourKind, BuildingKind, BuildingType, HarvesterStats, PlayerId, Recipe, Rules,
     RulesChangeError, RulesError, UnitKind, UnitType, WeaponKind, WeaponType,
 };
-pub use vision::{Remembered, Sight, Vision};
+pub use units::combat::{Projectile, ProjectileId, Target};
 pub use world::{TICKS_PER_SECOND, Unit, UnitId, World};
