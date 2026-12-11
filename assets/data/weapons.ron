@@ -62,6 +62,36 @@
             projectile_speed: "16",
             versus: {"light": 100, "heavy": 75, "structure": 50},
         ),
+        (
+            // The raider's gun: many light rounds. Shreds light armour, scratches heavy.
+            name: "machine_gun",
+            damage: 8,
+            range: "4",
+            reload: "0.25",
+            projectile_speed: "20",
+            versus: {"light": 100, "heavy": 80, "structure": 20},
+        ),
+        (
+            // The lancer's rockets: slow to reload, made to punch through heavy armour, poor
+            // against light vehicles that are hard to hit squarely.
+            name: "rockets",
+            damage: 60,
+            range: "6",
+            reload: "2",
+            projectile_speed: "10",
+            versus: {"light": 30, "heavy": 160, "structure": 75},
+        ),
+        (
+            // Artillery: outranges turrets and lobs shells over ridges, but a shell lands
+            // where the target was, so anything moving fast slips out from under it.
+            name: "howitzer",
+            damage: 70,
+            range: "8",
+            reload: "3.5",
+            projectile_speed: "7",
+            arc: (rise: "0.6", hit_radius: "0.5"),
+            versus: {"light": 100, "heavy": 80, "structure": 120},
+        ),
     ],
     // A pass over a tank takes about a quarter of its health; one parked under it the whole
     // storm does not survive.
