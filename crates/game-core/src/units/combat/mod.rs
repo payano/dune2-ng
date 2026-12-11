@@ -39,12 +39,14 @@
 //! down. Projectiles never hit anything but their target.
 //!
 //! # Clear lines
-//! A direct-fire weapon ([`Flight::Direct`]) fires only along a clear line: the straight
-//! line from its muzzle to the target's point, sampled as a shell's flight is, must stay
-//! above the ground. A shooter standing its ground (a unit without an attack, attack-move or
-//! guard order, an armed building) takes only targets it has a clear line to; a unit that
-//! chases counts a target without one as out of range, and closes in. Lobbed shells
-//! ([`Flight::Arc`]) need no clear line.
+//! A weapon fires only along a clear line: the path its shell would fly from its muzzle to
+//! the target's point, sampled as the shell's flight is, must stay above the ground. For
+//! direct fire ([`Flight::Direct`]) that is the straight line; for a lobbed shell
+//! ([`Flight::Arc`]) the arc worked out as at launch, tick by tick, so a gun never lobs
+//! shells into a mountain taller than its arc. A shooter standing its ground (a unit without
+//! an attack, attack-move or guard order, an armed building) takes only targets it has a
+//! clear line to; a unit that chases counts a target without one as out of range, and drives
+//! to the nearest spot it has one from.
 //!
 //! # Picking targets
 //! Each tick, in unit id order, every armed unit settles its aim by its current order:
@@ -95,11 +97,15 @@ mod units;
 pub use buildings::muzzle;
 pub use projectiles::{ArcPath, BUILDING_HIT_LIFT, HIT_LIFT, MUZZLE_LIFT, SAMPLE};
 
+use projectiles::Shot;
+
 use crate::base::building::{Building, BuildingId};
 #[cfg(doc)]
 use crate::destruction::Event;
 use crate::fx::{Fx, FxVec};
-use crate::rules::{Flight, PlayerId, Rules, WeaponKind, WeaponType};
+#[cfg(doc)]
+use crate::rules::Flight;
+use crate::rules::{PlayerId, Rules, WeaponKind, WeaponType};
 use crate::world::{Unit, UnitId, World};
 
 /// What a unit aims at or a projectile flies to.
@@ -238,7 +244,10 @@ impl World {
 
     /// Whether `line` lets a shooter at `from` take `target` at its point `point`.
     fn line_allows(&self, line: Line, from: FxVec, target: Target, point: FxVec) -> bool {
-        line == Line::Any || self.clear_shot(from, target, point)
+        match line {
+            Line::Any => true,
+            Line::Clear(shot) => self.clear_shot(shot, from, target, point),
+        }
     }
 
     /// The nearest enemy of `player` sees within `reach` of `centre` (along a clear line from
@@ -296,19 +305,16 @@ impl World {
 /// module docs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Line {
-    /// Any target within reach: arcs fly over terrain, and a chaser closes in.
+    /// Any target within reach: a chaser looking for a target, which closes in on it.
     Any,
-    /// Only targets a straight shot from the shooter reaches without the ground catching it.
-    Clear,
+    /// Only targets this shot reaches without the ground catching it.
+    Clear(Shot),
 }
 
 impl Line {
-    /// What a shooter that stands its ground with `weapon` needs.
-    fn holding(weapon: &WeaponType) -> Line {
-        match weapon.flight {
-            Flight::Direct => Line::Clear,
-            Flight::Arc { .. } => Line::Any,
-        }
+    /// What a shooter with `weapon` needs to fire.
+    fn of(weapon: &WeaponType) -> Line {
+        Line::Clear(Shot::of(weapon))
     }
 }
 
