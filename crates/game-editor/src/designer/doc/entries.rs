@@ -170,6 +170,7 @@ fn blank_weapon() -> WeaponDef {
         range: decimal("4"),
         reload: decimal("1"),
         projectile_speed: decimal("10"),
+        arc: None,
         versus: std::collections::BTreeMap::new(),
     }
 }

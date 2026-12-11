@@ -76,7 +76,8 @@ world.checksum()       // u64 over all state, for desync detection and tests
   - `map/`: the tile map itself (`mod.rs`), `grid.rs` (row-major tile indexing: `index`, `tile_at`, `len`,
     cast-free for in-bounds tiles, shared by every per-tile layer), `relief/`, `mapgen/` and `vision/`.
   - `units/`: `path/` (costs in `mod.rs`, `search.rs`, `regions.rs`, `smooth.rs`), `crowd/` and `combat/`
-    (shared rules and target queries in `mod.rs`; `units.rs`, `buildings.rs`, `projectiles.rs`).
+    (shared rules and target queries in `mod.rs`; `units.rs`, `buildings.rs`, `projectiles/` with the pure
+    flight geometry in `flight.rs`).
   - `base/`: `building/` (`footprint.rs`, `placement.rs`), `production/` (`world.rs`: the commands and the
     step; `exit.rs`: where a made unit rolls out), `power.rs` and `economy/` (`search.rs`: ore and dock
     searches; `harvesters/`: the loop, with `threats.rs`).
@@ -182,10 +183,10 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
 - `view/storm.rs`: `StormPlugin` (M3-08): the sim's storm as a cloud of translucent dust puffs filling its
   radius, piled up toward the middle and circling it in game time; it follows the storm between ticks, grows
   as the storm forms and thins before it ends, and shows through the fog.
-- `view/combat.rs`: `CombatViewPlugin` (M3-01): a glowing ball with a streak per sim projectile (interpolated
-  like units, at muzzle height), a fading fire puff where each vanished projectile was heading, and health
-  bars (gizmos over everything, along the screen's horizontal) over damaged units and buildings and selected
-  units. Turrets turn toward each unit's `aim` in `units.rs` (`UnitView::turret`).
+- `view/combat/`: `CombatViewPlugin` (M3-01; `shells.rs`, `bars.rs`): a glowing ball with a streak per sim
+  projectile (interpolated between ticks in 3D at its sim height, M3-10), a fading fire puff at each
+  `Event::ShellLanded`, and health bars (gizmos over everything, along the screen's horizontal) over damaged
+  units and buildings and selected units. Turrets turn toward each unit's `aim` in `units.rs` (`UnitView::turret`).
 - `input/groups.rs`: `GroupsPlugin` (M2-12): ten control groups (`ControlGroups`, client-side unit ids): Ctrl+number
   saves, Shift+number adds, number selects, a second press within 0.35 s moves the camera to the group.
   Rings on the ground under selected units (separate entities, so they do not count toward picking bounds) and a
@@ -611,20 +612,34 @@ Today (`game-core`):
   order (`Attack`: the target, chased; `AttackMove`/`Guard`: the nearest enemy within range plus
   `chase_range` of the unit or the guarded point, chased, then back on the way or to the post; anything else:
   the nearest enemy in range, without changing course), then fire when it is in range and `cooldown` is 0,
-  launching a guided `Projectile` (sorted by id, in the checksum). After movement, projectiles fly toward
-  their target's current point and hit it on arrival (`damage_to` its armour); then units and buildings at 0
-  health are removed (`destruction.rs`). An `Attack` ends when
+  launching a `Projectile` (sorted by id, in the checksum). After movement, projectiles fly (M3-10, below) and
+  hit on arrival (`damage_to` its armour); then units and buildings at 0 health are removed
+  (`destruction.rs`). An `Attack` ends when
   its target is gone, an `AttackMove` when the unit stops with no aim, a `Guard` when an order is queued
   after it. Only armed units take these orders; harvesters are never armed. Armed buildings (M3-16:
   `BuildingType::weapon`, the gun turret) fight after the units, in id order, like units without orders: from
   `muzzle` (the footprint's middle), keep their `Building::aim` while it is an enemy in sight and range, else take
   the nearest (units first), and fire when `Building::cooldown` is 0 (both in the checksum); while their owner is
   short of power they have no aim and hold fire.
+  Shells in fixed-point 3D (M3-10): a `Projectile` has a height in height steps beside its map position. It
+  leaves `MUZZLE_LIFT` (1.75 steps, the fog-of-war eye) over the shooter's ground and flies at `HIT_LIFT` (1 step)
+  over a unit or `BUILDING_HIT_LIFT` (4 steps, a level) over a building's nearest point. A weapon's `Flight`
+  (`weapons.ron`: no `arc` block is `Direct`) sets its `Course`: `Guided` re-aims every tick and flies the
+  straight line from where it is; `Arc(ArcPath)` is fixed at launch (`ceil(length / speed)` ticks, even steps over
+  the ground, a parabola `rise × length` over the straight line at its middle) and lands on the target's point
+  at launch, hitting only if the target is then within `hit_radius`. Each tick's stretch is sampled every
+  `SAMPLE` (¼ tile) against `Map::height_at`; a shell below the ground there lands at that sample without
+  effect. Every landing records `Event::ShellLanded`. Direct-fire shooters need a clear line (the same check from
+  muzzle to target): units without a chasing order and armed buildings take only targets they have one to;
+  chasers count a target without one as out of range and drive to the nearest firing spot
+  (`World::firing_spot`: a tile in their region within range less half a tile, with a clear line), else at the
+  target, planning again once their goal stops being one.
 - `destruction.rs` (M3-03): at the end of each step, wrecks whose time is up are cleared, then units and then
   buildings at 0 health are removed in id order (a building's tiles are unblocked, the pathfinder refreshed).
   Each leaves a `Wreck` (sorted by id, in the checksum: what it was, owner, position, expiry tick) lasting the
   rules' `wreck_ticks` (units) or `ruin_ticks` (buildings) from `weapons.ron`; wrecks are scenery and block
-  nothing. Each removal records an `Event` (`UnitDestroyed`, `BuildingDestroyed`, with the wreck's id) in
+  nothing. Each removal records an `Event` (`UnitDestroyed`, `BuildingDestroyed`, with the wreck's id; shells
+  record `ShellLanded` as they come down, before the removals) in
   `World::events`, which every step empties first: the step's output for the client, not state, so not in the
   checksum.
 - `storm/` (M3-08): the map hazard that threatens everyone. With storm stats in the rules (`weapons.ron`'s
@@ -706,8 +721,8 @@ Later:
   changed tiles are `refresh`ed, and `run_until`/`nearest` stop as soon as the answer is known.
 - `Map::height_at(FxVec)` gives the ground height under a point (bilinear over the tile's corners, exact on
   flat ground and ramps).
-- Units move on the 2D grid (`FxVec`); their height comes from the map. Only projectiles and aircraft carry a
-  fixed-point height of their own.
+- Units move on the 2D grid (`FxVec`); their height comes from the map. Only projectiles (M3-10) and aircraft
+  (later) carry a fixed-point height of their own, in the same height steps as `Map::height_at`.
 - Line of sight (fog of war, direct fire) samples terrain height along the line with integer maths.
 
 ## Data files (`game-data`)

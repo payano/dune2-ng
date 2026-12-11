@@ -4,7 +4,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use super::{ArmourKind, Recipe, Rules};
+use super::{ArmourKind, Flight, Recipe, Rules};
 use crate::fx::Fx;
 
 /// Why a [`Rules`] table is unusable.
@@ -88,9 +88,11 @@ impl fmt::Display for RulesError {
             RulesError::BadWeapon(name) => write!(
                 f,
                 "weapon `{name}`: damage 1..={}, range up to {} tiles, positive reload and \
-                 projectile speed, and one versus entry (at most {}%) per armour type",
+                 projectile speed, an arc's rise up to {} and hit radius up to the range limit, \
+                 and one versus entry (at most {}%) per armour type",
                 Rules::MAX_HEALTH,
                 Rules::MAX_RANGE.to_int_floor(),
+                Rules::MAX_RISE.to_int_floor(),
                 Rules::MAX_VERSUS
             ),
             RulesError::BadChaseRange => write!(
@@ -235,6 +237,7 @@ impl Rules {
                 || !range(w.range)
                 || w.reload == 0
                 || w.projectile_speed <= Fx::ZERO
+                || !flight_fits(w.flight)
                 || !self.versus_fits(&w.versus)
         }) {
             return Err(RulesError::BadWeapon(w.name.clone()));
@@ -296,6 +299,19 @@ impl Rules {
 }
 
 /// Whether the names of one table are all non-empty and different from each other.
+/// Whether `flight`'s numbers are within their bounds (see [`Flight`]).
+fn flight_fits(flight: Flight) -> bool {
+    match flight {
+        Flight::Direct => true,
+        Flight::Arc { rise, hit_radius } => {
+            rise >= Fx::ZERO
+                && rise <= Rules::MAX_RISE
+                && hit_radius > Fx::ZERO
+                && hit_radius <= Rules::MAX_RANGE
+        }
+    }
+}
+
 fn check_names<'a>(names: impl Iterator<Item = &'a str>) -> Result<(), RulesError> {
     let mut seen: Vec<&str> = Vec::new();
     for name in names {
@@ -398,6 +414,24 @@ mod tests {
         assert_eq!(weapon(|w| w.range = Rules::MAX_RANGE + Fx::EPSILON), bad);
         assert_eq!(weapon(|w| w.reload = 0), bad);
         assert_eq!(weapon(|w| w.projectile_speed = Fx::ZERO), bad);
+        fn arc(rise: Fx, hit_radius: Fx) -> Flight {
+            Flight::Arc { rise, hit_radius }
+        }
+        assert_eq!(weapon(|w| w.flight = arc(-Fx::EPSILON, Fx::ONE)), bad);
+        assert_eq!(
+            weapon(|w| w.flight = arc(Rules::MAX_RISE + Fx::EPSILON, Fx::ONE)),
+            bad
+        );
+        assert_eq!(weapon(|w| w.flight = arc(Fx::ONE, Fx::ZERO)), bad);
+        assert_eq!(
+            weapon(|w| w.flight = arc(Fx::ONE, Rules::MAX_RANGE + Fx::EPSILON)),
+            bad
+        );
+        assert_eq!(
+            weapon(|w| w.flight = arc(Rules::MAX_RISE, Rules::MAX_RANGE)),
+            Ok(())
+        );
+        assert_eq!(weapon(|w| w.flight = arc(Fx::ZERO, Fx::HALF)), Ok(()));
         assert_eq!(
             weapon(|w| {
                 w.versus.pop();

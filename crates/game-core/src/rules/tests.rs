@@ -153,6 +153,7 @@ pub(crate) fn rules() -> Rules {
             range: Fx::from_int(3),
             reload: 5,
             projectile_speed: Fx::HALF,
+            flight: Flight::Direct,
             versus: vec![100, 50],
         }],
         chase_range: Fx::from_int(2),

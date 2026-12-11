@@ -216,6 +216,21 @@ mod tests {
     }
 
     #[test]
+    fn a_weapon_takes_an_arc_and_gives_it_up() {
+        let text = shipped(crate::WEAPONS_FILE);
+        let mut weapons: WeaponsFile = load(&text);
+        weapons.weapons[0].arc = Some(crate::ArcDef {
+            rise: "0.75".parse().expect("a decimal"),
+            hit_radius: "0.5".parse().expect("a decimal"),
+        });
+        let out = patch(&text, &weapons).expect("patches");
+        assert_eq!(load::<WeaponsFile>(&out), weapons);
+        assert!(out.contains("Gun turrets: outranges"), "{out}");
+        weapons.weapons[0].arc = None;
+        assert_eq!(patch(&out, &weapons).expect("patches"), text);
+    }
+
+    #[test]
     fn optional_fields_come_and_go() {
         let text = shipped(crate::UNITS_FILE);
         let mut units: UnitsFile = load(&text);

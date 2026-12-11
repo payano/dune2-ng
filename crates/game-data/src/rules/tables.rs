@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use game_core::{
-    ArmourKind, BuildingKind, BuildingType, HarvesterStats, Recipe, StormType, TICKS_PER_SECOND,
-    UnitType, WeaponKind, WeaponType,
+    ArmourKind, BuildingKind, BuildingType, Flight, HarvesterStats, Recipe, StormType,
+    TICKS_PER_SECOND, UnitType, WeaponKind, WeaponType,
 };
 
 use crate::ticks::seconds_to_ticks;
@@ -170,6 +170,14 @@ pub(super) fn weapon_types(
                 reload: seconds_to_ticks(def.reload).ok_or_else(|| error("reload", &def.reload))?,
                 projectile_speed: (def.projectile_speed.to_fx_per(ticks_per_second()))
                     .ok_or_else(|| error("projectile speed", &def.projectile_speed))?,
+                flight: match &def.arc {
+                    None => Flight::Direct,
+                    Some(arc) => Flight::Arc {
+                        rise: (arc.rise.to_fx()).ok_or_else(|| error("arc rise", &arc.rise))?,
+                        hit_radius: (arc.hit_radius.to_fx())
+                            .ok_or_else(|| error("arc hit radius", &arc.hit_radius))?,
+                    },
+                },
                 versus,
             })
         })
@@ -387,6 +395,22 @@ mod tests {
         // 10 tiles a second is half a tile a tick; one second is 20 ticks.
         assert_eq!((gun.projectile_speed, gun.reload), (Fx::HALF, 20));
         assert_eq!(gun.versus, [100], "left out: full damage");
+        assert_eq!(gun.flight, Flight::Direct, "no arc: direct fire");
+        let lob = WEAPONS.replace(
+            r#"reload: "1""#,
+            r#"reload: "1", arc: Some((rise: "0.5", hit_radius: "0.75"))"#,
+        );
+        let rules = rules_from_str(&ok, buildings, &lob).unwrap();
+        assert_eq!(
+            rules.unit_weapon(UnitKind(0)).expect("armed").flight,
+            Flight::Arc {
+                rise: Fx::HALF,
+                hit_radius: Fx::from_ratio(3, 4)
+            }
+        );
+        let steep = lob.replace(r#"rise: "0.5""#, r#"rise: "5""#);
+        let error = rules_from_str(&ok, buildings, &steep).unwrap_err();
+        assert!(error.to_string().contains("weapon `w`"), "{error}");
         assert_eq!(rules.chase_range, Fx::from_int(2));
         assert_eq!((rules.wreck_ticks, rules.ruin_ticks), (30, 0));
         assert_eq!(

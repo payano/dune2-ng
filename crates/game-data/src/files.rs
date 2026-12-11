@@ -160,6 +160,18 @@ pub struct WeaponsFile {
     pub storm: Option<StormDef>,
 }
 
+/// How a weapon in `weapons.ron` lobs its shells (see
+/// [`Flight::Arc`](game_core::Flight::Arc)).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArcDef {
+    /// How high the arc rises over the straight line at its middle, in height steps per tile
+    /// of the shot's length.
+    pub rise: Decimal,
+    /// How near where the shell lands its target must be to take the hit, in tiles.
+    pub hit_radius: Decimal,
+}
+
 /// The storm in `weapons.ron` (see [`StormType`](game_core::StormType)).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -196,6 +208,9 @@ pub struct WeaponDef {
     pub reload: Decimal,
     /// Projectile speed in tiles per second at 1× game speed.
     pub projectile_speed: Decimal,
+    /// Present for a weapon that lobs its shells in an arc; absent for direct fire.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arc: Option<ArcDef>,
     /// Percent of `damage` dealt to each armour type, by name; armour types left out take
     /// 100%.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

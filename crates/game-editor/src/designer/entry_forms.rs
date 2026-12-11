@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use bevy_egui::egui;
-use game_data::{BuildDef, BuildingDef, HarvesterDef, UnitDef, WeaponDef};
+use game_data::{ArcDef, BuildDef, BuildingDef, Decimal, HarvesterDef, UnitDef, WeaponDef};
 
 use super::doc::{DataDoc, Table};
 use super::form::{Form, Rename, form};
@@ -240,14 +240,50 @@ pub(super) fn weapon_form(
         );
         f.decimal(
             "projectile speed",
-            "tiles per second",
+            "tiles per second over the ground",
             &mut weapon.projectile_speed,
         );
+        arc_rows(f, &mut weapon.arc);
         f.heading("Damage against armour (%)");
         for armour in &lists.armours {
             versus_row(f, &mut weapon.versus, armour);
         }
     })
+}
+
+/// Whether the weapon lobs its shells, and if so how high and how near they must land.
+fn arc_rows(f: &mut Form<'_>, arc: &mut Option<ArcDef>) {
+    let mut lobs = arc.is_some();
+    f.flag(
+        "lobs shells",
+        "fires in an arc to where the target was, over terrain in the way; \
+         otherwise straight at the target, which ridges can stop",
+        &mut lobs,
+    );
+    match (lobs, &*arc) {
+        (true, None) => {
+            // A gentle arc that must land within half a tile, to tune from.
+            let half = Decimal::new(5, 1);
+            *arc = Some(ArcDef {
+                rise: half,
+                hit_radius: half,
+            });
+        }
+        (false, Some(_)) => *arc = None,
+        _ => {}
+    }
+    if let Some(arc) = arc {
+        f.decimal(
+            "arc rise",
+            "height steps the arc climbs over the straight line at its middle, per tile",
+            &mut arc.rise,
+        );
+        f.decimal(
+            "hit radius",
+            "tiles from where the shell lands that the target may be and still take the hit",
+            &mut arc.hit_radius,
+        );
+    }
 }
 
 /// One armour's percentage; armours not listed take 100.
