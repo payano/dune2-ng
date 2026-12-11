@@ -27,6 +27,7 @@ use crate::fx::{Fx, FxVec};
 #[cfg(doc)]
 use crate::rules::Rules;
 use crate::rules::{BuildingKind, PlayerId, UnitKind};
+use crate::units::combat::ProjectileId;
 use crate::world::{UnitId, World};
 
 /// Identifies a wreck for the lifetime of a world; assigned in increasing order and never
@@ -95,6 +96,17 @@ pub enum Event {
         size: (i32, i32),
         /// The ruin it left, if any.
         wreck: Option<WreckId>,
+    },
+    /// A shell came down (see [`combat`](crate::units::combat)): on its target, where its
+    /// target was, or on terrain in its way. Recorded during the step, before its
+    /// destructions.
+    ShellLanded {
+        /// The projectile, now gone.
+        projectile: ProjectileId,
+        /// Where it came down, in tile units.
+        pos: FxVec,
+        /// Its height there, in height steps.
+        height: Fx,
     },
     /// A player lost: nothing left that can fight or build (see [`outcome`](crate::outcome)).
     /// Follows the destructions of the same step.
@@ -245,11 +257,11 @@ mod tests {
         let mut events = Vec::new();
         for _ in 0..limit {
             world.step(&[]);
-            // Defeats are the outcome's (tested there).
+            // Defeats are the outcome's and landings combat's (tested there).
             let destructions = world
                 .events()
                 .iter()
-                .filter(|e| !matches!(e, Event::PlayerDefeated { .. }));
+                .filter(|e| !matches!(e, Event::PlayerDefeated { .. } | Event::ShellLanded { .. }));
             events.extend(destructions.cloned());
             if done(world) {
                 break;
@@ -396,6 +408,7 @@ mod tests {
                 Event::UnitDestroyed { unit, .. } => (0, unit.0),
                 Event::BuildingDestroyed { building, .. } => (1, building.0),
                 Event::PlayerDefeated { player } => (2, u32::from(player.0)),
+                Event::ShellLanded { projectile, .. } => (3, projectile.0),
             })
             .collect();
         assert_eq!(order, [(0, a.0), (0, b.0), (1, post.0)]);

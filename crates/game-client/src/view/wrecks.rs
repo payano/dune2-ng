@@ -305,7 +305,7 @@ fn explode(
                     }
                 }
             }
-            Event::PlayerDefeated { .. } => {}
+            Event::PlayerDefeated { .. } | Event::ShellLanded { .. } => {}
         }
     }
 }

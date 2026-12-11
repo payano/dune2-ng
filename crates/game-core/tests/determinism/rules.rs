@@ -1,8 +1,8 @@
 //! The test rules table and the building kinds the scenario uses by name.
 
 use game_core::{
-    ArmourKind, BuildingKind, BuildingType, Fx, HarvesterStats, Recipe, Rules, StormType, UnitType,
-    WeaponKind, WeaponType,
+    ArmourKind, BuildingKind, BuildingType, Flight, Fx, HarvesterStats, Recipe, Rules, StormType,
+    UnitType, WeaponKind, WeaponType,
 };
 
 pub(crate) const YARD: BuildingKind = BuildingKind(0);
@@ -110,6 +110,7 @@ pub(crate) fn rules() -> Rules {
                 range: Fx::from_ratio(5, 2),
                 reload: 8,
                 projectile_speed: Fx::from_ratio(3, 4),
+                flight: Flight::Direct,
                 versus: vec![100, 60, 30],
             },
             WeaponType {
@@ -118,6 +119,7 @@ pub(crate) fn rules() -> Rules {
                 range: Fx::from_int(4),
                 reload: 30,
                 projectile_speed: Fx::from_ratio(2, 5),
+                flight: Flight::Direct,
                 versus: vec![70, 100, 60],
             },
         ],

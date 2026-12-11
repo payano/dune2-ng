@@ -332,8 +332,11 @@ fn a_harvester_hit_flees_to_the_refinery_then_gathers_away_from_the_shot() {
         from,
         pos: world.unit(id).unwrap().pos,
         prev_pos: from,
+        height: combat::HIT_LIFT,
+        prev_height: combat::HIT_LIFT,
         target: Target::Unit(id),
         aim: world.unit(id).unwrap().pos,
+        course: combat::Course::Guided,
     });
     world.next_projectile_id += 1;
     world.step(&[]);

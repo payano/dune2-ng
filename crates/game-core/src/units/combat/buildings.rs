@@ -4,7 +4,7 @@
 
 use alloc::vec::Vec;
 
-use super::armament;
+use super::{Line, armament};
 use crate::base::building::Building;
 use crate::base::power::Power;
 use crate::fx::{Fx, FxVec};
@@ -44,7 +44,7 @@ impl World {
                 reloads.push((owner, r));
                 r
             };
-            let aim = self.keep_or_find(owner, building.aim, from, range);
+            let aim = self.keep_or_find(owner, building.aim, from, range, Line::holding(weapon));
             let point = aim.and_then(|t| self.target_point(t, from));
             let building = &mut self.buildings[i];
             building.aim = aim;

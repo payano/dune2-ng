@@ -61,11 +61,32 @@ pub struct WeaponType {
     pub range: Fx,
     /// Ticks from one shot to the next. Positive.
     pub reload: u32,
-    /// How far its projectile flies per tick, in tiles. Positive.
+    /// How far its projectile flies per tick, in tiles (over the ground). Positive.
     pub projectile_speed: Fx,
+    /// How its projectiles fly: straight at the target, or in an arc to where it was.
+    pub flight: Flight,
     /// Percent of `damage` dealt to each armour type, indexed by [`ArmourKind`]; one entry
     /// per armour type, each at most [`Rules::MAX_VERSUS`].
     pub versus: Vec<u32>,
+}
+
+/// How a weapon's projectiles fly (see "Projectiles" in [`combat`](crate::units::combat)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Flight {
+    /// Direct fire: a guided shot along the straight line to the target, which terrain in
+    /// the way catches.
+    Direct,
+    /// Indirect fire: a shell lobbed in an arc to where the target was when it fired; it
+    /// hits the target only if that is still near where it lands.
+    Arc {
+        /// How high the arc rises over the straight line at its middle, per tile of the
+        /// shot's length over the ground, in height steps. `[0, `[`Rules::MAX_RISE`]`]`.
+        rise: Fx,
+        /// How near its landing point the target must be to take the hit, in tiles: to a
+        /// unit's position or the nearest point of a building's footprint.
+        /// `(0, `[`Rules::MAX_RANGE`]`]`.
+        hit_radius: Fx,
+    },
 }
 
 impl WeaponType {
@@ -242,6 +263,9 @@ impl Rules {
     pub const MAX_RANGE: Fx = Fx::from_int(16);
     /// The highest damage percentage against an armour type.
     pub const MAX_VERSUS: u32 = 1000;
+    /// The steepest arc a weapon may lob shells in ([`Flight::Arc`]'s `rise`): height steps
+    /// per tile of the shot's length.
+    pub const MAX_RISE: Fx = Fx::from_int(4);
     /// The farthest a unit or building sees, in tiles.
     pub const MAX_SIGHT: i32 = 16;
 

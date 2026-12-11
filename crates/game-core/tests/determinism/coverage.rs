@@ -187,6 +187,9 @@ struct Tally {
     unload_orders: usize,
     produced: usize,
     shots: usize,
+    /// Shells that came down, and those of them the ground caught short of their aim.
+    landings: usize,
+    caught: usize,
     hits: usize,
     units_lost: usize,
     buildings_lost: usize,
@@ -312,7 +315,32 @@ impl Tally {
                     assert!(matches!(world.standing(player), Standing::Defeated { .. }));
                     self.defeats += 1;
                 }
+                Event::ShellLanded {
+                    projectile,
+                    height,
+                    pos,
+                } => {
+                    let gone = world
+                        .projectiles()
+                        .binary_search_by_key(&projectile, |p| p.id);
+                    assert!(gone.is_err(), "a shell that landed flies no more");
+                    self.landings += 1;
+                    self.caught += usize::from(height == world.map().height_at(pos));
+                }
             }
+        }
+        let landed = |id: u32| {
+            world
+                .events()
+                .iter()
+                .any(|e| matches!(e, Event::ShellLanded { projectile, .. } if projectile.0 == id))
+        };
+        for &id in &before.projectiles {
+            let flying = world
+                .projectiles()
+                .binary_search_by_key(&id, |p| p.id.0)
+                .is_ok();
+            assert!(flying || landed(id), "shell {id} vanished without landing");
         }
         assert_eq!(unit_events, lost);
         assert_eq!(building_events, lost_buildings);
@@ -536,13 +564,15 @@ impl Tally {
         assert!(fled > 5, "{fled} harvesters fled");
     }
 
-    /// Units fight: shots fly and hit, units and buildings are destroyed, and players'
+    /// Units fight: shots fly, land and hit, some caught by terrain, units and buildings are destroyed, and players'
     /// attack, attack-move and guard orders take effect, some of them chasing. Both bases
     /// are still in the fight at the end, and each player has explored more than it sees
     /// now, and not the whole map.
     fn check_combat(&self, world: &World) {
         let Tally {
             shots,
+            landings,
+            caught,
             turret_shots,
             hits,
             units_lost,
@@ -557,6 +587,13 @@ impl Tally {
             ..
         } = *self;
         assert!(shots > 400, "{shots} shots");
+        // Every shell lands but the few still flying at the end (and `shots` misses those that
+        // land in the tick they are fired); terrain catches some (M3-10).
+        assert!(
+            landings + 20 > shots,
+            "{landings} landings of {shots} shots"
+        );
+        assert!(caught > 5, "{caught} shells caught by terrain");
         // Turrets are placed and fire (M3-16).
         assert!(turret_shots > 10, "{turret_shots} turret shots");
         assert!(hits > shots / 2, "{hits} hits");

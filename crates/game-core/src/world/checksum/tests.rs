@@ -6,7 +6,7 @@ use crate::map::Terrain;
 use crate::rules::tests::rules;
 use crate::rules::{BuildingKind, PlayerId, UnitKind};
 use crate::storm::Storm;
-use crate::units::combat;
+use crate::units::combat::{self, ArcPath};
 use crate::world::UnitId;
 use crate::world::tests::{TILE, centre, map_with_mountains, move_to, raw_vec};
 use alloc::vec;
@@ -121,8 +121,12 @@ fn checksum_matches_frozen_value() {
             from: raw_vec(half, half),
             pos: raw_vec(TILE + half, half),
             prev_pos: raw_vec(TILE, half),
+            // Falling from the muzzle (1.75 steps) to the target (1) over two tiles.
+            height: Fx::from_raw(90_112),
+            prev_height: Fx::from_raw(102_400),
             target: Target::Unit(UnitId(1)),
             aim: raw_vec(2 * TILE + half, half),
+            course: Course::Guided,
         }
     );
     assert_eq!(world.buildings()[0].health, 500);
@@ -136,7 +140,7 @@ fn checksum_matches_frozen_value() {
             expires: 90,
         }]
     );
-    assert_eq!(world.checksum(), 0xffc6_a625_ee11_4869);
+    assert_eq!(world.checksum(), 0x310e_f2d8_cccc_f735);
 }
 
 /// Half a tile in raw units.
@@ -162,7 +166,7 @@ fn storm(world: &mut World) -> &mut Storm {
 fn checksum_changes_when_any_piece_of_state_changes() {
     type Mutation = (&'static str, fn(&mut World));
     let base = small_scenario();
-    let mutations: [Mutation; 119] = [
+    let mutations: [Mutation; 122] = [
         ("storms off", |w| w.weather.on = false),
         ("next storm", |w| w.weather.next += 1),
         ("no storm", |w| w.weather.storm = None),
@@ -257,6 +261,22 @@ fn checksum_changes_when_any_piece_of_state_changes() {
             w.projectiles[0].target = Target::Building(BuildingId(1));
         }),
         ("projectile aim", |w| w.projectiles[0].aim.x += Fx::EPSILON),
+        ("projectile height", |w| {
+            w.projectiles[0].height += Fx::EPSILON;
+        }),
+        ("projectile prev_height", |w| {
+            w.projectiles[0].prev_height -= Fx::EPSILON;
+        }),
+        ("projectile course", |w| {
+            w.projectiles[0].course = Course::Arc(ArcPath {
+                start_height: Fx::ONE,
+                land_height: Fx::ONE,
+                apex: Fx::ONE,
+                ticks: 4,
+                flown: 1,
+                hit_radius: Fx::HALF,
+            });
+        }),
         ("vision count", |w| {
             w.visions.pop();
         }),

@@ -40,8 +40,8 @@ pub use data_dir::find_data_dir;
 pub use decimal::Decimal;
 pub use error::DataError;
 pub use files::{
-    AI_FILE, AiFile, BUILDINGS_FILE, BuildDef, BuildingDef, BuildingsFile, HarvesterDef, StormDef,
-    UNITS_FILE, UnitDef, UnitsFile, WEAPONS_FILE, WeaponDef, WeaponsFile, parse_ai,
+    AI_FILE, AiFile, ArcDef, BUILDINGS_FILE, BuildDef, BuildingDef, BuildingsFile, HarvesterDef,
+    StormDef, UNITS_FILE, UnitDef, UnitsFile, WEAPONS_FILE, WeaponDef, WeaponsFile, parse_ai,
     parse_buildings, parse_units, parse_weapons,
 };
 pub use map_file::{MapData, MapError, StartBases, load_map, save_map};

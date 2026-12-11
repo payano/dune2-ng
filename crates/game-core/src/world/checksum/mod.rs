@@ -14,7 +14,7 @@ use crate::map::Map;
 use crate::map::vision::{Sight, Vision};
 use crate::outcome::Standing;
 use crate::storm::Weather;
-use crate::units::combat::{Projectile, Target};
+use crate::units::combat::{Course, Projectile, Target};
 
 impl World {
     /// A 64-bit FNV-1a hash of all simulation state.
@@ -56,7 +56,9 @@ impl World {
     ///    as `u32`); then the path nodes spent in the last step (`u32`).
     /// 8. The next projectile id (`u32`), the projectile count (`u64`), then every projectile
     ///    in id order: id (`u32`), owner (`u8`), weapon (`u16`), `from`, `pos` and `prev_pos`,
-    ///    target and aim point.
+    ///    `height` and `prev_height`, target, aim point and course (`u8` `0` for guided, or
+    ///    `1` followed by the arc's start height, landing height and apex, its ticks and ticks
+    ///    flown (`u32`) and its hit radius).
     /// 9. The next wreck id (`u32`), the wreck count (`u64`), then every wreck in id order:
     ///    id (`u32`), owner (`u8`), what it was (`u8` `0` and the unit kind (`u16`), or `1`,
     ///    the building kind (`u16`), origin x and y and width and height (`i32`)), `pos`
@@ -419,8 +421,22 @@ fn hash_projectile(hash: &mut Fnv1a, p: &Projectile) {
     hash.fx_vec(p.from);
     hash.fx_vec(p.pos);
     hash.fx_vec(p.prev_pos);
+    hash.fx(p.height);
+    hash.fx(p.prev_height);
     hash_target(hash, p.target);
     hash.fx_vec(p.aim);
+    match p.course {
+        Course::Guided => hash.u8(0),
+        Course::Arc(arc) => {
+            hash.u8(1);
+            hash.fx(arc.start_height);
+            hash.fx(arc.land_height);
+            hash.fx(arc.apex);
+            hash.u32(arc.ticks);
+            hash.u32(arc.flown);
+            hash.fx(arc.hit_radius);
+        }
+    }
 }
 
 #[cfg(test)]

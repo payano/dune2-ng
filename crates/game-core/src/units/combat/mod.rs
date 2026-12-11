@@ -16,11 +16,35 @@
 //! footprint ([`World::target_point`]).
 //!
 //! # Projectiles
-//! A shot launches a [`Projectile`] from the shooter's position. It is guided: every tick it
-//! re-aims at its target's current point and flies up to its weapon's projectile speed
-//! toward it; on reaching it, it hits, and the target takes the damage. If the target is
-//! destroyed first, the projectile flies on to the target's last point and vanishes there
-//! without effect. Projectiles never hit anything but their target.
+//! A shot launches a [`Projectile`] from the shooter's position, [`MUZZLE_LIFT`] over its
+//! ground, and flies in fixed-point 3D: a position over the map and a height in height steps
+//! (as [`Map::height_at`](crate::Map::height_at)). Shells fly at a point over the target's
+//! ground: [`HIT_LIFT`] over a unit's position, [`BUILDING_HIT_LIFT`] over a building's point
+//! nearest the shooter. How they fly depends on the weapon's [`Flight`]:
+//! - [`Flight::Direct`]: guided. Every tick the shell re-aims at its target's current point
+//!   and flies up to its weapon's projectile speed (over the ground) toward it, along the
+//!   straight line from where it is; on reaching it, it hits, and the target takes the
+//!   damage. If the target is destroyed first, the shell flies on to the target's last point
+//!   and lands there without effect.
+//! - [`Flight::Arc`]: unguided. At launch the shell's whole arc is worked out ([`ArcPath`]):
+//!   it lands on the target's point at launch after `ceil(length / speed)` ticks (at least
+//!   one), moving evenly over the ground, its height the straight line's plus a parabola that
+//!   peaks `rise × length` steps over it at the middle. On landing, the target takes the hit
+//!   if it still exists and its point is within the arc's hit radius of the landing point.
+//!
+//! Terrain catches shells: each tick the stretch flown is sampled every [`SAMPLE`] tiles, and
+//! a shell whose height there is below the ground lands at the first such sample, without
+//! effect. So a ridge between a gun and its target stops a direct shot, while an arc high
+//! enough clears it. Every shell that lands records an [`Event::ShellLanded`] where it came
+//! down. Projectiles never hit anything but their target.
+//!
+//! # Clear lines
+//! A direct-fire weapon ([`Flight::Direct`]) fires only along a clear line: the straight
+//! line from its muzzle to the target's point, sampled as a shell's flight is, must stay
+//! above the ground. A shooter standing its ground (a unit without an attack, attack-move or
+//! guard order, an armed building) takes only targets it has a clear line to; a unit that
+//! chases counts a target without one as out of range, and closes in. Lobbed shells
+//! ([`Flight::Arc`]) need no clear line.
 //!
 //! # Picking targets
 //! Each tick, in unit id order, every armed unit settles its aim by its current order:
@@ -69,11 +93,13 @@ mod test_support;
 mod units;
 
 pub use buildings::muzzle;
+pub use projectiles::{ArcPath, BUILDING_HIT_LIFT, HIT_LIFT, MUZZLE_LIFT, SAMPLE};
 
 use crate::base::building::{Building, BuildingId};
+#[cfg(doc)]
+use crate::destruction::Event;
 use crate::fx::{Fx, FxVec};
-use crate::rules::WeaponType;
-use crate::rules::{PlayerId, Rules, WeaponKind};
+use crate::rules::{Flight, PlayerId, Rules, WeaponKind, WeaponType};
 use crate::world::{Unit, UnitId, World};
 
 /// What a unit aims at or a projectile flies to.
@@ -105,10 +131,26 @@ pub struct Projectile {
     pub pos: FxVec,
     /// Position at the start of the most recent step (where it was launched, in its first).
     pub prev_pos: FxVec,
+    /// Current height, in height steps (as [`Map::height_at`](crate::Map::height_at)).
+    pub height: Fx,
+    /// Height at the start of the most recent step.
+    pub prev_height: Fx,
     /// What it flies to.
     pub target: Target,
-    /// Where it flies to: the target's point when last seen.
+    /// Where it flies to: for a guided shell the target's point when last seen, for an arc
+    /// where it lands.
     pub aim: FxVec,
+    /// How it flies.
+    pub course: Course,
+}
+
+/// How a projectile flies (see the module docs): set at launch from its weapon's [`Flight`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Course {
+    /// Guided, straight at its target ([`Flight::Direct`]).
+    Guided,
+    /// Lobbed along a fixed arc ([`Flight::Arc`]).
+    Arc(ArcPath),
 }
 
 /// Whether `to` is within `range` of `from` (inclusive).
@@ -173,28 +215,42 @@ impl World {
             .is_some_and(|owner| owner != player)
     }
 
-    /// `aim` while it is an enemy of `player` that `player` sees within `reach` of `centre`,
-    /// else the nearest such enemy ([`World::nearest_enemy`]).
+    /// `aim` while it is an enemy of `player` that `player` sees within `reach` of `centre`
+    /// (along a clear line from there, if `line` asks for one), else the nearest such enemy
+    /// ([`World::nearest_enemy`]).
     fn keep_or_find(
         &self,
         player: PlayerId,
         aim: Option<Target>,
         centre: FxVec,
         reach: Fx,
+        line: Line,
     ) -> Option<Target> {
         aim.filter(|&t| {
             self.is_enemy(player, t)
                 && self.sees(player, t)
-                && self
-                    .target_point(t, centre)
-                    .is_some_and(|p| in_range(centre, p, reach))
+                && self.target_point(t, centre).is_some_and(|p| {
+                    in_range(centre, p, reach) && self.line_allows(line, centre, t, p)
+                })
         })
-        .or_else(|| self.nearest_enemy(player, centre, reach))
+        .or_else(|| self.nearest_enemy(player, centre, reach, line))
     }
 
-    /// The nearest enemy of `player` sees within `reach` of `centre`: units first, then
-    /// buildings other than walls, then walls; ties to the lower id.
-    fn nearest_enemy(&self, player: PlayerId, centre: FxVec, reach: Fx) -> Option<Target> {
+    /// Whether `line` lets a shooter at `from` take `target` at its point `point`.
+    fn line_allows(&self, line: Line, from: FxVec, target: Target, point: FxVec) -> bool {
+        line == Line::Any || self.clear_shot(from, target, point)
+    }
+
+    /// The nearest enemy of `player` sees within `reach` of `centre` (along a clear line from
+    /// there, if `line` asks for one): units first, then buildings other than walls, then
+    /// walls; ties to the lower id.
+    fn nearest_enemy(
+        &self,
+        player: PlayerId,
+        centre: FxVec,
+        reach: Fx,
+        line: Line,
+    ) -> Option<Target> {
         let limit = square(reach);
         let mut best: Option<(i64, Target)> = None;
         for unit in self
@@ -203,7 +259,10 @@ impl World {
             .filter(|u| u.owner != player && self.sees(player, Target::Unit(u.id)))
         {
             let d = distance_sq(centre, unit.pos);
-            if d <= limit && best.is_none_or(|(b, _)| d < b) {
+            if d <= limit
+                && best.is_none_or(|(b, _)| d < b)
+                && self.line_allows(line, centre, Target::Unit(unit.id), unit.pos)
+            {
                 best = Some((d, Target::Unit(unit.id)));
             }
         }
@@ -219,13 +278,37 @@ impl World {
                     && self.rules.building(b.kind).is_some_and(|t| t.wall) == walls
                     && self.sees(player, Target::Building(b.id))
             }) {
-                let d = distance_sq(centre, nearest_point(building, centre));
-                if d <= limit && best.is_none_or(|(b, _)| d < b) {
+                let point = nearest_point(building, centre);
+                let d = distance_sq(centre, point);
+                if d <= limit
+                    && best.is_none_or(|(b, _)| d < b)
+                    && self.line_allows(line, centre, Target::Building(building.id), point)
+                {
                     best = Some((d, Target::Building(building.id)));
                 }
             }
         }
         best.map(|(_, t)| t)
+    }
+}
+
+/// Whether a shooter needs a clear line to the targets it takes (see "Clear lines" in the
+/// module docs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Line {
+    /// Any target within reach: arcs fly over terrain, and a chaser closes in.
+    Any,
+    /// Only targets a straight shot from the shooter reaches without the ground catching it.
+    Clear,
+}
+
+impl Line {
+    /// What a shooter that stands its ground with `weapon` needs.
+    fn holding(weapon: &WeaponType) -> Line {
+        match weapon.flight {
+            Flight::Direct => Line::Clear,
+            Flight::Arc { .. } => Line::Any,
+        }
     }
 }
 

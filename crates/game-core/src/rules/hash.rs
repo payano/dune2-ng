@@ -1,6 +1,6 @@
 //! The rules' part of the world checksum ([`Rules::hash`]).
 
-use super::{Recipe, Rules, WeaponKind};
+use super::{Flight, Recipe, Rules, WeaponKind};
 use crate::world::Fnv1a;
 
 impl Rules {
@@ -68,6 +68,14 @@ impl Rules {
             hash.fx(weapon.range);
             hash.u32(weapon.reload);
             hash.fx(weapon.projectile_speed);
+            match weapon.flight {
+                Flight::Direct => hash.u8(0),
+                Flight::Arc { rise, hit_radius } => {
+                    hash.u8(1);
+                    hash.fx(rise);
+                    hash.fx(hit_radius);
+                }
+            }
             hash.u64(weapon.versus.len() as u64);
             for &pct in &weapon.versus {
                 hash.u32(pct);
@@ -130,11 +138,15 @@ mod tests {
     use crate::rules::BuildingKind;
     use crate::rules::tests::rules;
 
+    fn lob(rise: Fx, hit_radius: Fx) -> Flight {
+        Flight::Arc { rise, hit_radius }
+    }
+
     #[test]
     fn every_value_changes_the_hash() {
         let base = rules().hash();
         assert_eq!(base, rules().hash());
-        let changes: [fn(&mut Rules); 36] = [
+        let changes: [fn(&mut Rules); 39] = [
             |r| r.units[0].health += 1,
             |r| r.units[0].armour = ArmourKind(1),
             |r| r.units[0].weapon = None,
@@ -146,6 +158,9 @@ mod tests {
             |r| r.weapons[0].range += Fx::EPSILON,
             |r| r.weapons[0].reload += 1,
             |r| r.weapons[0].projectile_speed += Fx::EPSILON,
+            |r| r.weapons[0].flight = lob(Fx::ONE, Fx::HALF),
+            |r| r.weapons[0].flight = lob(Fx::ZERO, Fx::HALF),
+            |r| r.weapons[0].flight = lob(Fx::ONE, Fx::ONE),
             |r| r.weapons[0].versus[1] += 1,
             |r| r.buildings[1].power += 1,
             |r| r.low_power_min_speed += 1,

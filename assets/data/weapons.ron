@@ -17,7 +17,14 @@
 //     range:            tiles, from the shooter to a unit's centre or the nearest edge of a
 //                       building.
 //     reload:           seconds between shots at 1x game speed (rounded down to whole ticks).
-//     projectile_speed: tiles per second.
+//     projectile_speed: tiles per second, over the ground.
+//     arc:              leave it out for direct fire: a shot straight at the target, which a
+//                       ridge or plateau rim in the way stops. Give it for a weapon that lobs
+//                       its shells over terrain to where the target was when it fired:
+//       rise:       height steps the arc climbs over the straight line at its middle, per tile
+//                   of the shot's length (a plateau level is 4 steps).
+//       hit_radius: tiles from where the shell lands to the target's centre or a building's
+//                   nearest edge, within which the target takes the hit.
 //     versus:           percent of `damage` dealt to each armour type; types left out take 100.
 //   storm:       the storms that cross the map in games that have them (leave it out for none).
 //                One at a time: it forms on the map's edge, drifts from one random spot to the

@@ -167,7 +167,8 @@ mod tests {
                 match event {
                     game_core::Event::UnitDestroyed { .. } => run.units_destroyed += 1,
                     game_core::Event::BuildingDestroyed { .. } => run.buildings_destroyed += 1,
-                    game_core::Event::PlayerDefeated { .. } => {}
+                    game_core::Event::PlayerDefeated { .. }
+                    | game_core::Event::ShellLanded { .. } => {}
                 }
             }
         }
@@ -311,8 +312,9 @@ mod tests {
         ] {
             let mut world = game_setup::start(seed, &rules).world;
             let mut ais = [Ai::new(PlayerId(1), config.clone())];
-            // Thirty minutes: on the third seed the passive base stands in a far corner, and
-            // its tanks below a plateau rim are found last (won after about 23 minutes).
+            // Thirty minutes. Before M3-10 the third seed took about 23 of them: tanks below a
+            // plateau rim were found last. Since chasers drive to the nearest spot they can
+            // fire from, every seed is won in the first wave, in under four minutes.
             let ticks = play(&mut world, &mut ais, 3 * TEN_MINUTES, |_| Vec::new());
             println!(
                 "seed {seed:#x}: {ticks} ticks, {} waves: {}",
