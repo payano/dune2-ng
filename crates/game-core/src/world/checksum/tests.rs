@@ -123,7 +123,7 @@ fn checksum_matches_frozen_value() {
             expires: 90,
         }]
     );
-    assert_eq!(world.checksum(), 0x6167_1194_5e6e_ba77);
+    assert_eq!(world.checksum(), 0xf854_bd0a_e8e8_84c8);
 }
 
 /// Half a tile in raw units.
@@ -140,7 +140,7 @@ fn set_job(world: &mut World, job: Job) {
 fn checksum_changes_when_any_piece_of_state_changes() {
     type Mutation = (&'static str, fn(&mut World));
     let base = small_scenario();
-    let mutations: [Mutation; 109] = [
+    let mutations: [Mutation; 111] = [
         ("health", |w| w.units[0].health -= 1),
         ("cooldown", |w| w.units[0].cooldown += 1),
         ("aim cleared", |w| w.units[0].aim = None),
@@ -324,6 +324,8 @@ fn checksum_changes_when_any_piece_of_state_changes() {
         ("credits entry", |w| w.credits.push(0)),
         ("credits", |w| *w.credits_mut(PlayerId(0)) = 1),
         ("path queue", |w| w.path_queue.push_back(UnitId(1))),
+        ("path turn", |w| w.path_turn = None),
+        ("path turn owner", |w| w.path_turn = Some(PlayerId(1))),
         ("search", |w| {
             assert!(w.pathfinder.begin((0, 0), (0, 1), &mut 1).unwrap());
         }),

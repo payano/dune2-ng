@@ -353,7 +353,9 @@ impl Tally {
         for b in world.buildings() {
             if b.kind == WALL && before.is_new_building(b.id) {
                 self.walls_placed += 1;
-                let spent = before.credits[usize::from(b.owner.0)] - world.credits(b.owner);
+                // A harvester unloading in the same tick can leave more credits than before.
+                let spent =
+                    before.credits[usize::from(b.owner.0)].saturating_sub(world.credits(b.owner));
                 self.walls_paid += u32::from(spent >= 10);
             }
         }

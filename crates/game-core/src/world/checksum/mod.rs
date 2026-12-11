@@ -49,8 +49,9 @@ impl World {
     ///    (`u32`), and the rally point (`u8` `0` for none, or `1` followed by x and y); then
     ///    its health and cooldown (`u32`) and its aim (as a unit's).
     /// 6. The credits: the number of entries (`u64`), then each player's (`u32`) by id.
-    /// 7. The path queue: its length (`u64`) and each unit id (`u32`) from the front; then the
-    ///    paused search (`u8` `0` for none, or `1` followed by its start, goal and node count
+    /// 7. The path queue: its length (`u64`) and each unit id (`u32`) from the front; the
+    ///    owner whose search began last (`u8` `0` for none, or `1` followed by the owner as
+    ///    `u8`); then the paused search (`u8` `0` for none, or `1` followed by its start, goal and node count
     ///    as `u32`); then the path nodes spent in the last step (`u32`).
     /// 8. The next projectile id (`u32`), the projectile count (`u64`), then every projectile
     ///    in id order: id (`u32`), owner (`u8`), weapon (`u16`), `from`, `pos` and `prev_pos`,
@@ -126,6 +127,13 @@ impl World {
         hash.u64(self.path_queue.len() as u64);
         for id in &self.path_queue {
             hash.u32(id.0);
+        }
+        match self.path_turn {
+            None => hash.u8(0),
+            Some(owner) => {
+                hash.u8(1);
+                hash.u8(owner.0);
+            }
         }
         match self.pathfinder.progress() {
             None => hash.u8(0),

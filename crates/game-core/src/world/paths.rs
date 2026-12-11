@@ -1,7 +1,14 @@
-//! The path queue: units waiting for a path, served within a node budget per tick.
+//! The path queue: units waiting for a path, served within a node budget per tick, by turns
+//! between players. Each player's requests are served in the order they came, but the next
+//! search goes to the player after the one whose search began last (in player order, wrapping
+//! round) that has a request waiting. First come, first served let one player's whole batch of
+//! orders go before another's when both came in the same tick, and the order of a tick's
+//! commands (whose AI thought first) then decided whose tanks set off first: that gave one
+//! side most AI-vs-AI games (#12).
 
 use super::{PATH_NODES_PER_TICK, UnitId, World};
 use crate::fx::FxVec;
+use crate::rules::PlayerId;
 use crate::units::path;
 
 impl World {
@@ -26,6 +33,9 @@ impl World {
     pub(super) fn find_paths(&mut self) {
         let mut budget = PATH_NODES_PER_TICK;
         while budget > 0 {
+            if self.pathfinder.progress().is_none() {
+                self.take_turn();
+            }
             let Some(&id) = self.path_queue.front() else {
                 break;
             };
@@ -35,6 +45,7 @@ impl World {
                 continue;
             };
             let unit = &self.units[i];
+            let owner = unit.owner;
             let Some(target) = unit.target else {
                 self.pathfinder.cancel();
                 self.path_queue.pop_front();
@@ -45,7 +56,7 @@ impl World {
                     .pathfinder
                     .begin(unit.pos.tile(), target.tile(), &mut budget)
                 {
-                    Ok(true) => {}
+                    Ok(true) => self.path_turn = Some(owner),
                     Ok(false) => break,
                     // Units stand on passable tiles and targets are on the map, so this is a
                     // broken invariant; stopping the unit keeps the game running and in step.
@@ -75,13 +86,34 @@ impl World {
         }
         self.path_nodes = PATH_NODES_PER_TICK - budget;
     }
+
+    /// Moves the request whose turn it is to the front of the queue: the oldest request of the
+    /// first player after the one whose search began last that has one waiting. Requests of
+    /// units that are gone come first, so the queue drops them at once.
+    fn take_turn(&mut self) {
+        let last = self.path_turn.map_or(u8::MAX, |owner| owner.0);
+        // Players after `last` count from 0, wrapping round to `last` itself.
+        let turn = |owner: PlayerId| owner.0.wrapping_sub(last).wrapping_sub(1);
+        let next = (self.path_queue.iter().enumerate()).min_by_key(|&(at, &id)| {
+            let owner = self.unit_index(id).map(|i| self.units[i].owner);
+            (owner.map(turn), at)
+        });
+        if let Some((at, &id)) = next
+            && at > 0
+        {
+            self.path_queue.remove(at);
+            self.path_queue.push_front(id);
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::command::Command;
     use crate::fx::Fx;
     use crate::map::Map;
+    use crate::rules::UnitKind;
     use crate::rules::tests::rules;
     use crate::world::tests::{
         TILE, centre, map_with_mountains, move_to, raw_vec, run_until_idle, unit,
@@ -236,5 +268,60 @@ mod tests {
         assert_eq!(world.path_queue().collect::<Vec<_>>(), [id]);
         run_until_idle(&mut world, id, 200);
         assert_eq!(unit(&world, id).pos, centre(9, 2));
+    }
+
+    /// Each player's units, `n` apiece, ordered across `split_map(128)` in one tick with the
+    /// players' commands in `order`; steps until every path is found. Returns the units in the
+    /// order they got their paths, and the world then.
+    fn serve_two_players(order: [u8; 2], n: i32) -> (Vec<UnitId>, World) {
+        let mut world = World::new(rules(), split_map(128), 1);
+        let ids: [Vec<UnitId>; 2] = [0, 1].map(|player| {
+            (0..n)
+                .map(|i| {
+                    world.spawn_unit(
+                        PlayerId(player),
+                        UnitKind(0),
+                        centre(2 + 2 * i32::from(player), 2 + 3 * i),
+                    )
+                })
+                .collect()
+        });
+        let commands: Vec<_> = order
+            .iter()
+            .map(|&p| {
+                let units = &ids[usize::from(p)];
+                Command::move_to(PlayerId(p), units.clone(), centre(120, 2))
+            })
+            .collect();
+        world.step(&commands);
+        let mut served = Vec::new();
+        loop {
+            for u in world.units() {
+                if !u.path.is_empty() && !served.contains(&u.id) {
+                    served.push(u.id);
+                }
+            }
+            if world.path_queue().len() == 0 {
+                return (served, world);
+            }
+            world.step(&[]);
+        }
+    }
+
+    #[test]
+    fn players_take_turns_whatever_the_order_of_their_commands() {
+        // Long searches, a few per tick: first come, first served gave the player whose
+        // command came first every path before the other's (#12).
+        let (served, first) = serve_two_players([0, 1], 3);
+        let (reversed, second) = serve_two_players([1, 0], 3);
+        assert_eq!(served, reversed);
+        assert_eq!(first.checksum(), second.checksum());
+        let owners: Vec<u8> = served.iter().map(|&id| unit(&first, id).owner.0).collect();
+        assert_eq!(owners, [0, 1, 0, 1, 0, 1]);
+        assert!(
+            first.tick() > 2,
+            "the queue spanned ticks: {}",
+            first.tick()
+        );
     }
 }
