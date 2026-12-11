@@ -31,6 +31,43 @@ pub(crate) fn with_turret() -> Rules {
     rules
 }
 
+/// The weapon [`with_mortar`] adds.
+pub(crate) const MORTAR_WEAPON: WeaponKind = WeaponKind(1);
+/// The unit type [`with_mortar`] adds.
+pub(crate) const MORTAR: UnitKind = UnitKind(2);
+
+/// [`rules`] with a second weapon, a `mortar` that lobs shells in arcs rising a step per
+/// tile of the shot's length (40 damage to any armour, 8 tiles, every 5 ticks, half a tile
+/// per tick, hitting within half a tile of where they land), and a third unit type that
+/// carries it: like the unit, but made for 150 credits.
+pub(crate) fn with_mortar() -> Rules {
+    let mut rules = rules();
+    rules.weapons.push(WeaponType {
+        name: "mortar".to_string(),
+        damage: 40,
+        range: Fx::from_int(8),
+        reload: 5,
+        projectile_speed: Fx::HALF,
+        flight: Flight::Arc {
+            rise: Fx::ONE,
+            hit_radius: Fx::HALF,
+        },
+        versus: vec![100, 100],
+    });
+    let gun_unit = rules.units[0].clone();
+    rules.units.push(UnitType {
+        name: "mortar".to_string(),
+        recipe: Some(Recipe {
+            made_at: BuildingKind(0),
+            cost: 150,
+            ticks: 4,
+        }),
+        weapon: Some(MORTAR_WEAPON),
+        ..gun_unit
+    });
+    rules
+}
+
 /// The kind of the wall [`with_wall`] adds.
 pub(crate) const WALL: BuildingKind = BuildingKind(3);
 

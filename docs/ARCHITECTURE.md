@@ -629,8 +629,8 @@ Today (`game-core`):
   the ground, a parabola `rise × length` over the straight line at its middle) and lands on the target's point
   at launch, hitting only if the target is then within `hit_radius`. Each tick's stretch is sampled every
   `SAMPLE` (¼ tile) against `Map::height_at`; a shell below the ground there lands at that sample without
-  effect. Every landing records `Event::ShellLanded`. Direct-fire shooters need a clear line (the same check from
-  muzzle to target): units without a chasing order and armed buildings take only targets they have one to;
+  effect. Every landing records `Event::ShellLanded`. Shooters need a clear line (the same check from muzzle to
+  target along the straight line, or tick by tick along the arc a lobbed shell would fly, `ArcPath::caught`): units without a chasing order and armed buildings take only targets they have one to;
   chasers count a target without one as out of range and drive to the nearest firing spot
   (`World::firing_spot`: a tile in their region within range less half a tile, with a clear line), else at the
   target, planning again once their goal stops being one.

@@ -86,6 +86,20 @@ impl ArcPath {
             height: line + Fx::from_raw(between(bump, 0, self.apex.raw())),
         }
     }
+
+    /// Where the ground catches the rest of this arc, flying from `from` to `aim`: each tick
+    /// still to fly checked as [`caught`] checks it in flight, so this foretells exactly
+    /// where the shell will land early. `None` if it clears the ground all the way.
+    #[must_use]
+    pub(super) fn caught(&self, map: &Map, from: FxVec, aim: FxVec) -> Option<Point> {
+        (self.flown..self.ticks).find_map(|tick| {
+            caught(
+                map,
+                self.point(from, aim, tick),
+                self.point(from, aim, tick + 1),
+            )
+        })
+    }
 }
 
 /// The value `num / den` of the way from `a` to `b` (`num <= den`, `den > 0`), rounded
@@ -232,5 +246,31 @@ mod tests {
         };
         assert_eq!(caught(&map, over(from), over(to)), None);
         assert_eq!(caught(&map, from, from), None);
+    }
+
+    #[test]
+    fn an_arc_foretells_where_the_ground_catches_it() {
+        let mut map = Map::new(12, 3);
+        let (from, aim) = (point(1, 1, Fx::ONE), point(9, 1, Fx::ONE));
+        // Rising half a step a tile, the arc peaks 4 steps over the line halfway, at x = 5.5.
+        let arc = ArcPath::new(from, aim, Fx::HALF, Fx::HALF, Fx::HALF);
+        for (ridge, over) in [(4, true), (12, false)] {
+            for cy in 0..=3 {
+                map.set_corner_height(6, cy, ridge);
+            }
+            match arc.caught(&map, from.pos, aim.pos) {
+                None => assert!(over, "ridge {ridge} catches nothing"),
+                Some(at) => {
+                    assert!(!over, "ridge {ridge} catches the arc");
+                    // On the slope up to the ridge, above where the arc would fly over flat
+                    // ground there.
+                    assert!(at.pos.x > Fx::from_int(5) && at.pos.x <= Fx::from_int(6));
+                    assert!(at.height > Fx::from_int(5));
+                }
+            }
+        }
+        // Eleven ticks in, at x = 7, the arc is past the ridge and has nothing left to hit.
+        let late = ArcPath { flown: 11, ..arc };
+        assert_eq!(late.caught(&map, from.pos, aim.pos), None);
     }
 }

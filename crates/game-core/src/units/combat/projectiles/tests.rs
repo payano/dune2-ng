@@ -3,40 +3,24 @@ use super::flight::Point;
 use super::*;
 use crate::fx::Fx;
 use crate::map::Map;
-use crate::rules::WeaponType;
-use crate::rules::tests::rules;
+use crate::rules::tests::{MORTAR_WEAPON, with_mortar};
 use crate::world::UnitId;
 use alloc::vec::Vec;
 
 /// The test rules' gun: direct fire, 10 damage, half a tile per tick.
 const GUN_WEAPON: WeaponKind = WeaponKind(0);
-/// The mortar [`with_mortar`] adds: arcs rising a step per tile, 40 damage.
-const MORTAR: WeaponKind = WeaponKind(1);
 /// Where the tests shoot from and at: 7 tiles apart along row 2.
 const SHOOTER: (i32, i32) = (2, 2);
 const VICTIM: (i32, i32) = (9, 2);
 
-/// A 12 × 5 world with the mortar, and a ridge `height` steps high along the corners at
-/// x = 6, between [`SHOOTER`] and [`VICTIM`] (0 for none).
-fn with_mortar(ridge: u8) -> World {
-    let mut rules = rules();
-    rules.weapons.push(WeaponType {
-        name: "mortar".into(),
-        damage: 40,
-        range: Fx::from_int(8),
-        reload: 5,
-        projectile_speed: Fx::HALF,
-        flight: Flight::Arc {
-            rise: Fx::ONE,
-            hit_radius: Fx::HALF,
-        },
-        versus: alloc::vec![100, 100],
-    });
+/// A 12 × 5 world with the mortar ([`with_mortar`]), and a ridge `height` steps high along
+/// the corners at x = 6, between [`SHOOTER`] and [`VICTIM`] (0 for none).
+fn mortar_world(ridge: u8) -> World {
     let mut map = Map::new(12, 5);
     for cy in 0..=5 {
         map.set_corner_height(6, cy, ridge);
     }
-    World::new(rules, map, 1)
+    World::new(with_mortar(), map, 1)
 }
 
 /// Fires `weapon` from [`SHOOTER`] at `target`.
@@ -70,7 +54,7 @@ fn landings(w: &mut World) -> Vec<Point> {
 #[test]
 fn a_ridge_stops_a_direct_shot() {
     for (ridge, damage) in [(0, 10), (4, 0)] {
-        let mut w = with_mortar(ridge);
+        let mut w = mortar_world(ridge);
         let victim = w.spawn_unit(P1, GUN, at(VICTIM.0, VICTIM.1));
         fire(&mut w, GUN_WEAPON, victim);
         let landed = landings(&mut w);
@@ -89,9 +73,9 @@ fn a_ridge_stops_a_direct_shot() {
 
 #[test]
 fn arcs_land_where_computed() {
-    let mut w = with_mortar(0);
+    let mut w = mortar_world(0);
     let victim = w.spawn_unit(P1, GUN, at(VICTIM.0, VICTIM.1));
-    fire(&mut w, MORTAR, victim);
+    fire(&mut w, MORTAR_WEAPON, victim);
     let p = w.projectiles()[0].clone();
     let Course::Arc(arc) = p.course else {
         panic!("a mortar lobs its shells");
@@ -128,9 +112,9 @@ fn arcs_land_where_computed() {
 #[test]
 fn an_arc_clears_a_ridge_a_mountain_catches_it() {
     for (ridge, damage) in [(4, 40), (20, 0)] {
-        let mut w = with_mortar(ridge);
+        let mut w = mortar_world(ridge);
         let victim = w.spawn_unit(P1, GUN, at(VICTIM.0, VICTIM.1));
-        fire(&mut w, MORTAR, victim);
+        fire(&mut w, MORTAR_WEAPON, victim);
         let landed = landings(&mut w);
         assert_eq!(health(&w, victim), Some(100 - damage), "ridge {ridge}");
         let near_side = landed[0].pos.x < Fx::from_int(6);
@@ -142,9 +126,9 @@ fn an_arc_clears_a_ridge_a_mountain_catches_it() {
 fn an_arc_hits_only_a_target_still_near_where_it_lands() {
     // Moved a third of a tile: still within the half tile; moved a tile: missed.
     for (moved, damage) in [(Fx::from_ratio(1, 3), 40), (Fx::ONE, 0)] {
-        let mut w = with_mortar(0);
+        let mut w = mortar_world(0);
         let victim = w.spawn_unit(P1, GUN, at(VICTIM.0, VICTIM.1));
-        fire(&mut w, MORTAR, victim);
+        fire(&mut w, MORTAR_WEAPON, victim);
         w.units[0].pos.y += moved;
         let landed = landings(&mut w);
         assert_eq!(landed[0].pos, at(VICTIM.0, VICTIM.1));
@@ -154,7 +138,7 @@ fn an_arc_hits_only_a_target_still_near_where_it_lands() {
 
 #[test]
 fn shells_fly_at_buildings_higher_than_at_units() {
-    let mut w = with_mortar(0);
+    let mut w = mortar_world(0);
     for x in 8..10 {
         for y in 1..3 {
             w.map.set_terrain(x, y, crate::map::Terrain::Rock);

@@ -12,9 +12,37 @@ use flight::Point;
 use super::{Course, Projectile, ProjectileId, Target, in_range};
 use crate::base::economy::{self, Threat};
 use crate::destruction::Event;
-use crate::fx::FxVec;
-use crate::rules::{Flight, PlayerId, Rules, WeaponKind};
+use crate::fx::{Fx, FxVec};
+use crate::rules::{Flight, PlayerId, Rules, WeaponKind, WeaponType};
 use crate::world::World;
+
+/// How a weapon's shells fly: what a launch and a check for a clear shot need of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::units::combat) struct Shot {
+    flight: Flight,
+    /// Tiles a shell flies per tick, over the ground.
+    speed: Fx,
+}
+
+impl Shot {
+    /// How `weapon`'s shells fly.
+    pub(in crate::units::combat) fn of(weapon: &WeaponType) -> Shot {
+        Shot {
+            flight: weapon.flight,
+            speed: weapon.projectile_speed,
+        }
+    }
+
+    /// The arc a lobbed shell flies from `start` to `land`; `None` for direct fire.
+    fn arc(self, start: Point, land: Point) -> Option<ArcPath> {
+        match self.flight {
+            Flight::Direct => None,
+            Flight::Arc { rise, hit_radius } => {
+                Some(ArcPath::new(start, land, self.speed, rise, hit_radius))
+            }
+        }
+    }
+}
 
 impl World {
     /// Fires a shot of `weapon` by `owner` from `from` at `target`, now at `aim`: the next
@@ -31,17 +59,10 @@ impl World {
         let Some(stats) = self.rules.weapon(weapon) else {
             return;
         };
-        let start = Point {
-            pos: from,
-            height: self.map.height_at(from) + MUZZLE_LIFT,
-        };
-        let course = match stats.flight {
-            Flight::Direct => Course::Guided,
-            Flight::Arc { rise, hit_radius } => {
-                let land = self.aim_point(target, aim);
-                let speed = stats.projectile_speed;
-                Course::Arc(ArcPath::new(start, land, speed, rise, hit_radius))
-            }
+        let start = self.muzzle_point(from);
+        let course = match Shot::of(stats).arc(start, self.aim_point(target, aim)) {
+            Some(arc) => Course::Arc(arc),
+            None => Course::Guided,
         };
         let id = self.next_projectile_id;
         self.next_projectile_id += 1;
@@ -60,19 +81,30 @@ impl World {
         });
     }
 
-    /// Whether a straight shot from a muzzle at `from` reaches `target` at its point `point`
-    /// with the ground nowhere in the way (sampled as a shell's flight is).
+    /// Whether `shot` from a muzzle at `from` reaches `target` at its point `point` with the
+    /// ground nowhere in the way: the straight line for direct fire, the arc it would fly
+    /// for a lobbed shell, sampled as the shell's flight is.
     pub(in crate::units::combat) fn clear_shot(
         &self,
+        shot: Shot,
         from: FxVec,
         target: Target,
         point: FxVec,
     ) -> bool {
-        let muzzle = Point {
+        let (muzzle, land) = (self.muzzle_point(from), self.aim_point(target, point));
+        match shot.arc(muzzle, land) {
+            Some(arc) => arc.caught(&self.map, from, point).is_none(),
+            None => flight::caught(&self.map, muzzle, land).is_none(),
+        }
+    }
+
+    /// The point in the air a shot fired from a shooter at `from` leaves: [`MUZZLE_LIFT`]
+    /// over the ground.
+    fn muzzle_point(&self, from: FxVec) -> Point {
+        Point {
             pos: from,
             height: self.map.height_at(from) + MUZZLE_LIFT,
-        };
-        flight::caught(&self.map, muzzle, self.aim_point(target, point)).is_none()
+        }
     }
 
     /// The point in the air shells fly to at `target`'s map point `pos`: [`HIT_LIFT`] over

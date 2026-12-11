@@ -44,7 +44,7 @@ impl World {
                 reloads.push((owner, r));
                 r
             };
-            let aim = self.keep_or_find(owner, building.aim, from, range, Line::holding(weapon));
+            let aim = self.keep_or_find(owner, building.aim, from, range, Line::of(weapon));
             let point = aim.and_then(|t| self.target_point(t, from));
             let building = &mut self.buildings[i];
             building.aim = aim;

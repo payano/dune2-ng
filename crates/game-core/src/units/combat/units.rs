@@ -120,12 +120,12 @@ impl World {
                 Mode::Seek { centre, reach } => {
                     self.keep_or_find(owner, unit.aim, centre, reach, Line::Any)
                 }
-                Mode::Hold => self.keep_or_find(owner, unit.aim, pos, range, Line::holding(weapon)),
+                Mode::Hold => self.keep_or_find(owner, unit.aim, pos, range, Line::of(weapon)),
             };
             let point = aim.and_then(|t| self.target_point(t, pos));
             let reach = Reach {
                 range,
-                line: Line::holding(weapon),
+                line: Line::of(weapon),
             };
             let in_reach = aim.zip(point).is_some_and(|(t, p)| {
                 in_range(pos, p, range) && self.line_allows(reach.line, pos, t, p)
@@ -199,7 +199,7 @@ mod tests {
     use crate::destruction::Event;
     use crate::map::{Map, Terrain};
     use crate::rules::BuildingKind;
-    use crate::rules::tests::rules;
+    use crate::rules::tests::{MORTAR, rules, with_mortar};
     use crate::world::UnitId;
 
     #[test]
@@ -354,6 +354,72 @@ mod tests {
         // In range, but the ridge is in the way: it drives round instead of firing.
         let spot = w.unit(gun).expect("alive").target.expect("driving");
         assert!(spot.y > Fx::from_int(3), "south of the ridge: {spot:?}");
+        assert!(w.projectiles().is_empty());
+        for _ in 0..200 {
+            w.step(&[]);
+            for event in w.events() {
+                if let Event::ShellLanded { pos, height, .. } = *event {
+                    assert!(height > w.map().height_at(pos), "caught at {pos:?}");
+                }
+            }
+            if w.unit(hidden).is_none() {
+                return;
+            }
+        }
+        panic!("the hidden harvester survived");
+    }
+
+    /// A 12 × 7 world with the mortar ([`with_mortar`]) and a peak `height` steps high along
+    /// the corners at x = 6, rows 0 to 2; a harvester of player 0 at (8, 4) sees round it.
+    /// From (2, 1), the mortar's arc to (9, 1) rises about 8 steps over the peak: a peak of 20
+    /// catches it, one of 4 does not.
+    fn behind_a_peak(height: u8) -> World {
+        let mut map = Map::new(12, 7);
+        for cy in 0..=2 {
+            map.set_corner_height(6, cy, height);
+        }
+        let mut w = World::new(with_mortar(), map, 1);
+        w.spawn_unit(P0, HARVESTER, at(8, 4));
+        w
+    }
+
+    #[test]
+    fn a_mortar_holds_fire_while_a_peak_would_catch_its_arc_and_fires_once_it_clears() {
+        for (peak, catches) in [(4, false), (20, true)] {
+            let mut w = behind_a_peak(peak);
+            let mortar = w.spawn_unit(P0, MORTAR, at(2, 1));
+            let hidden = w.spawn_unit(P1, HARVESTER, at(9, 1));
+            for _ in 0..20 {
+                w.step(&[]);
+            }
+            let fired = health(&w, hidden) < Some(200);
+            assert_eq!(fired, !catches, "peak {peak}");
+            if !catches {
+                continue;
+            }
+            assert!(w.projectiles().is_empty(), "peak {peak}: no shell flies");
+            assert_eq!(w.unit(mortar).expect("alive").pos, at(2, 1), "held");
+            // Out from behind the peak, the arc clears it.
+            w.step(&[order(P1, &[hidden], Order::Move(at(9, 4)), false)]);
+            run_until(&mut w, 200, |w| health(w, hidden) < Some(200));
+        }
+    }
+
+    #[test]
+    fn a_mortar_chases_to_where_its_arc_clears_the_peak_and_no_shell_is_caught() {
+        let mut w = behind_a_peak(20);
+        let mortar = w.spawn_unit(P0, MORTAR, at(2, 1));
+        let hidden = w.spawn_unit(P1, HARVESTER, at(9, 1));
+        let i = w.unit_index(hidden).expect("spawned");
+        // One hit of 40 is left.
+        w.units[i].health = 40;
+        w.step(&[order(
+            P0,
+            &[mortar],
+            Order::Attack(Target::Unit(hidden)),
+            false,
+        )]);
+        assert!(w.unit(mortar).expect("alive").target.is_some(), "driving");
         assert!(w.projectiles().is_empty());
         for _ in 0..200 {
             w.step(&[]);
