@@ -20,13 +20,21 @@
 //! The blocked layer marks tiles covered by buildings. The [`World`](crate::World) sets it when
 //! a building is placed; it makes a tile impassable ([`Map::is_passable`]) for movement and
 //! pathfinding alike, without changing its terrain (which is what the client draws).
+//!
+//! # Submodules
+//! The rest of the map domain lives beside the tile map: [`relief`] (plateau levels and ramps),
+//! [`mapgen`] (the seeded generator) and [`vision`] (what each player sees of the map).
 
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
 
 use crate::fx::{Fx, FxVec};
-use crate::grid;
+
+pub(crate) mod grid;
+pub mod mapgen;
+pub mod relief;
+pub mod vision;
 
 /// The kind of ground on a tile.
 ///

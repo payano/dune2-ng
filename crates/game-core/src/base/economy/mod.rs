@@ -39,7 +39,7 @@
 //!   a harvester unloads what it carries or rests.
 //! - **Driving**: while its owner has threats on record, a harvester that sets off on its own
 //!   for ore or a refinery drives the way the search found, corner to corner
-//!   ([`path::corners`](crate::path::corners)), instead of asking the pathfinder, whose
+//!   ([`path::corners`](crate::units::path::corners)), instead of asking the pathfinder, whose
 //!   cheapest way might cross a threat. The way to a refinery keeps away from threats like
 //!   the way to ore if it can, and goes straight through them if it cannot. A harvester
 //!   pushed off its way and blocked asks the pathfinder as usual, and a player's orders are
@@ -64,13 +64,13 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Reverse;
 
-use crate::building::{Building, BuildingId, Footprint};
-use crate::combat::in_range;
+use crate::base::building::{Building, BuildingId, Footprint};
 use crate::fx::{Fx, FxVec};
-use crate::grid;
 use crate::map::Map;
-use crate::path::{DIAGONAL_COST, NEIGHBOURS, Pathfinder, STRAIGHT_COST, tile_weight};
+use crate::map::grid;
 use crate::rules::{PlayerId, Rules};
+use crate::units::combat::in_range;
+use crate::units::path::{DIAGONAL_COST, NEIGHBOURS, Pathfinder, STRAIGHT_COST, tile_weight};
 use crate::world::TICKS_PER_SECOND;
 
 /// How many tiles a harvester's search for ore may reach (the nearest first, by path cost):
@@ -281,7 +281,7 @@ pub(crate) fn touches(building: &Building, (x, y): (i32, i32)) -> bool {
 }
 
 /// Dijkstra over the passable tiles from `from` (included), with the pathfinder's step costs
-/// and its no-corner-cutting rule ([`path`](crate::path)), settling at most `limit` tiles in
+/// and its no-corner-cutting rule ([`path`](crate::units::path)), settling at most `limit` tiles in
 /// order of cost, ties to the lower tile index (row-major). `goal(x, y)` classifies each
 /// settled tile: `None` is no goal, `Some(true)` a goal that ends the search, `Some(false)` a
 /// fallback goal. Returns the way to the first goal, else to the first fallback goal (from

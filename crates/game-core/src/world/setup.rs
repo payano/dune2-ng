@@ -3,8 +3,8 @@
 use alloc::vec::Vec;
 
 use super::{Unit, UnitId, World};
-use crate::building::{self, BuildingId, PlaceError};
-use crate::economy::Harvest;
+use crate::base::building::{self, BuildingId, PlaceError};
+use crate::base::economy::Harvest;
 use crate::fx::{Fx, FxVec};
 use crate::rules::{BuildingKind, PlayerId, UnitKind};
 

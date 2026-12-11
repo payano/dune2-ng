@@ -10,13 +10,13 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use crate::building::BuildingId;
-use crate::combat::{self, Target};
-use crate::crowd;
-use crate::economy::Job;
+use crate::base::building::BuildingId;
+use crate::base::economy::Job;
+use crate::base::production::Item;
 use crate::fx::{Fx, FxVec};
-use crate::production::Item;
 use crate::rules::{BuildingKind, PlayerId, Rules};
+use crate::units::combat::{self, Target};
+use crate::units::crowd;
 use crate::world::{Unit, UnitId, World};
 
 /// What a player orders a unit to do ([`Command::Order`]). A unit carries out one order at
@@ -29,7 +29,7 @@ pub enum Order {
     /// map when the order starts.
     Move(FxVec),
     /// Harvesters only: drive to this ore tile and gather there, then carry on harvesting on
-    /// their own (see [`economy`](crate::economy)). Harvesting has no end, so it ends the
+    /// their own (see [`economy`](crate::base::economy)). Harvesting has no end, so it ends the
     /// queue: orders queued after it are dropped when it starts.
     Harvest((i32, i32)),
     /// Harvesters only: drive to this refinery of the owner's and unload there, then take the
@@ -93,7 +93,7 @@ pub enum Command {
     },
     /// `owner` places a ready `kind` building with its north-west tile at `origin`, taking it
     /// from the queue of the owner's producer with the lowest id that holds one (see
-    /// [`production`](crate::production)). Ignored unless such a building is ready and the
+    /// [`production`](crate::base::production)). Ignored unless such a building is ready and the
     /// placement passes the rules ([`World::can_place`](crate::World::can_place)) when it
     /// executes; the ready building then keeps waiting. A wall
     /// ([`BuildingType::wall`](crate::BuildingType::wall)) is not taken from a queue: it needs
@@ -108,7 +108,7 @@ pub enum Command {
     },
     /// `player` appends `item` to the queue of `producer`. Ignored unless the producer is the
     /// player's, makes that item (walls are never queued), and has fewer than
-    /// [`QUEUE_LIMIT`](crate::production::QUEUE_LIMIT) items queued.
+    /// [`QUEUE_LIMIT`](crate::base::production::QUEUE_LIMIT) items queued.
     Queue {
         /// Who orders it.
         player: PlayerId,

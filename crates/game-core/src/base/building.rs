@@ -18,7 +18,7 @@
 //!    (Chebyshev gap between rectangles) of a building of the same owner. Walls count only
 //!    for walls, so a line of wall can run out from the base but carries no base with it.
 //!
-//! During play a building is first produced (see [`production`](crate::production)), then
+//! During play a building is first produced (see [`production`](crate::base::production)), then
 //! placed by its owner, and stands complete from then on.
 //!
 //! # Walls
@@ -30,10 +30,10 @@
 
 use core::fmt;
 
-use crate::combat::Target;
+use crate::base::production::Production;
 use crate::map::Map;
-use crate::production::Production;
 use crate::rules::{BuildingKind, PlayerId, Rules};
+use crate::units::combat::Target;
 use crate::world::{Unit, World};
 
 /// Identifies a building for the lifetime of a world. Ids are assigned in increasing order
@@ -54,12 +54,12 @@ pub struct Building {
     pub origin: (i32, i32),
     /// Footprint width and height in tiles, from its type.
     pub size: (i32, i32),
-    /// Its production queue and rally point (see [`production`](crate::production)).
+    /// Its production queue and rally point (see [`production`](crate::base::production)).
     pub production: Production,
     /// Hit points left; positive (a building at zero is removed in the step that took them;
-    /// see [`combat`](crate::combat)).
+    /// see [`combat`](crate::units::combat)).
     pub health: u32,
-    /// What an armed building aims at (see [`combat`](crate::combat)); always `None` for an
+    /// What an armed building aims at (see [`combat`](crate::units::combat)); always `None` for an
     /// unarmed one.
     pub aim: Option<Target>,
     /// Ticks until an armed building's weapon has reloaded; `0` when ready.
@@ -707,11 +707,11 @@ mod wall_tests {
     use alloc::vec::Vec;
 
     use super::*;
+    use crate::base::production::Item;
     use crate::command::{Command, Order};
     use crate::fx::FxVec;
     use crate::map::Terrain;
     use crate::outcome::Standing;
-    use crate::production::Item;
     use crate::rules::UnitKind;
     use crate::rules::tests::{WALL, with_wall};
     use crate::world::{UnitId, World};

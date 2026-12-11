@@ -1,6 +1,6 @@
 //! Checking a map file's RON form and building the map it describes ([`MapFile::to_data`]).
 
-use game_core::relief::{MAX_LEVEL, RampProblem};
+use game_core::map::relief::{MAX_LEVEL, RampProblem};
 use game_core::{Map, Relief, Terrain};
 
 use super::{

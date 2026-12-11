@@ -17,7 +17,7 @@ use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, TaskPool, block_on, futures::check_ready};
 use bevy_egui::egui;
 use game_core::Rules;
-use game_core::mapgen::{self, MapGenParams};
+use game_core::map::mapgen::{self, MapGenParams};
 use game_data::MapData;
 
 use super::actions::Action;

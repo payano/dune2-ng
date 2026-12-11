@@ -2,7 +2,7 @@
 //! wrecks it leaves, and the events that tell the client.
 //!
 //! # Death
-//! A unit or building whose health reached zero during a step (see [`combat`](crate::combat))
+//! A unit or building whose health reached zero during a step (see [`combat`](crate::units::combat))
 //! is removed at the end of that step, units first, each in id order. A building's tiles
 //! become passable again at once.
 //!
@@ -22,7 +22,7 @@
 
 use alloc::vec::Vec;
 
-use crate::building::{BuildingId, Footprint};
+use crate::base::building::{BuildingId, Footprint};
 use crate::fx::{Fx, FxVec};
 #[cfg(doc)]
 use crate::rules::Rules;
@@ -212,11 +212,11 @@ mod tests {
     use alloc::vec;
 
     use super::*;
-    use crate::combat::Target;
     use crate::command::{Command, Order};
     use crate::map::{Map, Terrain};
     use crate::rules::Rules;
     use crate::rules::tests::rules;
+    use crate::units::combat::Target;
 
     const P0: PlayerId = PlayerId(0);
     const P1: PlayerId = PlayerId(1);

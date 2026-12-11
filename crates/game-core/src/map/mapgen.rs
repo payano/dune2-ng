@@ -46,7 +46,7 @@ mod passes;
 
 use alloc::vec::Vec;
 
-pub use crate::relief::{RAMP_WIDTH, Ramp};
+pub use crate::map::relief::{RAMP_WIDTH, Ramp};
 pub use elevation::ElevationReport;
 
 use crate::map::{Map, Terrain};

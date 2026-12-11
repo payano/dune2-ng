@@ -555,7 +555,7 @@ pub fn smooth(map: &Map, from: FxVec, tiles: &[(i32, i32)], end: FxVec) -> Vec<F
 /// Turns a tile path into waypoints that keep to its tiles: like [`smooth`], but every
 /// candidate is a waypoint, so the unit cuts no corner of the path and each leg is a
 /// straight run of the path's own tiles. For routes chosen for more than terrain (see
-/// [`economy::ore_route`](crate::economy::ore_route)).
+/// [`economy::ore_route`](crate::base::economy::ore_route)).
 ///
 /// # Panics
 /// If `tiles` is empty.

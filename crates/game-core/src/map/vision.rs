@@ -30,7 +30,7 @@
 //!
 //! An enemy unit is visible to a player when its tile is; a building when any tile of its
 //! footprint is. Armed units only pick targets their owner sees, and an attack order on a
-//! target its player does not see is ignored (see [`combat`](crate::combat)).
+//! target its player does not see is ignored (see [`combat`](crate::units::combat)).
 //!
 //! # Remembered buildings
 //! Each vision also keeps the enemy buildings its player has seen, as last seen
@@ -43,11 +43,11 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::building::{BuildingId, Footprint};
-use crate::combat::Target;
-use crate::grid;
+use crate::base::building::{BuildingId, Footprint};
 use crate::map::Map;
+use crate::map::grid;
 use crate::rules::{BuildingKind, PlayerId, Rules};
+use crate::units::combat::Target;
 use crate::world::World;
 
 /// How high a viewer's eye is above its tile's ground height, in quarter steps (about 0.4

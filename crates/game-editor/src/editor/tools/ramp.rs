@@ -1,7 +1,7 @@
 //! The Ramp tool (M4-09): a click puts a ramp down the cliff under the cursor ([`ramp_at`]),
 //! a right click takes away the ramp there ([`ramp_under`]).
 
-use game_core::relief::{DOWNHILL, RampProblem};
+use game_core::map::relief::{DOWNHILL, RampProblem};
 use game_core::{Ramp, Relief};
 
 use crate::editor::edit::Op;

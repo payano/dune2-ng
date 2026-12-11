@@ -3,8 +3,8 @@
 
 use std::cmp::Reverse;
 
-use game_core::mapgen::ore;
-use game_core::path::Pathfinder;
+use game_core::map::mapgen::ore;
+use game_core::units::path::Pathfinder;
 use game_core::{Map, PlayerId, World};
 
 use super::tiles::{ring, tile_index};

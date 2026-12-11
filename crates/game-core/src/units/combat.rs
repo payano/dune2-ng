@@ -39,7 +39,7 @@
 //! A unit keeps its aim while that still qualifies, otherwise picks the nearest enemy that
 //! does: units before buildings, walls last, ties to the lower id. Enemies are everything of another
 //! player; outside an attack order, only those its owner sees qualify (see
-//! [`vision`](crate::vision)). An attack order needs a target the player sees when it is
+//! [`vision`](crate::map::vision)). An attack order needs a target the player sees when it is
 //! given, but is then followed out of sight. A unit chasing an aim out of range drives to it (a unit's position, or the
 //! passable tile next to a building nearest to the chaser) and asks for a new path when its
 //! quarry has moved more than a tile from where it was heading; in range, it stops.
@@ -59,14 +59,14 @@
 
 use alloc::vec::Vec;
 
-use crate::building::{Building, BuildingId, Footprint};
+use crate::base::building::{Building, BuildingId, Footprint};
+use crate::base::economy::{self, Threat};
+use crate::base::power::Power;
 use crate::command::Order;
-use crate::crowd;
-use crate::economy::{self, Threat};
 use crate::fx::{Fx, FxVec};
-use crate::power::Power;
 use crate::rules::WeaponType;
 use crate::rules::{PlayerId, Rules, WeaponKind};
+use crate::units::crowd;
 use crate::world::{Unit, UnitId, World};
 
 /// What a unit aims at or a projectile flies to.
@@ -427,7 +427,7 @@ impl World {
 
     /// The target of `projectile`, if it still exists, takes its hit. An enemy harvester hit
     /// notes a threat around the point the shot came from (see
-    /// [`economy`](crate::economy)).
+    /// [`economy`](crate::base::economy)).
     fn hit(&mut self, projectile: &Projectile) {
         let target = projectile.target;
         let rules: &Rules = &self.rules;

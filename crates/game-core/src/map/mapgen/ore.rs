@@ -15,11 +15,11 @@ use alloc::vec::Vec;
 use core::cmp::Reverse;
 
 use super::{Grid, NOISE_MAX, cutoff, ore_amount, rank_key, score_of};
-use crate::grid;
+use crate::map::grid;
 use crate::map::{Map, Terrain};
-use crate::path::{DIAGONAL_COST, NEIGHBOURS, STRAIGHT_COST, tile_weight};
+use crate::units::path::{DIAGONAL_COST, NEIGHBOURS, STRAIGHT_COST, tile_weight};
 
-/// The cost of one straight step on flat sand: [`path`](crate::path) prices a step by both
+/// The cost of one straight step on flat sand: [`path`](crate::units::path) prices a step by both
 /// tiles' weights, 2 each on sand.
 pub const SAND_STEP: u32 = 4 * STRAIGHT_COST;
 
@@ -134,7 +134,7 @@ pub fn base_areas(map: &Map) -> Vec<Vec<usize>> {
 
 /// For every tile, the cost of the cheapest drive to it from the nearest tile where `source`
 /// holds, with the pathfinder's step costs and its no-corner-cutting rule
-/// ([`path`](crate::path)); `u32::MAX` where no drive reaches. Costs are the same in both
+/// ([`path`](crate::units::path)); `u32::MAX` where no drive reaches. Costs are the same in both
 /// directions, so this is also the drive from each tile to the nearest source.
 #[must_use]
 pub fn drive_costs(map: &Map, source: impl Fn(i32, i32) -> bool) -> Vec<u32> {

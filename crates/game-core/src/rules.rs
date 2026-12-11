@@ -12,8 +12,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
+use crate::base::production::Item;
 use crate::fx::Fx;
-use crate::production::Item;
 
 /// A player (owner of units and buildings). Player 0 is the local player in single-player.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -35,7 +35,7 @@ pub struct ArmourKind(pub u16);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WeaponKind(pub u16);
 
-/// The stats of one weapon type (see [`combat`](crate::combat)).
+/// The stats of one weapon type (see [`combat`](crate::units::combat)).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct WeaponType {
     /// Identifier used by data files (e.g. `"cannon"`).
@@ -75,7 +75,7 @@ pub struct UnitType {
     pub name: String,
     /// Maximum distance moved per tick, in tiles. Non-negative.
     pub speed: Fx,
-    /// Set for units that gather ore and bring it to refineries (see [`economy`](crate::economy)).
+    /// Set for units that gather ore and bring it to refineries (see [`economy`](crate::base::economy)).
     pub harvester: Option<HarvesterStats>,
     /// Where and for what the unit is produced; `None` for units only placed at setup.
     pub recipe: Option<Recipe>,
@@ -85,11 +85,11 @@ pub struct UnitType {
     pub armour: ArmourKind,
     /// What it fires, if it is armed. Harvesters are never armed.
     pub weapon: Option<WeaponKind>,
-    /// How far it sees, in tiles (see [`vision`](crate::vision)). `1..=`[`Rules::MAX_SIGHT`].
+    /// How far it sees, in tiles (see [`vision`](crate::map::vision)). `1..=`[`Rules::MAX_SIGHT`].
     pub sight: i32,
 }
 
-/// How a unit or building type is produced (see [`production`](crate::production)).
+/// How a unit or building type is produced (see [`production`](crate::base::production)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Recipe {
     /// The building type whose queue makes it.
@@ -102,7 +102,7 @@ pub struct Recipe {
 }
 
 /// What a harvesting unit carries and how fast it loads and unloads. Rates are per second of
-/// game time; [`economy::per_tick`](crate::economy::per_tick) spreads them over the ticks
+/// game time; [`economy::per_tick`](crate::base::economy::per_tick) spreads them over the ticks
 /// without rounding drift.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct HarvesterStats {
@@ -126,7 +126,7 @@ pub struct BuildingType {
     /// Harvesters of the owner unload here.
     pub refinery: bool,
     /// Power it supplies (positive) or uses (negative) while it stands (see
-    /// [`power`](crate::power)). At most [`Rules::MAX_POWER`] either way.
+    /// [`power`](crate::base::power)). At most [`Rules::MAX_POWER`] either way.
     pub power: i32,
     /// Where and for what the building is produced; `None` for buildings only placed at setup.
     pub recipe: Option<Recipe>,
@@ -135,13 +135,13 @@ pub struct BuildingType {
     /// What it is hit as.
     pub armour: ArmourKind,
     /// How far it sees from the middle of its footprint, in tiles (see
-    /// [`vision`](crate::vision)). `1..=`[`Rules::MAX_SIGHT`].
+    /// [`vision`](crate::map::vision)). `1..=`[`Rules::MAX_SIGHT`].
     pub sight: i32,
     /// The weapon it fires, from the middle of its footprint, at enemies in range while its
-    /// owner has power to spare (see [`combat`](crate::combat)); `None` for unarmed buildings.
+    /// owner has power to spare (see [`combat`](crate::units::combat)); `None` for unarmed buildings.
     pub weapon: Option<WeaponKind>,
     /// A wall segment: 1×1, never queued, but placed straight away and paid for when placed
-    /// (its recipe has `0` ticks; see [`building`](crate::building)). Walls count toward
+    /// (its recipe has `0` ticks; see [`building`](crate::base::building)). Walls count toward
     /// the build distance of walls only, keep no player in the game, and armed units pick
     /// them last.
     pub wall: bool,
@@ -167,7 +167,7 @@ pub struct Rules {
     /// Weapon types, indexed by [`WeaponKind`].
     pub weapons: Vec<WeaponType>,
     /// How far beyond its weapon's range a unit on an attack-move or guard order goes after
-    /// an enemy, in tiles (see [`combat`](crate::combat)). `0..=`[`Rules::MAX_RANGE`].
+    /// an enemy, in tiles (see [`combat`](crate::units::combat)). `0..=`[`Rules::MAX_RANGE`].
     pub chase_range: Fx,
     /// Ticks the wreck of a destroyed unit stays on the map; `0` leaves none (see
     /// [`destruction`](crate::destruction)).
@@ -175,7 +175,7 @@ pub struct Rules {
     /// Ticks the ruin of a destroyed building stays on the map; `0` leaves none.
     pub ruin_ticks: u32,
     /// How far beyond an armed enemy's weapon range harvesters keep away, in tiles (see
-    /// [`economy`](crate::economy)). `0..=`[`Rules::MAX_RANGE`].
+    /// [`economy`](crate::base::economy)). `0..=`[`Rules::MAX_RANGE`].
     pub threat_margin: Fx,
     /// Ticks a player's harvesters remember where they met an armed enemy.
     pub threat_ticks: u32,

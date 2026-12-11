@@ -192,7 +192,7 @@ pub fn draw_brush(
     let centre = |(x, y): (i32, i32)| Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
     let (from, to) = (
         ramp.tile(-1, 1),
-        ramp.tile(game_core::relief::RAMP_LENGTH, 1),
+        ramp.tile(game_core::map::relief::RAMP_LENGTH, 1),
     );
     if map.in_bounds(from.0, from.1) && map.in_bounds(to.0, to.1) {
         let points = (0..=12).map(|i| {

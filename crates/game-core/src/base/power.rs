@@ -1,5 +1,5 @@
 //! Power: buildings supply or use it, and a player short of it produces more slowly and its
-//! armed buildings reload more slowly (see [`combat`](crate::combat)).
+//! armed buildings reload more slowly (see [`combat`](crate::units::combat)).
 //!
 //! # Rules
 //! - Every building of a player counts while it stands: one whose type has positive
@@ -16,7 +16,7 @@
 //! - Power changes take effect in the tick after: it is counted at the start of production,
 //!   after the tick's commands (so a plant placed this tick already helps).
 
-use crate::building::Building;
+use crate::base::building::Building;
 use crate::rules::{PlayerId, Rules};
 
 /// A player's power: what their buildings supply and use.

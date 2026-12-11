@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::Child;
 
 use bevy::prelude::*;
-use game_core::mapgen::MapGenParams;
+use game_core::map::mapgen::MapGenParams;
 
 use super::edit::{self, NEW_MAX_SIDE, NEW_MIN_SIDE};
 use super::files::{file_label, list_maps, maps_dir, save};

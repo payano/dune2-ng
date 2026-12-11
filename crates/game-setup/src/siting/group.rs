@@ -1,6 +1,6 @@
 //! A player's starting group of units ([`spawn_group`]).
 
-use game_core::path::Pathfinder;
+use game_core::units::path::Pathfinder;
 use game_core::{FxVec, PlayerId, UnitKind, World};
 
 use super::tiles::distance_sq;

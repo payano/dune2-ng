@@ -2,7 +2,7 @@
 
 use super::{PATH_NODES_PER_TICK, UnitId, World};
 use crate::fx::FxVec;
-use crate::path;
+use crate::units::path;
 
 impl World {
     /// Queues `id` for a path to its target, restarting its search if it is under way.

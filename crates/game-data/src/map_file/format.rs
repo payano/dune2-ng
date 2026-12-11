@@ -1,6 +1,6 @@
 //! The RON form of a map file ([`MapFile`]) and reading it from text ([`parse_map`]).
 
-use game_core::relief::DOWNHILL;
+use game_core::map::relief::DOWNHILL;
 use serde::{Deserialize, Serialize};
 
 use super::v1::MapFileV1;

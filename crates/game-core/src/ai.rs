@@ -45,14 +45,14 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::building::{Building, Footprint};
+use crate::base::building::{Building, Footprint};
+use crate::base::production::Item;
 use crate::command::{Command, Order};
 use crate::fx::FxVec;
-use crate::grid;
-use crate::production::Item;
-use crate::rules::{BuildingKind, PlayerId, Rules, UnitKind};
+use crate::map::grid;
 #[cfg(doc)]
-use crate::vision::Vision;
+use crate::map::vision::Vision;
+use crate::rules::{BuildingKind, PlayerId, Rules, UnitKind};
 use crate::world::{Unit, UnitId, World};
 
 /// How an AI plays. Loaded from `ai.ron` by the `game-data` crate.
@@ -769,7 +769,7 @@ fn opposite(world: &World, home: (i32, i32)) -> (i32, i32) {
     (map.width() - 1 - home.0, map.height() - 1 - home.1)
 }
 
-/// The walkable region ([`Pathfinder::region`](crate::path::Pathfinder::region)) of the
+/// The walkable region ([`Pathfinder::region`](crate::units::path::Pathfinder::region)) of the
 /// open tile nearest the point opposite `home`: the ground units must reach to fight. Units
 /// gather only where they can reach it.
 fn field_region(world: &World, home: (i32, i32)) -> Option<u32> {
@@ -879,7 +879,7 @@ fn nearest_open(world: &World, point: (i32, i32), radius: i32) -> Option<(i32, i
 mod tests {
     use super::*;
     use crate::Target;
-    use crate::building::BuildingId;
+    use crate::base::building::BuildingId;
     use crate::map::{Map, Terrain};
     use crate::rules::{BuildingType, Recipe};
     use alloc::string::ToString;
@@ -1038,7 +1038,7 @@ mod tests {
         let site = ai.find_site(&world, POST, (10, 5)).expect("room");
         assert_ne!(site, (10, 5));
         world.spawn_building(P0, POST, site).expect("valid");
-        let pathfinder = crate::path::Pathfinder::new(world.map());
+        let pathfinder = crate::units::path::Pathfinder::new(world.map());
         assert_eq!(pathfinder.region(5, 20), pathfinder.region(20, 20));
     }
 

@@ -24,8 +24,8 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::grid;
 use crate::map::Map;
+use crate::map::grid;
 
 /// Lanes side by side on a ramp, in tiles.
 pub const RAMP_WIDTH: i32 = 3;
@@ -508,7 +508,7 @@ mod tests {
 
     #[test]
     fn generated_maps_are_their_levels_and_ramps() {
-        use crate::mapgen::{self, MapGenParams};
+        use crate::map::mapgen::{self, MapGenParams};
         for seed in 0..24 {
             let params = MapGenParams {
                 seed,

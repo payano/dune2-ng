@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use game_core::{
     ArmourKind, BuildingId, BuildingKind, BuildingType, Command, Event, Fx, FxVec, HarvesterStats,
     Item, Job, Map, MapGenParams, Order, PlayerId, Recipe, Rng, Rules, Sight, Standing, Target,
-    Threat, Unit, UnitId, UnitKind, UnitType, WeaponKind, WeaponType, World, WreckId, mapgen,
+    Threat, Unit, UnitId, UnitKind, UnitType, WeaponKind, WeaponType, World, WreckId, map::mapgen,
 };
 
 /// More ticks than the 1000 the backlog asks for: 100 s of game time.

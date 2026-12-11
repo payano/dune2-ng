@@ -1,15 +1,15 @@
 //! The checksum: one hash of all simulation state, which peers compare to detect desyncs.
 
 use super::{Unit, World};
-use crate::combat::{Projectile, Target};
+use crate::base::economy::Job;
+use crate::base::production::{Item, Production};
 use crate::command::Order;
 use crate::destruction::{Wreck, Wrecked};
-use crate::economy::Job;
 use crate::fx::{Fx, FxVec};
 use crate::map::Map;
+use crate::map::vision::Sight;
 use crate::outcome::Standing;
-use crate::production::{Item, Production};
-use crate::vision::Sight;
+use crate::units::combat::{Projectile, Target};
 
 impl World {
     /// A 64-bit FNV-1a hash of all simulation state.
@@ -426,12 +426,12 @@ impl Fnv1a {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::building::BuildingId;
-    use crate::combat;
-    use crate::economy::{Harvest, Threat};
+    use crate::base::building::BuildingId;
+    use crate::base::economy::{Harvest, Threat};
     use crate::map::Terrain;
     use crate::rules::tests::rules;
     use crate::rules::{BuildingKind, PlayerId, UnitKind};
+    use crate::units::combat;
     use crate::world::UnitId;
     use crate::world::tests::{TILE, centre, map_with_mountains, move_to, raw_vec};
     use alloc::vec;
@@ -694,7 +694,7 @@ mod tests {
             ("remembered building", |w| {
                 let remembered = &mut w.visions[0].remembered;
                 if remembered.pop().is_none() {
-                    remembered.push(crate::vision::Remembered {
+                    remembered.push(crate::map::vision::Remembered {
                         id: BuildingId(7),
                         owner: PlayerId(1),
                         kind: BuildingKind(0),

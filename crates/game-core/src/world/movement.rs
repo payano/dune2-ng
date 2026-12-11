@@ -4,9 +4,9 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 
 use super::{Unit, World};
-use crate::crowd;
 use crate::fx::{Fx, FxVec};
 use crate::map::Map;
+use crate::units::crowd;
 
 impl World {
     /// Steps 7 to 9 of [`World::step`]: every unit walks, crowds settle, and units whose move

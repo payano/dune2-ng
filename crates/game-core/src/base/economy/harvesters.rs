@@ -2,14 +2,14 @@
 
 use alloc::vec::Vec;
 
-use crate::building::BuildingId;
-use crate::combat::{self, Target};
+use crate::base::building::BuildingId;
+use crate::base::economy::{self, Harvest, Job, Threat};
 use crate::command::Order;
-use crate::crowd;
-use crate::economy::{self, Harvest, Job, Threat};
 use crate::fx::FxVec;
-use crate::path;
 use crate::rules::{HarvesterStats, PlayerId};
+use crate::units::combat::{self, Target};
+use crate::units::crowd;
+use crate::units::path;
 use crate::world::World;
 
 impl World {
@@ -315,8 +315,8 @@ fn per_tick_min(rate: u32, tick: u64, a: u32, b: u16) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::economy::{REST_TICKS, touches};
     use crate::command::Command;
-    use crate::economy::{REST_TICKS, touches};
     use crate::fx::Fx;
     use crate::map::{Map, Terrain};
     use crate::rules::tests::rules;

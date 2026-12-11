@@ -274,7 +274,7 @@ fn aim_building_turrets(
         if !fog::sees(fog.as_deref(), world, Target::Building(view.0)) {
             continue;
         }
-        let muzzle = game_core::combat::muzzle(building);
+        let muzzle = game_core::units::combat::muzzle(building);
         let Some(aim) = building
             .aim
             .and_then(|t| world.target_point(t, muzzle))

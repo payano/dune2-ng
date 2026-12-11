@@ -2,7 +2,7 @@
 //! they are cramped. Also the map such a start is played on ([`start_map`]) and the seeds R
 //! steps through ([`next_seed`]).
 
-use game_core::mapgen::{self, MapGenParams};
+use game_core::map::mapgen::{self, MapGenParams};
 use game_core::{PlayerId, Rules, World};
 use game_data::MapData;
 

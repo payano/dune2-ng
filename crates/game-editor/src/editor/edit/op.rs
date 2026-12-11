@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use game_core::relief::MAX_LEVEL;
+use game_core::map::relief::MAX_LEVEL;
 use game_core::{Ramp, Terrain};
 use game_data::MapData;
 use game_data::map_file::Placed;
@@ -470,7 +470,7 @@ mod tests {
 
     #[test]
     fn painted_levels_and_ramps_give_the_generators_heights() {
-        use game_core::mapgen::{self, MapGenParams};
+        use game_core::map::mapgen::{self, MapGenParams};
         for seed in [0, 5] {
             let (map, report) = mapgen::generate_with_report(&MapGenParams {
                 seed,

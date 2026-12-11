@@ -9,7 +9,7 @@
 //!
 //! # Corners and ramps
 //! The corners follow from the levels and the ramps by the rule all maps share
-//! ([`crate::relief`]): a corner takes the lowest level of the tiles touching it, and each ramp
+//! ([`crate::map::relief`]): a corner takes the lowest level of the tiles touching it, and each ramp
 //! writes its wedge over the cliff and the low ground in front of it. The pass reports its
 //! final levels and ramps ([`ElevationReport::relief`]), which write its corners exactly.
 //!
@@ -41,8 +41,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::{Grid, mix64};
+use crate::map::relief::{DOWNHILL, RAMP_LENGTH, RAMP_WIDTH, Ramp, Relief};
 use crate::map::{Map, Terrain};
-use crate::relief::{DOWNHILL, RAMP_LENGTH, RAMP_WIDTH, Ramp, Relief};
 
 /// What the elevation pass did, besides writing the heights.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -8,7 +8,7 @@
 //! - **Queue** ([`Command::Queue`](crate::Command::Queue)): a player appends an item to one of
 //!   their producers that makes it, up to [`QUEUE_LIMIT`] items. Queuing costs nothing yet.
 //! - **Progress**: only the first item of a queue is in production. Each tick (each tick its
-//!   owner's power allows, see [`power`](crate::power)) it advances by
+//!   owner's power allows, see [`power`](crate::base::power)) it advances by
 //!   one tick of its recipe and pays what that tick costs ([`due`]): the cost spread evenly
 //!   over the production time, rounded so the ticks add up to exactly the cost. A player who
 //!   cannot pay a tick's share keeps the item where it is (it waits for money); producers are
@@ -26,11 +26,11 @@
 //! - **Rally point** ([`Command::SetRally`](crate::Command::SetRally)): per producer, on a
 //!   passable tile, or cleared.
 //!
-//! A player short of power produces more slowly: see [`power`](crate::power).
+//! A player short of power produces more slowly: see [`power`](crate::base::power).
 
 use alloc::vec::Vec;
 
-use crate::building::{Building, BuildingId};
+use crate::base::building::{Building, BuildingId};
 use crate::fx::FxVec;
 use crate::map::Map;
 use crate::rules::{BuildingKind, PlayerId, Recipe, Rules, UnitKind};
@@ -305,7 +305,7 @@ fn own_building_mut(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::building::BuildingId;
+    use crate::base::building::BuildingId;
     use crate::fx::Fx;
     use crate::map::Terrain;
     use crate::rules::PlayerId;
@@ -423,7 +423,7 @@ mod world_tests {
     use alloc::vec::Vec;
 
     use super::*;
-    use crate::building::BuildingId;
+    use crate::base::building::BuildingId;
     use crate::command::Command;
     use crate::map::Terrain;
     use crate::rules::PlayerId;

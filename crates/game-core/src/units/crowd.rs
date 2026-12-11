@@ -43,8 +43,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::fx::{Fx, FxVec};
-use crate::grid;
 use crate::map::Map;
+use crate::map::grid;
 use crate::world::{Unit, blocked_stop};
 
 /// The distance between unit centres below which units push each other apart, in tiles.
