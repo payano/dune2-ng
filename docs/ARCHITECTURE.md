@@ -70,16 +70,33 @@ world.checksum()       // u64 over all state, for desync detection and tests
   `World::new`, a unit kind not in validated rules, a generator invariant in `mapgen`): each is documented
   under `# Panics` and carries an `#[expect(clippy::expect_used | clippy::panic, reason = ..)]` that states
   the invariant. Tests may unwrap (`clippy.toml`: `allow-*-in-tests`).
+- `src/` is grouped by domain (Q-08). Top level: `world/` (the state and `step`), `command/`, `rules/`,
+  `ai/`, `destruction.rs`, `outcome.rs`, and the numeric base `fx/` (`Fx` in `mod.rs`, `FxVec` in `vec.rs`)
+  and `rng.rs`. Three domain folders hold the rest:
+  - `map/`: the tile map itself (`mod.rs`), `grid.rs` (row-major tile indexing: `index`, `tile_at`, `len`,
+    cast-free for in-bounds tiles, shared by every per-tile layer), `relief/`, `mapgen/` and `vision/`.
+  - `units/`: `path/` (costs in `mod.rs`, `search.rs`, `regions.rs`, `smooth.rs`), `crowd/` and `combat/`
+    (shared rules and target queries in `mod.rs`; `units.rs`, `buildings.rs`, `projectiles.rs`).
+  - `base/`: `building/` (`footprint.rs`, `placement.rs`), `production/` (`world.rs`: the commands and the
+    step; `exit.rs`: where a made unit rolls out), `power.rs` and `economy/` (`search.rs`: ore and dock
+    searches; `harvesters/`: the loop, with `threats.rs`).
+
+  The public paths name the domain (`game_core::map::mapgen`, `game_core::units::path`); the common types are
+  re-exported at the crate root. A module that grew into a folder keeps its public items reachable from its
+  `mod.rs`, and its rule docs there too (submodules are private, so their docs would not show).
 - `world/`: `World` holds the state and `step`, the one entry point; each phase of `step` is an
-  `impl World` in the module that owns its rules: commands and orders (`command.rs`), production
-  (`production.rs`), placement (`building.rs`), the harvester loop (`economy/harvesters.rs`), combat
-  (`combat.rs`), removal of the dead (`destruction.rs`), defeats (`outcome.rs`) and sight (`vision.rs`). The
-  world's own parts are its children: scenario setup before the first step (`world/setup.rs`), the
-  path queue (`world/paths.rs`), walking along waypoints and the blocked-move line check `blocked_stop`
-  (`world/movement.rs`), and the checksum with its `Fnv1a` hasher (`world/checksum.rs`). Tests sit with the phase they test; `world/tests.rs` holds the helpers they share
-  and the tests of the step as a whole (lockstep, retuning).
-- `grid.rs`: row-major tile indexing (`index`, `tile_at`, `len`) shared by the per-tile layers (map, relief,
-  vision, economy's flood, mapgen), cast-free for in-bounds tiles.
+  `impl World` in the module that owns its rules: commands and orders (`command/orders.rs`), production
+  (`base/production/world.rs`), placement (`base/building/placement.rs`), the harvester loop
+  (`base/economy/harvesters/`), combat (`units/combat/`), removal of the dead (`destruction.rs`), defeats
+  (`outcome.rs`) and sight (`map/vision/`). The world's own parts are its children: scenario setup before the
+  first step (`world/setup.rs`), the path queue (`world/paths.rs`), walking along waypoints (`world/movement/`,
+  with the blocked-move line check `blocked_stop` in `blocked.rs`), and the checksum (`world/checksum/`, with
+  its `Fnv1a` hasher in `fnv1a.rs`).
+- Tests sit with the code they test: a `#[cfg(test)] mod tests` in the file, or a sibling `tests.rs` where a
+  file's tests would double its length; shared fixtures are in `tests.rs` or `test_support.rs`
+  (`world/tests.rs` also holds the tests of the step as a whole: lockstep, retuning). The determinism test is
+  the folder `tests/determinism/` (`main.rs` the frozen runs, `scenario.rs` the scripted game,
+  `coverage.rs` the proof that the script touches every rule).
 
 ## Client (`crates/game-client`) on Bevy (target)
 Bevy's ECS is a **client-side view** of the simulation. It never holds game state:
@@ -513,7 +530,7 @@ camera, actors that exist only for show, effects and text are client-only.
 
 ## Pathfinding
 Today (`game-core`):
-- `path.rs`: A* on the tile grid, 8 directions without cutting corners (the same rule movement uses), integer
+- `units/path/`: A* on the tile grid, 8 directions without cutting corners (the same rule movement uses), integer
   costs: tile weights 2 (sand, rock), 3 (dunes), +1 per slope step (ramps), step cost `70 or 99 × (w_from +
   w_to)`; octile heuristic, so paths are optimal. Cliffs are impassable tiles, so plateaus are reached only by
   ramps. Binary heap ordered by f, then larger g, then tile index; generation-stamped per-tile buffers reused
@@ -524,18 +541,18 @@ Today (`game-core`):
   node pops, pausing and resuming a search across ticks. A paused search is a pure function of map, start,
   goal and pops so far, which the checksum hashes. Units wait in place for their path; most paths finish in the
   tick they are ordered. A unit whose leg gets blocked (pushed off its line) requests a new path.
-- Buildings (`building.rs`) block their footprint tiles on the map. Placing one calls `Pathfinder::refresh`
+- Buildings (`base/building/`) block their footprint tiles on the map. Placing one calls `Pathfinder::refresh`
   (weights and regions recomputed, the search in progress restarted); units whose path now crosses it are
   blocked at its edge and re-path, and a target on a footprint counts as unreachable. Walls (M3-17,
   `BuildingType::wall`) are 1×1 buildings never queued: `PlaceBuilding` places one at once if the owner has a
   building that makes it (`Rules::walls_from`; `Rules::made_at` leaves walls out) and pays its cost then. Walls
   count toward the build distance of walls only, keep no player in the game, and armed units pick them last.
-- `economy/` (M2-06): credits per player and the harvester loop (`mod.rs`: the searches and threats;
-  `harvesters.rs`: the loop run on the world), run per harvester in id order before paths
+- `base/economy/` (M2-06): credits per player and the harvester loop (`mod.rs`: jobs and threats;
+  `search.rs`: the ore and dock searches; `harvesters/`: the loop run on the world), run per harvester in id order before paths
   are served each tick: gather on ore (`per_tick` share of a per-second rate, no rounding drift) → full, drive
   to the nearest dock tile beside an own refinery → unload into credits (one per ore unit) → back to the nearest
   ore; rest 2 s when there is nothing to do; a player's move order takes it out of the loop until it stops.
-- Orders (`command.rs`, `World::run_orders`, M2-12): `Command::Order` gives units an `Order` at once or queued
+- Orders (`command/`, `World::run_orders`, M2-12): `Command::Order` gives units an `Order` at once or queued
   (`queue`); a unit carries `order` (current player order) and `queue` (next first), both in the checksum. Each
   tick after commands, units whose order is done (a move: stopped; an unload: no longer returning to or
   unloading at that refinery) start the next queued order that can still start. `Harvest` (harvesters only) hands
@@ -553,7 +570,7 @@ Today (`game-core`):
   gathering harvester in a threat noted this tick or the last heads for a refinery, and a returning one whose
   way leads deeper into one plans its way home again. While a player has threats on record, its harvesters drive the search's own route
   (`path::corners`, no shortcuts) to ore and to refineries instead of the pathfinder's, which might cross one.
-- `production.rs` (M2-07): every building carries a `Production` (queue of `Item`s, progress, credits spent,
+- `base/production/` (M2-07): every building carries a `Production` (queue of `Item`s, progress, credits spent,
   rally point); unit and building types with a `Recipe` (`made_at` building kind, cost, ticks; from the data
   files' `build` blocks) are made there. Each tick, after commands and before the economy, producers in id
   order advance their first item by one tick if the owner can pay that tick's share (`due`: the cost spread
@@ -562,7 +579,7 @@ Today (`game-core`):
   middle of the south side) and drives to the rally point unless it is a harvester; with no room it waits. A
   finished building is ready and holds up its queue until `PlaceBuilding` takes it (lowest producer id first);
   placement during play needs one. At most `QUEUE_LIMIT` (5) items per queue.
-- `power.rs` (M2-08): each building type supplies (positive `power`) or uses (negative) power while it
+- `base/power.rs` (M2-08): each building type supplies (positive `power`) or uses (negative) power while it
   stands; `World::power(player)` sums it from the buildings, so it is derived, not stored. A player who uses
   more than they supply produces at the supplied share, floored at the rules' `low_power_min_speed` percent:
   their producers advance only on ticks where `⌊(t+1)·n/d⌋ > ⌊t·n/d⌋` (the world tick), evenly spread and
@@ -573,7 +590,7 @@ Today (`game-core`):
   refinery and wall roles, and recipe `made_at`. Units take their type's new speed, units and buildings keep
   their share of full health (rounded up), harvesters' loads are cut to a smaller hold; the rules hash and the
   sighting tables are rebuilt. Everything else reads the rules when used, so it follows at once.
-- `combat.rs` (M3-01, M3-02): units and buildings have `health` (from their type) and an armour type; weapon
+- `units/combat/` (M3-01, M3-02): units and buildings have `health` (from their type) and an armour type; weapon
   types (damage, range, reload ticks, projectile speed, percent against each armour type) and armour names
   come from `weapons.ron`. Each tick after the economy, armed units in id order settle their `aim` by their
   order (`Attack`: the target, chased; `AttackMove`/`Guard`: the nearest enemy within range plus
@@ -601,7 +618,7 @@ Today (`game-core`):
   `PlayerDefeated` event follows the step's destructions. `World::outcome`: `Won(player)` for the last one
   playing, `Draw` if the rest fell together, `None` while two or more play or only one ever took part; once
   decided, no one else is defeated. The standings are in the checksum.
-- `vision.rs` (M3-04): fog of war per player. Unit and building types have a `sight` radius in tiles (data
+- `map/vision/` (M3-04): fog of war per player. Unit and building types have a `sight` radius in tiles (data
   files). At the end of each step (and after each setup spawn) every player's `Vision` is recomputed: tiles
   seen last step fade to explored, then each unit (from its tile) and building (from its footprint's middle
   tile, plus its own footprint) marks the tiles within `dx² + dy² ≤ r(r+1)` that are in line of sight. Line of
@@ -612,7 +629,7 @@ Today (`game-core`):
   explored tiles and remembered buildings are in the checksum; visibility follows from the hashed state.
   Armed units only pick targets their owner sees (`World::sees`); an `Attack` order needs a visible target
   when given.
-- `ai.rs` (M3-05): computer players. An `Ai` (plain data: its player, an `AiConfig` from `assets/data/ai.ron`,
+- `ai/` (M3-05): computer players. An `Ai` (plain data: its player, an `AiConfig` from `assets/data/ai.ron`,
   the current attack wave's unit ids and goal) reads `&World` and returns `Command`s; it never changes the
   world, and it knows only what its player sees (`World::sees`, `Vision::remembered`) plus the terrain. Call
   `Ai::think` before every step, for each AI in player order, and append its commands to the tick's: every
@@ -625,7 +642,7 @@ Today (`game-core`):
   armed units, sets each factory's rally point to its doorstep on ground that reaches the far side, sends
   units at home against enemies near its buildings, and launches growing attack waves at the nearest
   remembered enemy building (else a visible enemy unit, else unexplored ground from the far side inward).
-- `crowd.rs`: separation (units are discs 0.7 tiles wide, pushed apart along the line between them, capped
+- `units/crowd/`: separation (units are discs 0.7 tiles wide, pushed apart along the line between them, capped
   per tick, never into impassable tiles or out of sight of their next waypoint), keep-right side steps for
   oncoming units, waypoint skipping when the one after is in sight, and arrival rules for groups (stop on
   touching an idle unit nearer the destination within a radius that grows with the group, or when stalled
