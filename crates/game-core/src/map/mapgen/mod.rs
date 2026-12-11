@@ -29,6 +29,7 @@
 //! Every field is fractal value noise (see `noise`), and each terrain takes its tiles by rank
 //! (see `rank`), so equal scores never leave index-order patterns.
 
+pub mod drives;
 mod elevation;
 mod grid;
 mod noise;

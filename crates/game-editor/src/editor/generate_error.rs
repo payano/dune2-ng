@@ -5,13 +5,12 @@ use std::fmt;
 
 use game_setup::StartError;
 
-use super::edit::NEW_MIN_SIDE;
-use super::generator::GEN_MAX_SIDE;
+use super::edit::{NEW_MAX_SIDE, NEW_MIN_SIDE};
 
 /// Why the generator's settings cannot make a map.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BadSettings {
-    /// A side is outside `NEW_MIN_SIDE..=GEN_MAX_SIDE`.
+    /// A side is outside `NEW_MIN_SIDE..=NEW_MAX_SIDE`.
     Side,
     /// Rock, mountain and dunes cover more than the map: their sum, in percent.
     Cover(u32),
@@ -26,7 +25,7 @@ impl fmt::Display for BadSettings {
             BadSettings::Side => {
                 write!(
                     f,
-                    "each side must be {NEW_MIN_SIDE} to {GEN_MAX_SIDE} tiles"
+                    "each side must be {NEW_MIN_SIDE} to {NEW_MAX_SIDE} tiles"
                 )
             }
             BadSettings::Cover(pct) => {

@@ -13,6 +13,9 @@ mod checksum;
 mod movement;
 mod paths;
 mod setup;
+mod sketch;
+
+pub use sketch::{Mark, Sketch};
 
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;

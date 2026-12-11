@@ -1,6 +1,6 @@
 //! How much room a base has to grow ([`room`]).
 
-use game_core::{Ai, AiConfig, BuildingKind, Item, PlayerId, World};
+use game_core::{Ai, AiConfig, BuildingKind, Item, PlayerId, Sketch, World};
 
 use super::tiles::{footprint, ring};
 
@@ -9,25 +9,39 @@ use super::tiles::{footprint, ring};
 pub(super) const ROOM_COPIES: usize = 4;
 
 /// How many buildings `owner`, with its yard (`yard`) centred on `home`, can put up where the AI
-/// would ([`Ai::find_site`]) with a free tile all round each, on a copy of `world`: one of each
-/// building the yard makes (walls aside, which go up side by side) in turn, round after round,
-/// until one does not fit or [`ROOM_COPIES`] rounds are done. Some generated starts sit on a
-/// rock patch with room for the yard and refinery but little else, where a base never grows.
+/// would ([`Ai::find_site`]) with a free tile all round each, on a sketch of `world`: one of
+/// each building the yard makes (walls aside, which go up side by side) in turn, round after
+/// round, until one does not fit or [`ROOM_COPIES`] rounds are done. Some generated starts sit
+/// on a rock patch with room for the yard and refinery but little else, where a base never
+/// grows.
 pub(crate) fn room(world: &World, owner: PlayerId, yard: BuildingKind, home: (i32, i32)) -> usize {
-    let mut trial = world.clone();
+    room_on(&mut Sketch::new(world), owner, yard, home)
+}
+
+/// [`room`] on `sketch`, which is as it was again when done.
+pub(crate) fn room_on(
+    sketch: &mut Sketch,
+    owner: PlayerId,
+    yard: BuildingKind,
+    home: (i32, i32),
+) -> usize {
+    let mark = sketch.mark();
     let ai = Ai::new(owner, AiConfig::default());
-    let kinds = room_kinds(&trial, yard);
+    let kinds = room_kinds(sketch.world(), yard);
     let rounds = core::iter::repeat_n(&kinds, ROOM_COPIES).flatten();
-    rounds
+    let room = rounds
         .take_while(|&&kind| {
-            ai.find_site(&trial, kind, home).is_some_and(|site| {
-                let size = footprint(&trial, kind).expect("a building type");
-                let lane =
-                    ring(trial.map(), site, size).all(|(x, y)| !trial.map().is_blocked(x, y));
-                lane && trial.spawn_building(owner, kind, site).is_ok()
-            })
+            ai.find_site(sketch.world(), kind, home)
+                .is_some_and(|site| {
+                    let size = footprint(sketch.world(), kind).expect("a building type");
+                    let map = sketch.world().map();
+                    let lane = ring(map, site, size).all(|(x, y)| !map.is_blocked(x, y));
+                    lane && sketch.spawn_building(owner, kind, site).is_ok()
+                })
         })
-        .count()
+        .count();
+    sketch.rewind(&mark);
+    room
 }
 
 /// The buildings [`room`] fits: those the yard (`yard`) makes, walls aside.

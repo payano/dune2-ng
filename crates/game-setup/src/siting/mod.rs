@@ -6,6 +6,7 @@
 mod base;
 mod group;
 mod ore;
+mod reach;
 mod room;
 mod tiles;
 
@@ -18,8 +19,8 @@ use base::place_base;
 pub(crate) use base::STEP_COST;
 pub(crate) use base::place_refinery;
 pub(crate) use group::spawn_group;
-pub(crate) use ore::{field_drives, home_region, without_own_ore};
-pub(crate) use room::{full_room, room};
+pub(crate) use ore::{field_drives, home_tile, without_own_ore};
+pub(crate) use room::{full_room, room, room_on};
 pub(crate) use tiles::{distance_sq, footprint};
 
 /// How far west (player 0) and east (player 1) of the map centre the bases are sought, in
@@ -107,12 +108,12 @@ fn set_up_in_order(world: &mut World, order: &[u8], notes: &mut Vec<Note>) {
         world.set_credits(owner, START_CREDITS);
         // Units gather around the yard's centre, or the side point without one, where they
         // can drive to the base's last building (the refinery, or else the yard).
-        let region = base.and_then(|base| {
+        let near = base.and_then(|base| {
             let last = world.building(base.last())?;
-            home_region(world.map(), last.origin, last.size)
+            home_tile(world.map(), last.origin, last.size)
         });
         let gather = base.map_or(home, |base| base.centre);
-        if !spawn_group(world, owner, gather, region) {
+        if !spawn_group(world, owner, gather, near) {
             notes.push(Note::NoUnitTile(owner));
         }
     }
