@@ -9,15 +9,13 @@
 //! tiles, now including a field near the area, with the fields elsewhere a little smaller.
 //! That repeats until every area is close enough, for at most `MAX_ROUNDS` rounds.
 
-use alloc::collections::BinaryHeap;
 use alloc::vec;
 use alloc::vec::Vec;
-use core::cmp::Reverse;
 
+use super::drives::{Drives, coords, index};
 use super::{Grid, NOISE_MAX, cutoff, ore_amount, rank_key, score_of};
-use crate::map::grid;
 use crate::map::{Map, Terrain};
-use crate::units::path::{DIAGONAL_COST, NEIGHBOURS, STRAIGHT_COST, tile_weight};
+use crate::units::path::STRAIGHT_COST;
 
 /// The cost of one straight step on flat sand: [`path`](crate::units::path) prices a step by both
 /// tiles' weights, 2 each on sand.
@@ -69,7 +67,7 @@ pub(super) fn place(
         drives.run(map, ore, MAX_ORE_DRIVE * SAND_STEP);
         let far: Vec<&Vec<usize>> = areas
             .iter()
-            .filter(|area| area.iter().all(|&i| drives.cost[i] == u32::MAX))
+            .filter(|area| area.iter().all(|&i| drives.costs()[i] == u32::MAX))
             .collect();
         if far.is_empty() {
             return;
@@ -144,84 +142,7 @@ pub fn drive_costs(map: &Map, source: impl Fn(i32, i32) -> bool) -> Vec<u32> {
         source(x, y)
     });
     drives.run(map, sources, u32::MAX);
-    drives.cost
-}
-
-/// Dijkstra over the passable tiles of one map, with buffers reused between runs so a run
-/// that stays local costs only what it reaches. Holds the map's tile weights, so the map's
-/// passability and slopes must not change while it is in use (ore may).
-struct Drives {
-    /// [`tile_weight`] per tile, row-major: 0 for impassable tiles.
-    weight: Vec<u32>,
-    /// Cost per tile, row-major; `u32::MAX` where the last run did not reach.
-    cost: Vec<u32>,
-    /// The tiles the last run gave a cost.
-    reached: Vec<usize>,
-}
-
-impl Drives {
-    fn new(map: &Map) -> Drives {
-        let tiles = map.terrain_layer().len();
-        Drives {
-            weight: (0..tiles)
-                .map(|i| {
-                    let (x, y) = coords(map, i);
-                    tile_weight(map, x, y)
-                })
-                .collect(),
-            cost: vec![u32::MAX; tiles],
-            reached: Vec::new(),
-        }
-    }
-
-    /// Costs from the nearest of the passable `sources`, up to `limit`: dearer tiles stay
-    /// unreached. See [`drive_costs`].
-    fn run(&mut self, map: &Map, sources: impl IntoIterator<Item = usize>, limit: u32) {
-        for &i in &self.reached {
-            self.cost[i] = u32::MAX;
-        }
-        self.reached.clear();
-        let mut open = BinaryHeap::new();
-        for i in sources {
-            if self.weight[i] > 0 && self.cost[i] != 0 {
-                self.cost[i] = 0;
-                self.reached.push(i);
-                open.push(Reverse((0, i)));
-            }
-        }
-        let (width, height) = (map.width(), map.height());
-        let passable = |x: i32, y: i32| {
-            x >= 0 && y >= 0 && x < width && y < height && self.weight[index(map, x, y)] > 0
-        };
-        while let Some(Reverse((c, i))) = open.pop() {
-            if c > self.cost[i] {
-                continue;
-            }
-            let (x, y) = coords(map, i);
-            for (dx, dy) in NEIGHBOURS {
-                let (nx, ny) = (x + dx, y + dy);
-                let diagonal = dx != 0 && dy != 0;
-                if !passable(nx, ny) || (diagonal && !(passable(x + dx, y) && passable(x, y + dy)))
-                {
-                    continue;
-                }
-                let n = index(map, nx, ny);
-                let base = if diagonal {
-                    DIAGONAL_COST
-                } else {
-                    STRAIGHT_COST
-                };
-                let next = c + base * (self.weight[i] + self.weight[n]);
-                if next < self.cost[n] && next <= limit {
-                    if self.cost[n] == u32::MAX {
-                        self.reached.push(n);
-                    }
-                    self.cost[n] = next;
-                    open.push(Reverse((next, n)));
-                }
-            }
-        }
-    }
+    drives.costs().to_vec()
 }
 
 /// Where to centre a new ore field for `area`: the first flat lowland tile, in order of drive
@@ -238,10 +159,10 @@ fn bump_centre(map: &Map, drives: &mut Drives, area: &[usize]) -> Option<(i32, i
                 .is_some_and(|t| matches!(t.terrain, Terrain::Sand | Terrain::Dunes))
     };
     let mut candidates: Vec<(u32, usize)> = drives
-        .reached
+        .reached()
         .iter()
         .filter(|&&i| lowland(i))
-        .map(|&i| (drives.cost[i], i))
+        .map(|&i| (drives.costs()[i], i))
         .collect();
     candidates.sort_unstable();
     let pick = candidates
@@ -269,20 +190,10 @@ fn bump(grid: Grid, field: &mut [u32], (cx, cy): (i32, i32)) {
     }
 }
 
-/// Row-major index of in-bounds tile `(x, y)`.
-#[expect(clippy::cast_sign_loss, reason = "callers pass in-bounds tiles")]
-fn index(map: &Map, x: i32, y: i32) -> usize {
-    (y * map.width() + x) as usize
-}
-
-/// The tile at row-major index `i`.
-fn coords(map: &Map, i: usize) -> (i32, i32) {
-    grid::tile_at(map.width(), i)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::units::path::DIAGONAL_COST;
 
     fn sand(width: i32, height: i32) -> Map {
         Map::new(width, height)
@@ -302,19 +213,6 @@ mod tests {
         // three along and one down.
         assert_eq!(at(3, 1), u32::MAX);
         assert_eq!(at(4, 1), 4 * SAND_STEP + 4 * DIAGONAL_COST);
-    }
-
-    #[test]
-    fn limited_runs_stop_at_the_limit_and_reuse_buffers() {
-        let map = sand(40, 1);
-        let mut drives = Drives::new(&map);
-        drives.run(&map, [0], 5 * SAND_STEP);
-        assert_eq!(drives.reached.len(), 6);
-        assert_eq!(drives.cost[5], 5 * SAND_STEP);
-        assert_eq!(drives.cost[6], u32::MAX);
-        drives.run(&map, [39], 2 * SAND_STEP);
-        assert_eq!(drives.cost[0], u32::MAX);
-        assert_eq!(drives.reached.len(), 3);
     }
 
     #[test]

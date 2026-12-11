@@ -54,4 +54,4 @@ pub use rules::{
     RulesChangeError, RulesError, UnitKind, UnitType, WeaponKind, WeaponType,
 };
 pub use units::combat::{Projectile, ProjectileId, Target};
-pub use world::{TICKS_PER_SECOND, Unit, UnitId, World};
+pub use world::{Sketch, TICKS_PER_SECOND, Unit, UnitId, World};

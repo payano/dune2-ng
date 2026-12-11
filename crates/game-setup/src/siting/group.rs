@@ -7,17 +7,18 @@ use super::tiles::distance_sq;
 use crate::GROUP;
 
 /// Spawns `owner`'s [`GROUP`] one unit per tile on the passable tiles nearest `gather`
-/// (ties in row order), leaving a free ring around buildings; only in `region` (a walkable
-/// region of [`Pathfinder::region`]) if given and it has room. `false` if no tile is walkable:
-/// the group is left out.
+/// (ties in row order), leaving a free ring around buildings; only in the walkable region of
+/// `home` ([`Pathfinder::region`], see `home_tile`) if given and it has room. `false` if no
+/// tile is walkable: the group is left out.
 pub(crate) fn spawn_group(
     world: &mut World,
     owner: PlayerId,
     gather: (i32, i32),
-    region: Option<u32>,
+    home: Option<(i32, i32)>,
 ) -> bool {
     let map = world.map();
     let pathfinder = Pathfinder::new(map);
+    let region = home.and_then(|(x, y)| pathfinder.region(x, y));
     let in_region = |x: i32, y: i32| region.is_none_or(|r| pathfinder.region(x, y) == Some(r));
     let open = |x: i32, y: i32| {
         map.is_passable(x, y)

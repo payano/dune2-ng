@@ -3,12 +3,13 @@
 //! one is dragged.
 //!
 //! Making a map is two stages of very different cost. The terrain alone (the generator, with
-//! its levels and ramps) takes milliseconds: 12 ms for 128 × 128, about 50 ms for 256 × 256.
-//! The start setup a game does on it (bases sought, rock paved around cramped ones, the starts
-//! read back: [`game_setup::start_map_with`]) takes seconds: about 2 s for 128 × 128, 3.5 s
-//! for 256 × 256 (and up to a minute for 512 × 512, which is why the generator stops at
-//! [`GEN_MAX_SIDE`]). So while a slider is held the map shows the terrain alone, with no
-//! starts; letting go (or a click, a typed value, Generate) runs the whole setup. Both run on
+//! its levels and ramps) takes milliseconds: 12 ms for 128 × 128, about 50 ms for 256 × 256 and
+//! 150 ms for 512 × 512. The start setup a game does on it (bases sought, rock paved around
+//! cramped ones, the starts read back: [`game_setup::start_map_with`]) takes longer: about
+//! 0.2 s up to 256 × 256, 0.5 s to 1 s for 512 × 512 (M4-12 brought it down from up to a
+//! minute; the generator makes every size a new map may have, up to [`NEW_MAX_SIDE`]). So
+//! while a slider is held the map shows the terrain alone, with no starts; letting go (or a
+//! click, a typed value, Generate) runs the whole setup. Both run on
 //! a background task, never more than one at a time, and every map made from one drag up to
 //! its full setup is one undo step ([`Doc::begin_stroke`](super::edit::Doc::begin_stroke)).
 //! Any other action or edit cancels what is still running.
@@ -21,13 +22,9 @@ use game_core::map::mapgen::{self, MapGenParams};
 use game_data::MapData;
 
 use super::actions::Action;
-use super::edit::NEW_MIN_SIDE;
+use super::edit::{NEW_MAX_SIDE, NEW_MIN_SIDE};
 use super::generate_error::{BadSettings, GenerateError};
 use super::{Editor, Status};
-
-/// The largest side the generator makes: the start setup on a 512-tile map takes up to a
-/// minute.
-pub const GEN_MAX_SIDE: i32 = 256;
 
 /// How much of a map a job makes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,7 +96,7 @@ pub fn invalid(params: &MapGenParams) -> Option<BadSettings> {
         u32::from(params.dunes_pct),
         u32::from(params.ore_pct),
     );
-    let side = NEW_MIN_SIDE..=GEN_MAX_SIDE;
+    let side = NEW_MIN_SIDE..=NEW_MAX_SIDE;
     if !side.contains(&params.width) || !side.contains(&params.height) {
         Some(BadSettings::Side)
     } else if rock + mountain + dunes > 100 {
@@ -233,7 +230,7 @@ pub fn generator_ui(ui: &mut egui::Ui, generator: &mut Generator, actions: &mut 
         .num_columns(2)
         .spacing([6.0, 4.0])
         .show(ui, |ui| {
-            let side = NEW_MIN_SIDE..=GEN_MAX_SIDE;
+            let side = NEW_MIN_SIDE..=NEW_MAX_SIDE;
             ui.label("Width");
             track(ui.add(egui::Slider::new(&mut p.width, side.clone())));
             ui.end_row();
@@ -376,7 +373,7 @@ mod tests {
             }
         };
         assert_eq!(bad(|p| p.width = 20), BadSettings::Side);
-        assert_eq!(bad(|p| p.height = 300), BadSettings::Side);
+        assert_eq!(bad(|p| p.height = NEW_MAX_SIDE + 1), BadSettings::Side);
         assert!(matches!(bad(|p| p.rock_pct = 90), BadSettings::Cover(_)));
         let ore = bad(|p| {
             p.rock_pct = 50;
@@ -390,7 +387,7 @@ mod tests {
         );
         // Whatever passes `invalid` is valid for the generator.
         assert!(invalid(&params(0, 48)).is_none());
-        assert!(invalid(&params(0, GEN_MAX_SIDE)).is_none());
+        assert!(invalid(&params(0, NEW_MAX_SIDE)).is_none());
     }
 
     #[test]

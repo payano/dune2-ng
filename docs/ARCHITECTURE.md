@@ -89,7 +89,8 @@ world.checksum()       // u64 over all state, for desync detection and tests
   (`base/production/world.rs`), placement (`base/building/placement.rs`), the harvester loop
   (`base/economy/harvesters/`), combat (`units/combat/`), removal of the dead (`destruction.rs`), defeats
   (`outcome.rs`) and sight (`map/vision/`). The world's own parts are its children: scenario setup before the
-  first step (`world/setup.rs`), the path queue (`world/paths.rs`), walking along waypoints (`world/movement/`,
+  first step (`world/setup.rs`), `Sketch` for trying building layouts during setup without refreshing the
+  pathfinder and vision after each building, with `mark`/`rewind` (`world/sketch.rs`), the path queue (`world/paths.rs`), walking along waypoints (`world/movement/`,
   with the blocked-move line check `blocked_stop` in `blocked.rs`), and the checksum (`world/checksum/`, with
   its `Fnv1a` hasher in `fnv1a.rs`).
 - Tests sit with the code they test: a `#[cfg(test)] mod tests` in the file, or a sibling `tests.rs` where a
@@ -322,17 +323,27 @@ without a yard site) and the program logs them.
   to that ore by drive),
   1000 credits (`World::set_credits`) and six units (tanks, harvesters) on the open tiles around the yard that
   can drive to the refinery (`World::spawn_building`, `World::spawn_unit` before the first step). The best 24
-  yard sites are tried on a copy of the world; a trial counts if the refinery fits and every base still touches
+  yard sites are tried on a `Sketch` of the world (below); a trial counts if the refinery fits and every base still touches
   the walkable region richest in ore (buildings can wall in a ramp or a neck). Of those, the kept one has room
   for one of each building the yard makes (`room`), then gives every base ore of its own (each player's
   nearest ore field by path nearer its refinery than any enemy's, `without_own_ore`), then the most room (up to
   a proper base: 4 of each, walls aside, each with a free tile around it, where the AI's `find_site` puts them),
   then the best score. Until a trial has both room for one of each and ore of its own, the search goes on (up to
-  240 sites, guided by `OwnOreGuess`); if a player still lacks ore of its own, setup starts over with that player
-  placed last. A base still short of room for a proper base gets rock grown around its yard (`pave_cramped_bases`:
+  240 sites, guided by `Plan::guess_own`); if a player still lacks ore of its own, setup starts over with that
+  player placed last. A base still short of room for a proper base gets rock grown around its yard (`pave_cramped_bases`:
   flat sand and dunes at least 3 tiles from ore become rock in a circle widened until it fits, at most 16 tiles)
-  and the setup runs again on that map (up to 3 rounds); about a third of starts are paved. Setup takes about
-  0.6 to 2 s.
+  and the setup runs again on that map (up to 3 rounds, fewer once a round paves nothing new); about a third of
+  starts are paved. Setup takes about 0.1 to 0.3 s up to 256 × 256 and 0.5 to 1 s at 512 × 512
+  (`cargo run --release -p game-setup --example setup_time -- 512` times it and prints each start's checksum,
+  so a change can show it keeps every start as it was).
+  **Keeping it fast (M4-12, #13):** no trial does work over the whole map. Trial buildings go up on one
+  `game_core::Sketch` (a world copy whose buildings skip the pathfinder and vision refresh, rewound with
+  `mark`/`rewind` after each trial and each `room`); drives to ore are `Survey` searches
+  (`game_core::map::mapgen::drives::Drives`) that stop at the nearest ore, relying on drive costs being the same
+  both ways; refinery sites are sought only within build distance of the base (`sites_near_base`); whether
+  a base walls the richest ore off is asked of `OreRegions`, the regions from before the trial, unless the
+  new buildings may split one (then the whole map is labelled again). Each of these gives exactly what the
+  whole-map version gave: starts are bit for bit as before.
   R moves on to the next seed of a fixed SplitMix64 sequence (`next_seed`).
   `--seed` picks the first seed (`START_SEED`, 0, by default).
 - `on_map.rs` (`start_on_map`, `editor_world`): on a map file (`--map`) none of
@@ -343,9 +354,10 @@ without a yard site) and the program logs them.
   (paved, without buildings) with each yard's centre as the start, so the same bases come back when it is played.
 - `siting/`: the generated-map base search above. `mod.rs` sets up the players in turn (`set_up_players`);
   `base.rs` picks a yard's and refinery's sites (`place_base`: its `Plan` scores the sites and builds and ranks
-  the trials by `Rank`; `place_refinery`); `ore.rs` the ore measures (`field_drives`, `without_own_ore`,
-  `OwnOreGuess`, `reaches_ore`); `room.rs` the room to grow (`room`, `full_room`); `group.rs` the starting units
-  (`spawn_group`); `tiles.rs` footprints, rings and distances.
+  the trials by `Rank`; `place_refinery`); `ore.rs` the ore measures (`Survey` for the trials,
+  `field_drives`, `without_own_ore`, `home_tile`); `reach.rs` whether bases reach the richest ore
+  (`reaches_ore`, `OreRegions`); `room.rs` the room to grow (`room`, `room_on`, `full_room`); `group.rs` the
+  starting units (`spawn_group`); `tiles.rs` footprints, rings, sites and distances.
 - `test_support.rs` (tests only): helpers the tests share (shipped rules, rock maps, the own-ore check).
 - `paving.rs`: rock grown around a cramped yard, `pave_cramped_bases` for a generated map and `room_to_build`
   for the editor's Start tool (one start of a map file, room measured as the checks measure it).
@@ -406,10 +418,10 @@ and `View`. `cargo build --release` builds both into `target/release`.
   512-tile map takes ~0.3 s), listed under Checks in the panel per start, and drawn on the map: closed areas
   outlined red, a ring around a start with a problem
   (red: stops play, orange: a warning).
-  `generator.rs` (M4-03): the Generator section of the panel, sliders for `MapGenParams` (size 48 to 256,
-  rock, mountain, dune and ore shares, seed with Next). Two stages, because the terrain alone takes
-  milliseconds (12 ms at 128 tiles) and the start setup seconds (2 s at 128, 3.5 s at 256; up to a minute at
-  512, hence the cap): while a slider is dragged `Action::Preview` makes the terrain without starts, letting
+  `generator.rs` (M4-03): the Generator section of the panel, sliders for `MapGenParams` (size 48 to 512,
+  `NEW_MAX_SIDE`; rock, mountain, dune and ore shares, seed with Next). Two stages, because the terrain alone
+  takes milliseconds (12 ms at 128 tiles) and the start setup longer (0.2 s up to 256, up to 1 s at 512):
+  while a slider is dragged `Action::Preview` makes the terrain without starts, letting
   go (or a click, Generate) `Action::Generate` makes the full map (`game_setup::start_map_with`). One job at a
   time on the `AsyncComputeTaskPool`; a newer job replaces a waiting one and a running full setup. Every map
   of one drag joins one `Doc` stroke, where repeated `Op::Replace`s merge into one step (first map to last).
@@ -679,8 +691,9 @@ Later:
   `mapgen::elevation` sinks a plateau no ramp fits to level 0, cliffs and all, and places the ramps again.
   `mapgen::ore` places ore after the heights: where a base area is more than `MAX_ORE_DRIVE` (30 sand steps)
   from ore, it raises the ore field a short drive away and selects the same number of ore tiles again.
-  `ore::drive_costs` (Dijkstra with the pathfinder's costs from many sources) is also what the client's start
-  setup scores sites with.
+  `ore::drive_costs` (Dijkstra with the pathfinder's costs from many sources, over the whole map) runs on
+  `mapgen::drives::Drives`, which the start setup also uses directly: its buffers are reused between runs,
+  changed tiles are `refresh`ed, and `run_until`/`nearest` stop as soon as the answer is known.
 - `Map::height_at(FxVec)` gives the ground height under a point (bilinear over the tile's corners, exact on
   flat ground and ramps).
 - Units move on the 2D grid (`FxVec`); their height comes from the map. Only projectiles and aircraft carry a

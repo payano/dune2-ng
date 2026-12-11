@@ -112,6 +112,20 @@ impl World {
         origin: (i32, i32),
         need_base: bool,
     ) -> Result<BuildingId, PlaceError> {
+        let id = self.put(owner, kind, origin, need_base)?;
+        self.pathfinder.refresh(&self.map);
+        Ok(id)
+    }
+
+    /// [`World::place`] without refreshing the pathfinder: its regions and weights are left
+    /// as they were.
+    pub(crate) fn put(
+        &mut self,
+        owner: PlayerId,
+        kind: BuildingKind,
+        origin: (i32, i32),
+        need_base: bool,
+    ) -> Result<BuildingId, PlaceError> {
         let size = check_placement(
             &self.rules,
             &self.map,
@@ -132,7 +146,6 @@ impl World {
         for (x, y) in Footprint::new(origin, size).tiles() {
             self.map.set_blocked(x, y, true);
         }
-        self.pathfinder.refresh(&self.map);
         self.buildings.push(Building {
             id,
             owner,

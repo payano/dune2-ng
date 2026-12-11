@@ -2,11 +2,11 @@
 //! map for every cramped base ([`pave_cramped_bases`]), in the editor for the start just
 //! placed ([`room_to_build`]).
 
-use game_core::{Map, PlayerId, Rules, Terrain, World};
+use game_core::{Map, PlayerId, Rules, Sketch, Terrain, World};
 use game_data::MapData;
 
 use crate::bases::{BaseProblem, build_start_bases};
-use crate::siting::{distance_sq, full_room, room};
+use crate::siting::{distance_sq, full_room, room, room_on};
 use crate::{Note, START_BUILDING, START_REFINERY};
 use game_data::StartBases;
 
@@ -37,7 +37,7 @@ pub(crate) fn pave_cramped_bases(
             yard.origin.1 + yard.size.1 / 2,
         );
         let has_room =
-            |map: &Map| room(&bases(world, map, seed), yard.owner, yard_kind, home) >= full;
+            |map: &Map| room_on(&mut bases(world, map, seed), yard.owner, yard_kind, home) >= full;
         if pave_until(&mut map, home, has_room) {
             notes.push(Note::Paved {
                 player: yard.owner,
@@ -102,24 +102,29 @@ pub fn room_to_build(data: &MapData, start: usize, seed: u64, rules: &Rules) -> 
 
 /// Grows rock on `map` about `home` unless it `has_room` already: flat sand and dunes without
 /// ore within [`PAVE_ORE_GAP`] tiles become rock in a circle, widened a tile at a time up to
-/// [`PAVE_RADIUS`] until it has room. Whether it paved anything.
+/// [`PAVE_RADIUS`] until it has room. Whether it paved anything: a base paved as far as it
+/// goes in an earlier round, and still cramped, gets nothing more.
 fn pave_until(map: &mut Map, home: (i32, i32), has_room: impl Fn(&Map) -> bool) -> bool {
     if has_room(map) {
         return false;
     }
+    let mut paved = false;
     for radius in 1..=PAVE_RADIUS {
-        pave(map, home, radius);
-        if has_room(map) {
-            break;
+        // Only a radius that turned a tile asks again: the room is the same otherwise.
+        if pave(map, home, radius) {
+            paved = true;
+            if has_room(map) {
+                break;
+            }
         }
     }
-    true
+    paved
 }
 
-/// The buildings of `world` alone on `map`: the starting units stand around the yards and
-/// leave later, so they take no room.
-fn bases(world: &World, map: &Map, seed: u64) -> World {
-    let mut bare = World::new(world.rules().clone(), map.clone(), seed);
+/// The buildings of `world` alone on `map`, on a sketch (room needs no more): the starting
+/// units stand around the yards and leave later, so they take no room.
+fn bases(world: &World, map: &Map, seed: u64) -> Sketch {
+    let mut bare = Sketch::new(&World::new(world.rules().clone(), map.clone(), seed));
     for b in world.buildings() {
         // Placed before on this ground, and rock stays rock.
         let _ = bare.spawn_building(b.owner, b.kind, b.origin);
@@ -128,8 +133,9 @@ fn bases(world: &World, map: &Map, seed: u64) -> World {
 }
 
 /// Turns the flat sand and dunes of `map` within `radius` tiles of `centre`, and without ore
-/// within [`PAVE_ORE_GAP`] tiles, into rock.
-fn pave(map: &mut Map, centre: (i32, i32), radius: i32) {
+/// within [`PAVE_ORE_GAP`] tiles, into rock. Whether any tile turned.
+fn pave(map: &mut Map, centre: (i32, i32), radius: i32) -> bool {
+    let mut paved = false;
     for y in centre.1 - radius..=centre.1 + radius {
         for x in centre.0 - radius..=centre.0 + radius {
             let sandy = map
@@ -145,9 +151,11 @@ fn pave(map: &mut Map, centre: (i32, i32), radius: i32) {
                 && !near_ore
             {
                 map.set_terrain(x, y, Terrain::Rock);
+                paved = true;
             }
         }
     }
+    paved
 }
 
 #[cfg(test)]
@@ -206,7 +214,8 @@ mod tests {
     fn paving_keeps_off_ore_and_its_rim() {
         let mut map = Map::new(32, 32);
         map.set_ore(10, 10, 100);
-        pave(&mut map, (10, 10), 5);
+        assert!(pave(&mut map, (10, 10), 5));
+        assert!(!pave(&mut map, (10, 10), 5), "nothing more to turn");
         assert_eq!(map.get(10, 12).map(|t| t.terrain), Some(Terrain::Sand));
         assert_eq!(map.get(10, 13).map(|t| t.terrain), Some(Terrain::Rock));
         assert_eq!(map.get(10, 16).map(|t| t.terrain), Some(Terrain::Sand));

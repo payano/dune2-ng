@@ -8,7 +8,7 @@ use game_data::map_file::Placed;
 use game_data::{MapData, StartBases};
 
 use crate::pieces::{PieceProblem, spawn_placed_building};
-use crate::siting::{distance_sq, footprint, home_region, place_refinery, spawn_group};
+use crate::siting::{distance_sq, footprint, home_tile, place_refinery, spawn_group};
 use crate::{Note, START_BUILDING, START_REFINERY, StartError};
 
 /// What `build_start_bases` built.
@@ -224,9 +224,9 @@ pub(crate) fn add_standard_bases(
         }
         // The group gathers by the refinery, or else the yard.
         let (origin, size) = base.refinery.unwrap_or(base.yard);
-        let region = home_region(world.map(), origin, size);
+        let home = home_tile(world.map(), origin, size);
         let before = world.units().len();
-        if !spawn_group(&mut world, owner, data.starts[i], region) {
+        if !spawn_group(&mut world, owner, data.starts[i], home) {
             notes.push(Note::NoUnitTile(owner));
         }
         for unit in &world.units()[before..] {
