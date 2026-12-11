@@ -103,6 +103,53 @@ voices; polish the interface; balance; packaging for Linux, Windows, macOS.
 | Network transport (QUIC vs. WebRTC) | M7 | Open |
 | Web build as a target | Any time | Not a goal; Bevy's WebGPU build keeps it possible |
 | Minimum GPU | M1-23 | Vulkan/Metal/DX12 class; a low-quality setting for weaker GPUs |
+| Which research ships first | X-06 (#32) | **Proposed** (#28): six upgrades, three per base level; see Research below |
+
+## Research: the first shortlist (#28)
+Measured with AI against AI (`cargo run --release -p game-setup --example research_soak`): 200 generated
+starts, each played twice with the sides swapped, one side with the upgrade. The score is that side's wins
+(draws half), compared game by game with the same start without it, so the map's bias cancels; ±1.8 points is
+one standard error. Research is paid as a debt taken from income before anything else. The full tables are
+on #28.
+
+What the soaks showed:
+- **Plain "+20% health on everything" is the strongest research, not the weakest** (+7.5 points free, +4.6
+  at 600 credits), and it is the one that **snowballs**: with one side 500 credits ahead, the leader gains
+  +6.6 from it, the trailer only +2.7. It goes last (level 3) and costs the most.
+- **A research for one unit type is diluted** while the army is a mix: the AI builds the four armed types
+  evenly, so a tank-only upgrade touches a quarter of it. Heavy plating (tanks only, health +40%, speed
+  −20%) still did as well as plating for everyone (+7.0), so tanks carry the fights. A player commits to a
+  type by researching it; the AI must too (#82).
+- **Price decides more than the effect**: most single-weapon upgrades are worth +3 to +5 free and nothing at
+  500–600 credits paid early. The numbers below are cheaper where that showed.
+- **No effect** (within ±2 free): turret range and armour (the AI has two turrets and fights in the field),
+  longer howitzer range and guided shells (artillery is weak in the field, #25), sight +3 (the AI does not use
+  sight), a bigger harvester load (worth +1.5 free, −3.2 at 600: early credits matter more than later ore),
+  armour-piercing cannon shells. Reactive armour for raiders (heavy armour, −20% speed) made them worse
+  (−4.1 paid): it gives up their one strength. These wait until the AI or the units give them a use.
+
+The shortlist, in the form X-06's `upgrades.ron` is to take (percentages of the shipped value, or a value
+replaced; `cost` in credits):
+```ron
+upgrades: [
+    // Level 2
+    (name: "heavy_plating",  level: 2, cost: 600, units: ["tank"],
+     effects: [Health(140), Speed(80)]),                      // +7.0 free, +3.2 at 600
+    (name: "rapid_rockets",  level: 2, cost: 400, weapons: ["rockets"],
+     effects: [Reload(70)]),                                   // +5.1 free, +2.2 at 500
+    (name: "long_barrel",    level: 2, cost: 400, weapons: ["cannon"],
+     effects: [Range(120)]),                                   // +3.9 free, +0.9 at 600
+    // Level 3
+    (name: "autoloader",     level: 3, cost: 500, weapons: ["cannon"],
+     effects: [Reload(80)]),                                   // +5.1 free, +0.0 at 600
+    (name: "tandem_warheads", level: 3, cost: 400, weapons: ["rockets"],
+     effects: [Versus("light", 70)]),                          // +3.4 free: lancers fight raiders too
+    (name: "composite_plating", level: 3, cost: 900, units: ["tank", "raider", "lancer", "artillery"],
+     effects: [Health(120)]),                                  // +7.5 free, +4.6 at 600; snowballs
+]
+```
+Three per level, each bought once; none excludes another. Effects X-06 needs: health, speed and sight in
+percent; range, reload and damage in percent; `versus` replaced per armour.
 
 ## Risks
 | Risk | Mitigation |

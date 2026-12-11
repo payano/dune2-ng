@@ -340,6 +340,9 @@ without a yard site) and the program logs them.
   starts are paved. Setup takes about 0.1 to 0.3 s up to 256 × 256 and 0.5 to 1 s at 512 × 512
   (`cargo run --release -p game-setup --example setup_time -- 512` times it and prints each start's checksum,
   so a change can show it keeps every start as it was).
+  `--example research_soak` plays AI against AI on many starts with one side upgraded (emulated in data: copies
+  of the factory and turret make upgraded copies of the units) and prints how often it wins; how the first
+  research shortlist was chosen (#28, PLAN.md's Research section).
   **Keeping it fast (M4-12, #13):** no trial does work over the whole map. Trial buildings go up on one
   `game_core::Sketch` (a world copy whose buildings skip the pathfinder and vision refresh, rewound with
   `mark`/`rewind` after each trial and each `room`); drives to ore are `Survey` searches
