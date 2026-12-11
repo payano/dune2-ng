@@ -327,4 +327,87 @@ mod tests {
             );
         }
     }
+
+    /// `start` (a world before its first step) with the players' sides swapped: player 0 gets
+    /// player 1's buildings, units and credits and the other way round. Entities keep their id
+    /// order, so only who owns them changes.
+    fn with_sides_swapped(start: &World, seed: u64) -> World {
+        let mut map = start.map().clone();
+        for y in 0..map.height() {
+            for x in 0..map.width() {
+                map.set_blocked(x, y, false);
+            }
+        }
+        let mut world = World::new(start.rules().clone(), map, seed);
+        let other = |p: PlayerId| PlayerId(PLAYERS - 1 - p.0);
+        for b in start.buildings() {
+            world
+                .spawn_building(other(b.owner), b.kind, b.origin)
+                .expect("the site held this building before");
+        }
+        for u in start.units() {
+            world.spawn_unit(other(u.owner), u.kind, u.pos);
+        }
+        for p in 0..PLAYERS {
+            world.set_credits(other(PlayerId(p)), start.credits(PlayerId(p)));
+        }
+        world
+    }
+
+    /// #12: AI against AI on seeds 0 to 23, each played twice with the sides swapped, for up
+    /// to twenty minutes; neither player wins clearly more than half the games decided (20 and
+    /// 24 of 44). The site a player starts on decides most seeds whichever player holds it.
+    /// Player 1 used to win more: the path queue served first come, first served, and player
+    /// 1's AI thinks a tick before player 0's in every cycle, so when both sent tanks in the
+    /// same cycle player 1's set off first. That showed over seeds 0 to 99 (player 1 won from
+    /// both sides on 7 seeds, player 0 on 2; 7 and 8 with turns), not on these 24, so the
+    /// queue's own test guards the cause: `players_take_turns_whatever_the_order_of_their_commands`.
+    #[test]
+    fn neither_player_wins_most_ai_games_from_both_sides() {
+        let (rules, config) = shipped();
+        let games: Vec<(u64, bool)> = (0..24)
+            .flat_map(|seed| [(seed, false), (seed, true)])
+            .collect();
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let outcomes = std::sync::Mutex::new(Vec::new());
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+        std::thread::scope(|scope| {
+            for _ in 0..threads {
+                scope.spawn(|| {
+                    while let Some(&(seed, swap)) =
+                        games.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+                    {
+                        let start = game_setup::start(seed, &rules).world;
+                        let mut world = if swap {
+                            with_sides_swapped(&start, seed)
+                        } else {
+                            start
+                        };
+                        let mut ais: Vec<Ai> = (0..PLAYERS)
+                            .map(|p| Ai::new(PlayerId(p), config.clone()))
+                            .collect();
+                        play(&mut world, &mut ais, 2 * TEN_MINUTES, |_| Vec::new());
+                        let line = format!("seed {seed}, swapped {swap}: {:?}", world.outcome());
+                        let mut outcomes = outcomes.lock().expect("no game panicked");
+                        outcomes.push((world.outcome(), line));
+                    }
+                });
+            }
+        });
+        let outcomes = outcomes.into_inner().expect("no game panicked");
+        let wins = |p| {
+            let won = Some(Outcome::Won(PlayerId(p)));
+            outcomes.iter().filter(|(o, _)| *o == won).count()
+        };
+        let (zero, one) = (wins(0), wins(1));
+        let lines: Vec<&str> = outcomes.iter().map(|(_, line)| line.as_str()).collect();
+        let report = format!("player 0 won {zero}, player 1 {one}:\n{}", lines.join("\n"));
+        println!("{report}");
+        let decided = zero + one;
+        assert!(decided * 4 >= games.len() * 3, "most games end: {report}");
+        assert!(
+            zero.max(one) * 5 <= decided * 3,
+            "neither wins over 60%: {report}"
+        );
+    }
 }

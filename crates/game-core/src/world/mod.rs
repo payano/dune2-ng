@@ -123,9 +123,13 @@ pub struct World {
     /// Credits per player, indexed by [`PlayerId`]; players past the end have none. Grows
     /// when a player beyond it first gains credits.
     credits: Vec<u32>,
-    /// Units waiting for a path, first served first. The front one's search may be under
-    /// way in `pathfinder`. A unit appears at most once.
+    /// Units waiting for a path, in the order they asked but for the front one, whose turn
+    /// it is (see `paths`); its search may be under way in `pathfinder`. A unit appears at
+    /// most once.
     path_queue: VecDeque<UnitId>,
+    /// The owner of the unit whose search began last: the queue is served by turns between
+    /// players from the one after it (see `paths`).
+    path_turn: Option<PlayerId>,
     /// Built from `map` and refreshed when buildings change passability; holds the paused search of the front of `path_queue`, if any. Its
     /// state is a function of the map and its [`path::SearchProgress`], which is hashed.
     pub(crate) pathfinder: Pathfinder,
@@ -185,6 +189,7 @@ impl World {
             next_building_id: 0,
             credits: Vec::new(),
             path_queue: VecDeque::new(),
+            path_turn: None,
             path_nodes: 0,
             grid: Grid::default(),
             projectiles: Vec::new(),
@@ -281,7 +286,8 @@ impl World {
         self.unit_index(id).map(|i| &self.units[i])
     }
 
-    /// Units waiting for a path, in the order they will be served.
+    /// Units waiting for a path, the one whose search is under way first, then in the order
+    /// they asked; served by turns between players (see [`World::step`]).
     pub fn path_queue(&self) -> impl ExactSizeIterator<Item = UnitId> + '_ {
         self.path_queue.iter().copied()
     }
@@ -324,8 +330,10 @@ impl World {
     ///    or heads back to its order's point (joining the path queue), and fires if the aim
     ///    is in range and the weapon has reloaded; then every armed building, in id order,
     ///    settles its aim and fires likewise, reloading at its owner's production speed ([`combat`](crate::units::combat)).
-    /// 6. **Paths**: serves the path queue from the front with a budget of
-    ///    [`PATH_NODES_PER_TICK`] node pops; a search that runs out pauses and resumes next
+    /// 6. **Paths**: serves the path queue with a budget of [`PATH_NODES_PER_TICK`] node
+    ///    pops, by turns between players: each player's requests in the order they came, the
+    ///    next search for the player after the last one served that has a request waiting, so
+    ///    the order of a tick's commands never puts one player's units ahead of another's; a search that runs out pauses and resumes next
     ///    tick (see [`path`](crate::units::path)). A search runs from the unit's tile to its target's
     ///    tile, or to the nearest reachable tile if the target cannot be reached, and is
     ///    smoothed into waypoints ([`path::smooth`](crate::units::path::smooth)) when it finishes. Short paths are ready in
