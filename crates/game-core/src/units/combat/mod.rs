@@ -48,6 +48,18 @@
 //! clear line to; a unit that chases counts a target without one as out of range, and drives
 //! to the nearest spot it has one from.
 //!
+//! # High ground
+//! A shooter standing above its target reaches farther: its weapon's range (and the chase
+//! range on top of it, when seeking) grows by the rules' high-ground range
+//! ([`HighGround::range`](crate::HighGround::range)) per plateau level it stands above the
+//! target ([`Map::level_at`](crate::Map::level_at) of the shooter's tile and of the
+//! target's: a unit's tile, a building's north-west tile), for at most
+//! [`MAX_LEVEL`](crate::map::relief::MAX_LEVEL) levels. Shooting level or uphill, the range is
+//! the weapon's own. And no shooter fires blind uphill: at a target on a higher level than
+//! the shooter's tile, it fires only while its player sees the target. An attack order on such
+//! a target, followed out of sight, makes the unit close in until it sees the target again or
+//! reaches a firing spot on the target's level or higher.
+//!
 //! # Picking targets
 //! Each tick, in unit id order, every armed unit settles its aim by its current order:
 //! - [`Order::Attack`](crate::command::Order::Attack): the ordered target, chased until it is
@@ -85,10 +97,11 @@
 //!
 //! # Code
 //! This module holds the shared vocabulary (targets, projectiles, ranges) and how targets are
-//! found; `units` runs armed units, `buildings` armed buildings and `projectiles` the shots in
-//! flight.
+//! found; `units` runs armed units, `buildings` armed buildings, `projectiles` the shots in
+//! flight and `high_ground` what height changes in reach and fire.
 
 mod buildings;
+mod high_ground;
 mod projectiles;
 #[cfg(test)]
 mod test_support;
@@ -236,7 +249,8 @@ impl World {
             self.is_enemy(player, t)
                 && self.sees(player, t)
                 && self.target_point(t, centre).is_some_and(|p| {
-                    in_range(centre, p, reach) && self.line_allows(line, centre, t, p)
+                    in_range(centre, p, self.reach_to(reach, centre, t))
+                        && self.line_allows(line, centre, t, p)
                 })
         })
         .or_else(|| self.nearest_enemy(player, centre, reach, line))
@@ -260,7 +274,7 @@ impl World {
         reach: Fx,
         line: Line,
     ) -> Option<Target> {
-        let limit = square(reach);
+        let limit = |t: Target| square(self.reach_to(reach, centre, t));
         let mut best: Option<(i64, Target)> = None;
         for unit in self
             .units
@@ -268,8 +282,8 @@ impl World {
             .filter(|u| u.owner != player && self.sees(player, Target::Unit(u.id)))
         {
             let d = distance_sq(centre, unit.pos);
-            if d <= limit
-                && best.is_none_or(|(b, _)| d < b)
+            if best.is_none_or(|(b, _)| d < b)
+                && d <= limit(Target::Unit(unit.id))
                 && self.line_allows(line, centre, Target::Unit(unit.id), unit.pos)
             {
                 best = Some((d, Target::Unit(unit.id)));
@@ -289,8 +303,8 @@ impl World {
             }) {
                 let point = nearest_point(building, centre);
                 let d = distance_sq(centre, point);
-                if d <= limit
-                    && best.is_none_or(|(b, _)| d < b)
+                if best.is_none_or(|(b, _)| d < b)
+                    && d <= limit(Target::Building(building.id))
                     && self.line_allows(line, centre, Target::Building(building.id), point)
                 {
                     best = Some((d, Target::Building(building.id)));

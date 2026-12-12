@@ -416,3 +416,23 @@ fn debug_shows_only_dimensions() {
         "Map { width: 3, height: 2, .. }"
     );
 }
+
+#[test]
+fn a_tile_stands_at_its_lowest_corner_level() {
+    let mut map = Map::new(4, 4);
+    let step = Map::STEPS_PER_LEVEL;
+    // Tile (1, 1) on level 2; tile (2, 1) shares its east corners, so it slopes from 2 down to 0.
+    for (cx, cy) in [(1, 1), (2, 1), (1, 2), (2, 2)] {
+        map.set_corner_height(cx, cy, 2 * step);
+    }
+    assert_eq!(map.level_at(1, 1), 2);
+    assert_eq!(map.level_at(2, 1), 0);
+    assert_eq!(map.level_at(0, 0), 0);
+    // One step short of a level counts as the level below.
+    for (cx, cy) in [(1, 1), (2, 1), (1, 2), (2, 2)] {
+        map.set_corner_height(cx, cy, 2 * step - 1);
+    }
+    assert_eq!(map.level_at(1, 1), 1);
+    assert_eq!(map.level_at(-1, 0), 0, "off the map");
+    assert_eq!(map.level_at(4, 0), 0, "off the map");
+}

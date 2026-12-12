@@ -214,7 +214,7 @@ pub(super) fn storm_type(
 mod tests {
     use super::*;
     use crate::{parse_buildings, parse_units, parse_weapons, rules_from_str};
-    use game_core::{Fx, RulesError, UnitKind};
+    use game_core::{Fx, HighGround, RulesError, UnitKind};
 
     #[test]
     fn names_are_looked_up_in_their_tables() {
@@ -224,7 +224,7 @@ mod tests {
         .expect("buildings");
         let weapons = parse_weapons(
             r#"(chase_range: "2", wreck_time: "0", ruin_time: "0", threat_margin: "1", threat_time: "1",
-            armours: ["a", "b"], weapons: [(name: "w", damage: 5, range: "3", reload: "1", projectile_speed: "10")])"#,
+            high_ground_sight: 0, high_ground_range: "0", armours: ["a", "b"], weapons: [(name: "w", damage: 5, range: "3", reload: "1", projectile_speed: "10")])"#,
         )
         .expect("weapons");
         let names = Names {
@@ -257,7 +257,8 @@ mod tests {
 
     /// A minimal `weapons.ron` for the inline examples: armour `a`, weapon `w`.
     const WEAPONS: &str = r#"(chase_range: "2", wreck_time: "1.5", ruin_time: "0",
-        threat_margin: "1.5", threat_time: "2", armours: ["a"], weapons: [(name: "w",
+        threat_margin: "1.5", threat_time: "2", high_ground_sight: 2, high_ground_range: "0.5",
+        armours: ["a"], weapons: [(name: "w",
         damage: 5, range: "3", reload: "1", projectile_speed: "10")])"#;
 
     #[test]
@@ -412,6 +413,16 @@ mod tests {
         let error = rules_from_str(&ok, buildings, &steep).unwrap_err();
         assert!(error.to_string().contains("weapon `w`"), "{error}");
         assert_eq!(rules.chase_range, Fx::from_int(2));
+        assert_eq!(
+            rules.high_ground,
+            HighGround {
+                sight: 2,
+                range: Fx::HALF
+            }
+        );
+        let wide = WEAPONS.replace(r#"high_ground_range: "0.5""#, r#"high_ground_range: "3""#);
+        let error = rules_from_str(&ok, buildings, &wide).unwrap_err();
+        assert!(error.to_string().contains("high ground"), "{error}");
         assert_eq!((rules.wreck_ticks, rules.ruin_ticks), (30, 0));
         assert_eq!(
             (rules.threat_margin, rules.threat_ticks),

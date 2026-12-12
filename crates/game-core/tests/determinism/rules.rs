@@ -1,8 +1,8 @@
 //! The test rules table and the building kinds the scenario uses by name.
 
 use game_core::{
-    ArmourKind, BuildingKind, BuildingType, Flight, Fx, HarvesterStats, Recipe, Rules, StormType,
-    UnitType, WeaponKind, WeaponType,
+    ArmourKind, BuildingKind, BuildingType, Flight, Fx, HarvesterStats, HighGround, Recipe, Rules,
+    StormType, UnitType, WeaponKind, WeaponType,
 };
 
 pub(crate) const YARD: BuildingKind = BuildingKind(0);
@@ -129,6 +129,10 @@ pub(crate) fn rules() -> Rules {
         // Short: the script fights across both bases all game, and harvesters must still earn.
         threat_margin: Fx::ONE,
         threat_ticks: 100,
+        high_ground: HighGround {
+            sight: 1,
+            range: Fx::HALF,
+        },
         storm: Some(StormType {
             radius: Fx::from_int(3),
             speed: Fx::from_ratio(1, 10),

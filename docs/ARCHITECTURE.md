@@ -76,8 +76,8 @@ world.checksum()       // u64 over all state, for desync detection and tests
   - `map/`: the tile map itself (`mod.rs`), `grid.rs` (row-major tile indexing: `index`, `tile_at`, `len`,
     cast-free for in-bounds tiles, shared by every per-tile layer), `relief/`, `mapgen/` and `vision/`.
   - `units/`: `path/` (costs in `mod.rs`, `search.rs`, `regions.rs`, `smooth.rs`), `crowd/` and `combat/`
-    (shared rules and target queries in `mod.rs`; `units.rs`, `buildings.rs`, `projectiles/` with the pure
-    flight geometry in `flight.rs`).
+    (shared rules and target queries in `mod.rs`; `units.rs`, `buildings.rs`, `high_ground.rs`, `projectiles/`
+    with the pure flight geometry in `flight.rs`).
   - `base/`: `building/` (`footprint.rs`, `placement.rs`), `production/` (`world.rs`: the commands and the
     step; `exit.rs`: where a made unit rolls out), `power.rs` and `economy/` (`search.rs`: ore and dock
     searches; `harvesters/`: the loop, with `threats.rs`).
@@ -637,6 +637,12 @@ Today (`game-core`):
   chasers count a target without one as out of range and drive to the nearest firing spot
   (`World::firing_spot`: a tile in their region within range less half a tile, with a clear line), else at the
   target, planning again once their goal stops being one.
+  High ground (M3-09, `high_ground.rs`; the numbers are `Rules::high_ground`, a `HighGround` from
+  `weapons.ron`'s `high_ground_sight`/`high_ground_range`): a shooter's range (and its chase reach) grows by
+  `HighGround::range` per plateau level (`Map::level_at`: a tile's lowest corner in whole levels) it stands above
+  its target, for at most `MAX_LEVEL` levels; level or uphill it is the weapon's own. No one fires blind uphill: at
+  a target on a higher level than the shooter's tile, only while its player sees it (`World::may_fire_at`, part of
+  being in reach and of a firing spot), so an `Attack` followed out of sight up a plateau closes in instead.
 - `destruction.rs` (M3-03): at the end of each step, wrecks whose time is up are cleared, then units and then
   buildings at 0 health are removed in id order (a building's tiles are unblocked, the pathfinder refreshed).
   Each leaves a `Wreck` (sorted by id, in the checksum: what it was, owner, position, expiry tick) lasting the
@@ -664,7 +670,9 @@ Today (`game-core`):
   tile, plus its own footprint) marks the tiles within `dx² + dy² ≤ r(r+1)` that are in line of sight. Line of
   sight compares tile ground heights (sum of corners) with the straight line from an eye above the viewer to a
   point above the far tile, sampled at the tiles the line passes (integer maths; ridges, mountains and plateau
-  rims hide what lies behind them). Rays per radius are precomputed (`Sighting`, derived from rules and map).
+  rims hide what lies behind them). A viewer's radius grows by `HighGround::sight` per level of the tile it looks
+  from (M3-09), up to `Rules::MAX_SIGHT`. Rays per radius are precomputed (`Sighting`, derived from rules and
+  map: every type's sight at every level the map has).
   Enemy buildings in sight are recorded as last seen (`Vision::remembered`) and forgotten once seen gone. The
   explored tiles and remembered buildings are in the checksum; visibility follows from the hashed state.
   Armed units only pick targets their owner sees (`World::sees`); an `Attack` order needs a visible target

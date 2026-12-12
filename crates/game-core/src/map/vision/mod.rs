@@ -8,6 +8,13 @@
 //! from the middle tile of its footprint (the north-west one of the middle four for even
 //! sides), and it always sees its own footprint.
 //!
+//! # High ground
+//! A viewer standing on a plateau sees farther: its radius grows by the rules' high-ground
+//! sight ([`HighGround::sight`](crate::HighGround::sight)) per level of the tile it looks from
+//! ([`Map::level_at`](crate::Map::level_at)), up to [`Rules::MAX_SIGHT`](crate::Rules::MAX_SIGHT).
+//! Line of sight still applies: the extra radius shows the low ground around a plateau, not
+//! what lies behind a ridge.
+//!
 //! # Line of sight over terrain
 //! A viewer sees the tiles of its sight disc that no ground between rises above the line
 //! from its eye to them: the rule, with [`EYE`] and [`TARGET`], is in `line_of_sight`.
@@ -190,17 +197,24 @@ impl World {
         for vision in &mut self.visions {
             vision.fade();
         }
+        let high_ground = self.rules.high_ground;
+        let sight_at =
+            |sight: i32, (x, y): (i32, i32)| high_ground.sight_at(sight, self.map.level_at(x, y));
         for unit in &self.units {
-            let sight = self.rules.unit(unit.kind).map_or(1, |t| t.sight);
+            let tile = unit.pos.tile();
+            let sight = sight_at(self.rules.unit(unit.kind).map_or(1, |t| t.sight), tile);
             let vision = &mut self.visions[usize::from(unit.owner.0)];
-            self.sighting.look(vision, unit.pos.tile(), sight);
+            self.sighting.look(vision, tile, sight);
         }
         for building in &self.buildings {
-            let sight = self.rules.building(building.kind).map_or(1, |t| t.sight);
-            let vision = &mut self.visions[usize::from(building.owner.0)];
             let ((x, y), (w, h)) = (building.origin, building.size);
-            self.sighting
-                .look(vision, (x + (w - 1) / 2, y + (h - 1) / 2), sight);
+            let eye = (x + (w - 1) / 2, y + (h - 1) / 2);
+            let sight = sight_at(
+                self.rules.building(building.kind).map_or(1, |t| t.sight),
+                eye,
+            );
+            let vision = &mut self.visions[usize::from(building.owner.0)];
+            self.sighting.look(vision, eye, sight);
             for (fx, fy) in Footprint::new(building.origin, building.size).tiles() {
                 if let Some(i) = vision.index(fx, fy) {
                     vision.tiles[i] = Sight::Visible;
@@ -249,10 +263,11 @@ fn remember(vision: &mut Vision, player: PlayerId, buildings: &[crate::Building]
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fx::Fx;
     use crate::fx::FxVec;
     use crate::map::Map;
     use crate::rules::tests::rules;
-    use crate::rules::{BuildingKind, UnitKind};
+    use crate::rules::{BuildingKind, Rules, UnitKind};
 
     const P0: PlayerId = PlayerId(0);
     const P1: PlayerId = PlayerId(1);
@@ -344,6 +359,66 @@ mod tests {
         let mut world = World::new(rules(), map, 1);
         world.spawn_unit(P0, UNIT, FxVec::tile_center(12, 10));
         assert!((8..=10).all(|x| world.sees_tile(P0, x, 10)));
+    }
+
+    #[test]
+    fn high_ground_widens_the_sight_disc_by_its_level() {
+        let high_ground = crate::HighGround {
+            sight: 1,
+            range: Fx::ZERO,
+        };
+        let disc = |radius: i32| {
+            (-radius..=radius)
+                .flat_map(|dy| (-radius..=radius).map(move |dx| (dx, dy)))
+                .filter(|(dx, dy)| dx * dx + dy * dy <= radius * (radius + 1))
+                .count()
+        };
+        let seen = |level: u8| {
+            // The whole map raised, so it is flat at `level`.
+            let mut map = Map::new(40, 40);
+            raise(&mut map, (0, 0), (39, 39), level);
+            let mut world = World::new(
+                Rules {
+                    high_ground,
+                    ..rules()
+                },
+                map,
+                1,
+            );
+            world.spawn_unit(P0, UNIT, FxVec::tile_center(20, 20));
+            visible(&world, P0).len()
+        };
+        // Sight 5, one more per level.
+        assert_eq!(seen(0), disc(5));
+        assert_eq!(seen(2), disc(7));
+        assert_eq!(seen(8), disc(13));
+    }
+
+    #[test]
+    fn a_building_on_high_ground_sees_farther() {
+        let high_ground = crate::HighGround {
+            sight: 2,
+            range: Fx::ZERO,
+        };
+        let mut map = Map::new(30, 30);
+        raise(&mut map, (0, 0), (29, 29), 1);
+        for y in 0..30 {
+            for x in 0..30 {
+                map.set_terrain(x, y, crate::map::Terrain::Rock);
+            }
+        }
+        let mut world = World::new(
+            Rules {
+                high_ground,
+                ..rules()
+            },
+            map,
+            1,
+        );
+        // The yard (3×3, sight 4, here 6) looks from (11, 11).
+        world.spawn_building(P1, BuildingKind(0), (10, 10)).unwrap();
+        assert!(world.sees_tile(P1, 17, 11));
+        assert!(!world.sees_tile(P1, 18, 11));
     }
 
     #[test]

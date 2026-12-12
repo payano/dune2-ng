@@ -353,6 +353,17 @@ pub(super) fn rules_form(ui: &mut egui::Ui, doc: &mut DataDoc) {
             "seconds harvesters remember where they met an armed enemy",
             &mut doc.weapons.threat_time,
         );
+        f.number(
+            "high ground sight",
+            "extra tiles of sight per plateau level a unit or building stands at",
+            &mut doc.weapons.high_ground_sight,
+            0..=16,
+        );
+        f.decimal(
+            "high ground range",
+            "extra tiles of weapon range per level a shooter stands above its target (0 to 2)",
+            &mut doc.weapons.high_ground_range,
+        );
     });
 }
 

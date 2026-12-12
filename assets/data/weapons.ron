@@ -10,6 +10,11 @@
 //   threat_margin: how far beyond an armed enemy's weapon range harvesters keep away, in tiles.
 //   threat_time:   seconds harvesters remember where they met an armed enemy (were shot at,
 //                  or saw one in reach): they pick ore away from it meanwhile.
+//   high_ground_sight: extra tiles of sight per plateau level a unit or building stands at
+//                      (0..=16; the total sight stays at most 16).
+//   high_ground_range: extra tiles of weapon range per plateau level a shooter stands above
+//                      its target (0..=2). Shooting uphill, the range is the weapon's own, and
+//                      no one fires uphill at a target their side does not see.
 //   armours:     armour type names. Units and buildings name one in `armour`.
 //   weapons:
 //     name:             identifier units and buildings name in `weapon`.
@@ -43,6 +48,8 @@
     ruin_time: "120",
     threat_margin: "2",
     threat_time: "30",
+    high_ground_sight: 1,
+    high_ground_range: "1",
     armours: ["light", "heavy", "structure"],
     weapons: [
         (

@@ -4,7 +4,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use super::{ArmourKind, Flight, Recipe, Rules};
+use super::{ArmourKind, Flight, HighGround, Recipe, Rules};
 use crate::fx::Fx;
 
 /// Why a [`Rules`] table is unusable.
@@ -42,6 +42,9 @@ pub enum RulesError {
     BadChaseRange,
     /// `threat_margin` outside `0..=MAX_RANGE`.
     BadThreatMargin,
+    /// The high ground's sight outside `0..=MAX_SIGHT` or range outside
+    /// `0..=HighGround::MAX_RANGE`.
+    BadHighGround,
     /// The storm has a value out of range, or not one `versus` entry per armour type.
     BadStorm,
     /// A unit or building whose sight is outside `1..=MAX_SIGHT`.
@@ -104,6 +107,12 @@ impl fmt::Display for RulesError {
                 f,
                 "threat_margin must be 0..={} tiles",
                 Rules::MAX_RANGE.to_int_floor()
+            ),
+            RulesError::BadHighGround => write!(
+                f,
+                "high ground: sight 0..={} and range 0..={} tiles per level",
+                Rules::MAX_SIGHT,
+                HighGround::MAX_RANGE.to_int_floor()
             ),
             RulesError::BadStorm => write!(
                 f,
@@ -273,6 +282,13 @@ impl Rules {
         }
         if self.threat_margin < Fx::ZERO || self.threat_margin > Self::MAX_RANGE {
             return Err(RulesError::BadThreatMargin);
+        }
+        let HighGround { sight, range } = self.high_ground;
+        if !(0..=Self::MAX_SIGHT).contains(&sight)
+            || range < Fx::ZERO
+            || range > HighGround::MAX_RANGE
+        {
+            return Err(RulesError::BadHighGround);
         }
         Ok(())
     }
@@ -464,6 +480,19 @@ mod tests {
         let mut r = rules();
         r.threat_margin = Rules::MAX_RANGE + Fx::EPSILON;
         assert_eq!(r.validate(), Err(RulesError::BadThreatMargin));
+        let high_ground = |f: fn(&mut HighGround)| {
+            let mut r = rules();
+            f(&mut r.high_ground);
+            r.validate()
+        };
+        let bad = Err(RulesError::BadHighGround);
+        assert_eq!(high_ground(|h| h.sight = -1), bad);
+        assert_eq!(high_ground(|h| h.sight = Rules::MAX_SIGHT + 1), bad);
+        assert_eq!(high_ground(|h| h.range = -Fx::EPSILON), bad);
+        assert_eq!(
+            high_ground(|h| h.range = HighGround::MAX_RANGE + Fx::EPSILON),
+            bad
+        );
         let storm = |f: fn(&mut StormType)| {
             let mut r = with_storm();
             f(r.storm.as_mut().unwrap());
@@ -539,6 +568,10 @@ mod tests {
         r.units[0].speed = Fx::ZERO;
         r.chase_range = Rules::MAX_RANGE;
         r.threat_margin = Fx::ZERO;
+        r.high_ground = HighGround {
+            sight: Rules::MAX_SIGHT,
+            range: HighGround::MAX_RANGE,
+        };
         r.weapons[0].versus[0] = Rules::MAX_VERSUS;
         assert_eq!(r.validate(), Ok(()));
         r.build_distance = Rules::MAX_BUILD_DISTANCE + 1;

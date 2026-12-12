@@ -122,6 +122,11 @@ fn weapon_stats_come_from_the_files() {
         assert_eq!(cannon.damage_to(armour), cannon.damage * pct / 100);
     }
     assert_eq!(Some(rules.chase_range), weapons.chase_range.to_fx());
+    assert_eq!(rules.high_ground.sight, weapons.high_ground_sight);
+    assert_eq!(
+        Some(rules.high_ground.range),
+        weapons.high_ground_range.to_fx()
+    );
 }
 
 #[test]

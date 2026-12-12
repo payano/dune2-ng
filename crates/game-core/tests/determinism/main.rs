@@ -107,8 +107,8 @@ fn checksum_trace_matches_frozen_value() {
     assert_eq!(trace.len(), TICKS);
     assert_eq!(
         trace.last().copied(),
-        Some(0xb7d4_b9d3_a686_b771),
+        Some(0xee0c_c469_e5d5_f198),
         "final checksum"
     );
-    assert_eq!(fold(&trace), 0x2b51_514e_a64c_f276, "trace");
+    assert_eq!(fold(&trace), 0x98ac_2113_094a_081c, "trace");
 }
