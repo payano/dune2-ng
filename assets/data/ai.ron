@@ -7,20 +7,64 @@
 //                    twice is built twice. Lost buildings are rebuilt. A power plant comes
 //                    first whenever the next building would leave the player short of power.
 //                    Armed buildings (gun turrets) go by the refinery or yard with the fewest.
+//   expand_order:    buildings to add once the build order is complete, one after another and
+//                    over again, while it has expand_credits to spare; [] for none.
+//   expand_credits:  credits it must have before it adds one.
 //   harvesters_per_refinery: harvesters it keeps per refinery.
 //   first_wave:      armed units gathered at home before the first attack.
 //   wave_growth:     how many more units each later attack waits for.
 //   max_wave:        the most units an attack waits for.
+//   muster_radius:   only units this near the gathering point (tiles) count and leave with it.
+//   wave_spread:     units on the way to an attack this much ahead of the wave's rear (tiles of
+//                    driving) wait for it; 0: they never wait.
+//   retreat_percent: an attack pulls back when the enemies near it are stronger than this
+//                    percentage of its own strength (price in credits less lost health); 0: it
+//                    fights to the end.
+//   fight_radius:    enemies this close to the attacking units (tiles) count for that.
+//   targets:         what an attack goes for: the target with the most points. The points of
+//                    each kind (builder: the yard; factory: makes units), less per_tile for each
+//                    tile of driving, less defence_percent of the price of the turrets it has
+//                    seen that cover the target.
 //   defence_radius:  enemies this close to one of its buildings (tiles) are attacked by the
 //                    units at home.
+//   harvester_defence_radius: so are armed enemies this close to one of its harvesters (tiles),
+//                    if the units at home are strong enough; 0: they stay at home.
+//   engage_percent:  strong enough for that: at least this percentage of the strength of the
+//                    enemies there.
+//   scouts:          how many scouts it sends in a game, one after another: its fastest armed
+//                    unit type, exploring until it is destroyed; 0 for none.
+//   scout_guard:     armed units that must be at home besides the scout before it leaves.
 //   rally_distance:  how far from its base toward the map centre its units gather (tiles).
+//   high_ground_search: they gather on the highest ground this close to that point (tiles);
+//                    0: at the point.
 (
     think_interval: "0.5",
     build_order: ["power_plant", "factory", "refinery", "gun_turret", "refinery", "power_plant", "gun_turret"],
+    expand_order: ["factory", "refinery", "gun_turret"],
+    expand_credits: 2000,
     harvesters_per_refinery: 2,
-    first_wave: 6,
+    first_wave: 10,
     wave_growth: 2,
-    max_wave: 14,
+    max_wave: 20,
+    muster_radius: 8,
+    wave_spread: 6,
+    retreat_percent: 100,
+    fight_radius: 10,
+    targets: (
+        harvester: 700,
+        refinery: 1000,
+        factory: 900,
+        builder: 800,
+        turret: 300,
+        other: 300,
+        per_tile: 20,
+        defence_percent: 50,
+    ),
     defence_radius: 12,
+    harvester_defence_radius: 8,
+    engage_percent: 120,
+    scouts: 1,
+    scout_guard: 4,
     rally_distance: 6,
+    high_ground_search: 6,
 )

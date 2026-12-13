@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use game_core::{AiConfig, Rules};
+use game_core::{AiConfig, Rules, TargetWorth};
 
 use crate::ticks::seconds_to_ticks;
 use crate::{AI_FILE, AiFile, DataError, find_data_dir, parse_ai};
@@ -11,7 +11,7 @@ use crate::{AI_FILE, AiFile, DataError, find_data_dir, parse_ai};
 /// ticks (rounded down), building names to kinds.
 ///
 /// # Errors
-/// An interval under one tick, a negative distance, or an unknown or unproducible building
+/// An interval under one tick, a negative distance or target cost, or an unknown or unproducible building
 /// name.
 pub fn to_ai(file: &AiFile, rules: &Rules) -> Result<AiConfig, DataError> {
     let value = |message: String| DataError::Value {
@@ -24,32 +24,68 @@ pub fn to_ai(file: &AiFile, rules: &Rules) -> Result<AiConfig, DataError> {
             file.think_interval
         ))
     })?;
-    let build_order = file
-        .build_order
-        .iter()
-        .map(|name| {
-            rules
-                .building_kind(name)
-                .filter(|&k| rules.building(k).is_some_and(|t| t.recipe.is_some()))
-                .ok_or_else(|| {
-                    value(format!(
-                        "build_order: '{name}' is no building type with a recipe"
-                    ))
-                })
-        })
-        .collect::<Result<_, _>>()?;
-    if file.defence_radius < 0 || file.rally_distance < 0 {
+    let kinds = |field: &str, names: &[String]| -> Result<Vec<_>, DataError> {
+        (names.iter())
+            .map(|name| {
+                rules
+                    .building_kind(name)
+                    .filter(|&k| rules.building(k).is_some_and(|t| t.recipe.is_some()))
+                    .ok_or_else(|| {
+                        value(format!(
+                            "{field}: '{name}' is no building type with a recipe"
+                        ))
+                    })
+            })
+            .collect()
+    };
+    let t = &file.targets;
+    let distances = [
+        file.muster_radius,
+        file.wave_spread,
+        file.fight_radius,
+        file.defence_radius,
+        file.harvester_defence_radius,
+        file.rally_distance,
+        file.high_ground_search,
+    ];
+    if distances.iter().any(|&d| d < 0) {
         return Err(value("distances must not be negative".into()));
+    }
+    if t.per_tile < 0 || t.defence_percent < 0 {
+        return Err(value(
+            "targets: per_tile and defence_percent must not be negative".into(),
+        ));
     }
     Ok(AiConfig {
         think_interval,
-        build_order,
+        build_order: kinds("build_order", &file.build_order)?,
+        expand_order: kinds("expand_order", &file.expand_order)?,
+        expand_credits: file.expand_credits,
         harvesters_per_refinery: file.harvesters_per_refinery,
         first_wave: file.first_wave,
         wave_growth: file.wave_growth,
         max_wave: file.max_wave,
+        muster_radius: file.muster_radius,
+        wave_spread: file.wave_spread,
+        retreat_percent: file.retreat_percent,
+        fight_radius: file.fight_radius,
+        targets: TargetWorth {
+            harvester: t.harvester,
+            refinery: t.refinery,
+            factory: t.factory,
+            builder: t.builder,
+            turret: t.turret,
+            other: t.other,
+            per_tile: t.per_tile,
+            defence_percent: t.defence_percent,
+        },
         defence_radius: file.defence_radius,
+        harvester_defence_radius: file.harvester_defence_radius,
+        engage_percent: file.engage_percent,
+        scouts: file.scouts,
+        scout_guard: file.scout_guard,
         rally_distance: file.rally_distance,
+        high_ground_search: file.high_ground_search,
     })
 }
 

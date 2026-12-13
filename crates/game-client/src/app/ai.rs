@@ -177,7 +177,7 @@ mod tests {
             "soak seed {seed:#x}: {} units and {} buildings destroyed, waves {:?}, outcome {:?}: {}",
             run.units_destroyed,
             run.buildings_destroyed,
-            ais.iter().map(Ai::waves).collect::<Vec<_>>(),
+            ais.iter().map(Ai::waves_sent).collect::<Vec<_>>(),
             run.outcome,
             summary(&world)
         );
@@ -193,7 +193,7 @@ mod tests {
     fn soak_ai_vs_ai_runs_agree_on_every_checksum() {
         let (rules, config) = shipped();
         // A start where both AIs attack and bases fall (many seeds end one-sided early).
-        let seed = 5;
+        let seed = 7;
         let (a, b) = (soak(seed, &rules, &config), soak(seed, &rules, &config));
         let first_split = |x: &[u64], y: &[u64]| x.iter().zip(y).position(|(x, y)| x != y);
         if let Some(tick) = first_split(&a.trace, &b.trace) {
@@ -209,9 +209,9 @@ mod tests {
         assert_eq!(a.outcome, b.outcome);
         // The run must have been a real game, or it soaks nothing.
         assert!(
-            a.ais.iter().all(|ai| ai.waves() > 0),
+            a.ais.iter().all(|ai| ai.waves_sent() > 0),
             "every AI attacked at least once: {:?}",
-            a.ais.iter().map(Ai::waves).collect::<Vec<_>>()
+            a.ais.iter().map(Ai::waves_sent).collect::<Vec<_>>()
         );
         assert!(a.units_destroyed >= 10, "units died: {}", a.units_destroyed);
         assert!(
@@ -288,7 +288,7 @@ mod tests {
             }
             println!(
                 "seed {seed}: build order finished {finished:?}, waves {:?}: {}",
-                ais.iter().map(Ai::waves).collect::<Vec<_>>(),
+                ais.iter().map(Ai::waves_sent).collect::<Vec<_>>(),
                 summary(&world)
             );
             // M3-15 checked here that seed 3's player 0, which used to start with no ore of its
@@ -318,7 +318,7 @@ mod tests {
             let ticks = play(&mut world, &mut ais, 3 * TEN_MINUTES, |_| Vec::new());
             println!(
                 "seed {seed:#x}: {ticks} ticks, {} waves: {}",
-                ais[0].waves(),
+                ais[0].waves_sent(),
                 summary(&world)
             );
             assert_eq!(

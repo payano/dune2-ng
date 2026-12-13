@@ -1,0 +1,34 @@
+// The computer player as it was before #86, as settings of today's: no expansion, waves that
+// neither wait nor retreat and go for the nearest building, no scout. What `ai_match` measures
+// against; keep it as it is, so results stay comparable.
+(
+    think_interval: "0.5",
+    build_order: ["power_plant", "factory", "refinery", "gun_turret", "refinery", "power_plant", "gun_turret"],
+    expand_order: [],
+    expand_credits: 0,
+    harvesters_per_refinery: 2,
+    first_wave: 6,
+    wave_growth: 2,
+    max_wave: 14,
+    muster_radius: 1000,
+    wave_spread: 0,
+    retreat_percent: 0,
+    fight_radius: 10,
+    targets: (
+        harvester: 0,
+        refinery: 0,
+        factory: 0,
+        builder: 0,
+        turret: 0,
+        other: 0,
+        per_tile: 1,
+        defence_percent: 0,
+    ),
+    defence_radius: 12,
+    harvester_defence_radius: 0,
+    engage_percent: 120,
+    scouts: 0,
+    scout_guard: 0,
+    rally_distance: 6,
+    high_ground_search: 0,
+)

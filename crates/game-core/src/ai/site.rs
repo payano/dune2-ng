@@ -26,6 +26,11 @@ pub const GUARD_RADIUS: i32 = 6;
 /// building is sought, in tiles ([`Ai::guard_site`]).
 pub const GUARD_OFFSET: i32 = 3;
 
+/// The middle tile of `b`'s footprint.
+fn middle(b: &Building) -> (i32, i32) {
+    centre(b.origin, b.size)
+}
+
 impl Ai {
     /// Where to put a `kind` building, among the origins within [`SITE_RADIUS`] of `home`
     /// that pass [`World::can_place`]: the one whose footprint centre is nearest `home` (ties
@@ -102,7 +107,7 @@ impl Ai {
         let armed: Vec<(i32, i32)> = self
             .own_buildings(world)
             .filter(|b| rules.building_weapon(b.kind).is_some())
-            .map(centre)
+            .map(middle)
             .collect();
         let refinery = |b: &&Building| rules.building(b.kind).is_some_and(|t| t.refinery);
         let builder = |b: &&Building| {
@@ -110,13 +115,13 @@ impl Ai {
         };
         let guards = |b: &Building| {
             let r2 = GUARD_RADIUS * GUARD_RADIUS;
-            armed.iter().filter(|&&t| dist2(t, centre(b)) <= r2).count()
+            armed.iter().filter(|&&t| dist2(t, middle(b)) <= r2).count()
         };
         let guarded = (self.own_buildings(world).filter(refinery))
             .chain(self.own_buildings(world).filter(builder))
             .enumerate()
             .min_by_key(|&(rank, b)| (guards(b), rank))
-            .map(|(_, b)| centre(b));
+            .map(|(_, b)| middle(b));
         let point = guarded.map(|(x, y)| {
             let map = world.map();
             let (dx, dy) = (map.width() / 2 - x, map.height() / 2 - y);

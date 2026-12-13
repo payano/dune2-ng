@@ -1,7 +1,6 @@
 //! Tile helpers the AI's decisions share: distances, open ground, the tiles around a
 //! footprint and the ground its units must reach to fight.
 
-use crate::base::building::Building;
 use crate::world::World;
 
 /// How far around its ideal point a rally point is sought, in tiles.
@@ -21,14 +20,20 @@ pub(super) fn field_region(world: &World, home: (i32, i32)) -> Option<u32> {
     world.pathfinder.region(x, y)
 }
 
+/// The walkable region of the open tile nearest `home`: the ground the base stands on.
+pub(super) fn ground_region(world: &World, home: (i32, i32)) -> Option<u32> {
+    let (x, y) = nearest_open(world, home, RALLY_SEARCH)?;
+    world.pathfinder.region(x, y)
+}
+
 /// Whether `(x, y)` is open and in the `field` region (any region if `None`).
 pub(super) fn in_field(world: &World, field: Option<u32>, x: i32, y: i32) -> bool {
     is_open(world, x, y) && field.is_none_or(|r| world.pathfinder.region(x, y) == Some(r))
 }
 
-/// The footprint's middle tile.
-pub(super) fn centre(b: &Building) -> (i32, i32) {
-    (b.origin.0 + b.size.0 / 2, b.origin.1 + b.size.1 / 2)
+/// The middle tile of a footprint.
+pub(super) fn centre(origin: (i32, i32), size: (i32, i32)) -> (i32, i32) {
+    (origin.0 + size.0 / 2, origin.1 + size.1 / 2)
 }
 
 /// The squared distance between two tiles, in tiles².
