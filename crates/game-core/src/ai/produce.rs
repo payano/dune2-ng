@@ -1,5 +1,5 @@
 //! The AI's units: each idle unit producer makes harvesters up to the refineries' share,
-//! else the armed unit type the player has fewest of, and rallies them on its doorstep.
+//! then a scout if one is due, else the armed unit type the player has fewest of, and rallies them on its doorstep.
 
 use alloc::vec::Vec;
 
@@ -31,6 +31,7 @@ impl Ai {
             .count();
         let mut harvesters = self.harvesters(world);
         let wanted = refineries * self.config.harvesters_per_refinery as usize;
+        let mut scout = self.wanted_scout(world);
         for producer in self.own_buildings(world) {
             let Some(units) = unit_menu(rules, producer.kind) else {
                 continue;
@@ -64,7 +65,7 @@ impl Ai {
                     harvesters += 1;
                     Some(k)
                 }
-                _ => armed,
+                _ => scout.take_if(|k| units.contains(k)).or(armed),
             };
             if let Some(kind) = pick {
                 out.push(Command::Queue {
@@ -136,7 +137,7 @@ fn door(
     field: Option<u32>,
     gather: Option<(i32, i32)>,
 ) -> Option<(i32, i32)> {
-    let to = gather.unwrap_or_else(|| centre(producer));
+    let to = gather.unwrap_or_else(|| centre(producer.origin, producer.size));
     ring(producer.origin, producer.size)
         .filter(|&(x, y)| in_field(world, field, x, y))
         .min_by_key(|&t| (dist2(t, to), t.1, t.0))

@@ -48,12 +48,14 @@
 //! abandons the search in progress; the world then starts that search over, so the result
 //! is again a pure function of the map, start, goal and pops.
 
+mod flood;
 mod regions;
 mod search;
 mod smooth;
 #[cfg(test)]
 mod test_support;
 
+pub(crate) use flood::{Distances, flood};
 pub use search::{Pathfinder, REDIRECT_MAX_COST, REDIRECT_RADIUS, SearchError, SearchProgress};
 pub use smooth::{corners, smooth};
 

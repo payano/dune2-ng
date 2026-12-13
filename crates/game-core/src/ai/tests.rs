@@ -5,7 +5,7 @@ use super::*;
 use crate::base::production::Item;
 use crate::command::Order;
 use crate::map::{Map, Terrain};
-use crate::rules::{BuildingType, Recipe, Rules, UnitKind};
+use crate::rules::{BuildingKind, BuildingType, Recipe, Rules, UnitKind};
 use alloc::string::ToString;
 
 pub(super) const P0: PlayerId = PlayerId(0);

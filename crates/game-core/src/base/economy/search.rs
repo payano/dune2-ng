@@ -1,10 +1,9 @@
 //! Searches on the tile grid for a harvester (see [`economy`](super)): the nearest ore and
 //! refinery dock by path cost, keeping away from threats.
 
-use alloc::collections::BinaryHeap;
 use alloc::vec;
 use alloc::vec::Vec;
-use core::cmp::Reverse;
+use core::ops::ControlFlow;
 
 use super::{Job, ORE_SEARCH_TILES, Threat};
 use crate::base::building::{Building, BuildingId, Footprint};
@@ -13,7 +12,7 @@ use crate::map::Map;
 use crate::map::grid;
 use crate::rules::{PlayerId, Rules};
 use crate::units::combat::in_range;
-use crate::units::path::{DIAGONAL_COST, NEIGHBOURS, Pathfinder, STRAIGHT_COST, tile_weight};
+use crate::units::path::{Pathfinder, flood};
 
 /// How far beyond a threat's reach the ore search keeps (see [`ore_route`]): room for
 /// crowds pushing a harvester off its way.
@@ -32,7 +31,7 @@ pub fn nearest_ore(
 }
 
 /// The way to the ore tile a harvester at `from` should drive to, if any, from `from` to that
-/// tile: the nearest tile with ore by path cost (`flood`), among the first
+/// tile: the nearest tile with ore by path cost (`nearest_goal`), among the first
 /// [`ORE_SEARCH_TILES`] tiles reached, that can be reached without coming near a threat in
 /// `avoid`. The search enters no tile whose centre lies within a threat's reach plus
 /// [`THREAT_CLEARANCE`], except inside threats that come that near `from` itself, where it
@@ -54,7 +53,7 @@ pub fn ore_route(
         let safe = !avoid.iter().any(|t| near(t, centre));
         (has_ore && safe).then(|| !claimed.contains(&(x, y)))
     };
-    flood(map, from, ORE_SEARCH_TILES, open, goal)
+    nearest_goal(map, from, ORE_SEARCH_TILES, open, goal)
 }
 
 /// Whether `point` lies within `threat`'s reach plus [`THREAT_CLEARANCE`].
@@ -88,7 +87,7 @@ pub(crate) fn distance_sq(a: FxVec, b: FxVec) -> i64 {
 
 /// The refinery of `owner` a harvester at `from` should unload at, and the way to the tile to
 /// drive to (from `from` to that tile): the passable tile touching one of `owner`'s
-/// refineries (edge or corner) that is nearest by path cost (`flood`); ties to the lower
+/// refineries (edge or corner) that is nearest by path cost (`nearest_goal`); ties to the lower
 /// building id. A harvester already touching a refinery gets its own tile. The search keeps
 /// away from the threats in `avoid` as [`ore_route`] does, if it can; if no dock can be
 /// reached that way, it ignores them. `None` if no dock is in `from`'s region, which is
@@ -121,9 +120,9 @@ pub(crate) fn nearest_dock(
     let goal = |x, y| dock_of(x, y).map(|_| true);
     let route = match avoid {
         [] => None,
-        _ => flood(map, from, limit, away_from(avoid, from), goal),
+        _ => nearest_goal(map, from, limit, away_from(avoid, from), goal),
     }
-    .or_else(|| flood(map, from, limit, |_, _| true, goal))?;
+    .or_else(|| nearest_goal(map, from, limit, |_, _| true, goal))?;
     let &(x, y) = route.last()?;
     dock_of(x, y).map(|id| (id, route))
 }
@@ -133,86 +132,47 @@ pub(crate) fn touches(building: &Building, (x, y): (i32, i32)) -> bool {
     Footprint::new((x, y), (1, 1)).gap(Footprint::new(building.origin, building.size)) == 0
 }
 
-/// Dijkstra over the passable tiles from `from` (included), with the pathfinder's step costs
-/// and its no-corner-cutting rule ([`path`](crate::units::path)), settling at most `limit` tiles in
-/// order of cost, ties to the lower tile index (row-major). `goal(x, y)` classifies each
-/// settled tile: `None` is no goal, `Some(true)` a goal that ends the search, `Some(false)` a
-/// fallback goal. Returns the way to the first goal, else to the first fallback goal (from
-/// `from` to that tile, a cheapest one; ties to the neighbour reached first), else `None`. The
-/// search takes no step from a tile to a neighbour for which `step_ok(tile, neighbour)` is
-/// false; such tiles still count as passable for the corner-cutting rule.
-fn flood(
+/// The way to the nearest goal by path cost from `from` (included), among the first `limit`
+/// passable tiles a [`path::flood`](crate::units::path::flood) settles. `goal(x, y)` classifies
+/// each settled tile: `None` is no goal, `Some(true)` a goal that ends the search, `Some(false)`
+/// a fallback goal. Returns the way to the first goal, else to the first fallback goal (from
+/// `from` to that tile, a cheapest one; ties to the neighbour reached first), else `None`.
+/// `step_ok` is the flood's.
+fn nearest_goal(
     map: &Map,
     from: (i32, i32),
     limit: usize,
     step_ok: impl Fn((i32, i32), (i32, i32)) -> bool,
     mut goal: impl FnMut(i32, i32) -> Option<bool>,
 ) -> Option<Vec<(i32, i32)>> {
-    let (width, height) = (map.width(), map.height());
-    if !map.is_passable(from.0, from.1) {
-        return None;
-    }
-    let start = grid::index(width, height, from.0, from.1)?;
-    let mut cost = vec![u32::MAX; map.terrain_layer().len()];
-    // The tile each was reached from, by index; final once a tile is settled.
-    let mut came_from = vec![usize::MAX; cost.len()];
-    let tile_of = |i: usize| grid::tile_at(width, i);
-    let route_to = |came_from: &[usize], mut i: usize| {
-        let mut route = vec![tile_of(i)];
-        while came_from[i] != usize::MAX {
-            i = came_from[i];
-            route.push(tile_of(i));
-        }
-        route.reverse();
-        route
-    };
-    let mut open = BinaryHeap::new();
-    cost[start] = 0;
-    open.push(Reverse((0_u32, start)));
-    let mut fallback = None;
+    let (mut found, mut fallback) = (None, None);
     let mut settled = 0;
-    while let Some(Reverse((c, i))) = open.pop() {
-        if c > cost[i] {
-            continue;
-        }
-        let (x, y) = tile_of(i);
-        match goal(x, y) {
-            Some(true) => return Some(route_to(&came_from, i)),
-            Some(false) if fallback.is_none() => fallback = Some(i),
+    let came_from = flood(map, from, step_ok, |tile, _| {
+        match goal(tile.0, tile.1) {
+            Some(true) => {
+                found = Some(tile);
+                return ControlFlow::Break(());
+            }
+            Some(false) if fallback.is_none() => fallback = Some(tile),
             _ => {}
         }
         settled += 1;
         if settled >= limit {
-            break;
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
         }
-        // Settled tiles are marked by making their cost unbeatable from here on.
-        let weight = tile_weight(map, x, y);
-        for (dx, dy) in NEIGHBOURS {
-            let (nx, ny) = (x + dx, y + dy);
-            // Passable tiles are on the map, so they have an index.
-            let Some(n) = grid::index(width, height, nx, ny) else {
-                continue;
-            };
-            if !map.is_passable(nx, ny) || !step_ok((x, y), (nx, ny)) {
-                continue;
-            }
-            let base = if dx != 0 && dy != 0 {
-                if !map.is_passable(nx, y) || !map.is_passable(x, ny) {
-                    continue;
-                }
-                DIAGONAL_COST
-            } else {
-                STRAIGHT_COST
-            };
-            let next = c + base * (weight + tile_weight(map, nx, ny));
-            if next < cost[n] {
-                cost[n] = next;
-                came_from[n] = i;
-                open.push(Reverse((next, n)));
-            }
-        }
+    })?;
+    let end = found.or(fallback)?;
+    let width = map.width();
+    let mut i = grid::index(width, map.height(), end.0, end.1)?;
+    let mut route = vec![end];
+    while came_from[i] != usize::MAX {
+        i = came_from[i];
+        route.push(grid::tile_at(width, i));
     }
-    fallback.map(|i| route_to(&came_from, i))
+    route.reverse();
+    Some(route)
 }
 
 /// Claimed ore tiles for [`nearest_ore`]: per harvester other than `except` still in the

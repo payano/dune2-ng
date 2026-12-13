@@ -15,16 +15,15 @@
 //! Research is paid as a debt taken from the side's credits before each tick until paid, so
 //! a 600-credit research delays that side's first buildings as buying it early would.
 
-use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread;
+mod soak;
 
 use game_core::ai::{Ai, AiConfig};
-use game_core::{Event, Outcome, PlayerId, Rules};
+use game_core::{PlayerId, Rules};
 use game_data::{
     AiFile, BuildingsFile, Decimal, UnitsFile, WeaponsFile, parse_ai, parse_buildings, parse_units,
     parse_weapons,
 };
+use soak::{Game, run_all, summary};
 
 /// Seeds played unless `--seeds` says otherwise.
 const DEFAULT_SEEDS: u64 = 12;
@@ -232,7 +231,7 @@ impl Data {
             .map_err(|e| e.to_string())?;
         let plain = game_data::to_ai(&data.ai, &rules).map_err(|e| e.to_string())?;
         let mut ai = data.ai.clone();
-        for b in &mut ai.build_order {
+        for b in ai.build_order.iter_mut().chain(&mut ai.expand_order) {
             if COPIED_BUILDINGS.contains(&b.as_str()) {
                 *b = up(b);
             }
@@ -333,17 +332,6 @@ fn percent_u32(value: u32, pct: i64) -> u32 {
     u32::try_from(i64::from(value) * pct / 100).expect("a sane percentage")
 }
 
-/// How one game went, seen from the upgraded side (`me`).
-struct Game {
-    /// 1 for a win, 0 for a loss, ½ for a draw or no result in time.
-    score: f64,
-    /// Credits' worth of the opponent's units and buildings destroyed, and of own lost.
-    killed: u64,
-    lost: u64,
-    /// Seconds to the result, if any.
-    seconds: Option<u32>,
-}
-
 /// One game: `upgraded` plays the upgraded build order (if any), `lead` gets `extra` credits.
 struct Setup<'a> {
     seed: u64,
@@ -361,7 +349,7 @@ struct Setup<'a> {
     me: PlayerId,
 }
 
-fn play(s: &Setup<'_>, values: &BTreeMap<String, u32>) -> Game {
+fn play(s: &Setup<'_>) -> Game {
     let mut world = game_setup::start(s.seed, s.rules).world;
     if let Some((p, extra)) = s.lead {
         world.set_credits(p, world.credits(p) + extra);
@@ -378,127 +366,13 @@ fn play(s: &Setup<'_>, values: &BTreeMap<String, u32>) -> Game {
         })
         .collect();
     let mut debt = if s.up_side.is_some() { s.cost } else { 0 };
-    let (mut killed, mut lost) = (0u64, 0u64);
-    let mut seconds = None;
-    for tick in 0..s.ticks {
+    soak::play(world, &mut ais, s.ticks, s.me, |world| {
         if let (Some(p), true) = (s.up_side, debt > 0) {
             let paid = debt.min(world.credits(p));
             world.set_credits(p, world.credits(p) - paid);
             debt -= paid;
         }
-        let commands: Vec<_> = ais.iter_mut().flat_map(|ai| ai.think(&world)).collect();
-        world.step(&commands);
-        for event in world.events() {
-            let (owner, name) = match event {
-                Event::UnitDestroyed { owner, kind, .. } => {
-                    (*owner, &s.rules.unit(*kind).expect("a unit type").name)
-                }
-                Event::BuildingDestroyed { owner, kind, .. } => (
-                    *owner,
-                    &s.rules.building(*kind).expect("a building type").name,
-                ),
-                _ => continue,
-            };
-            let value = u64::from(values.get(name.trim_end_matches(UP)).copied().unwrap_or(0));
-            if owner == s.me {
-                lost += value;
-            } else {
-                killed += value;
-            }
-        }
-        if world.outcome().is_some() {
-            seconds = Some(tick / 20);
-            break;
-        }
-    }
-    let score = match world.outcome() {
-        Some(Outcome::Won(p)) if p == s.me => 1.0,
-        Some(Outcome::Won(_)) => 0.0,
-        Some(Outcome::Draw) | None => 0.5,
-    };
-    Game {
-        score,
-        killed,
-        lost,
-        seconds,
-    }
-}
-
-/// Credits' worth of each type, by its shipped name.
-fn values(data: &Data) -> BTreeMap<String, u32> {
-    let units = data.units.units.iter().map(|u| (&u.name, &u.build));
-    let buildings = data.buildings.buildings.iter().map(|b| (&b.name, &b.build));
-    units
-        .chain(buildings)
-        .map(|(n, b)| (n.clone(), b.as_ref().map_or(1000, |b| b.cost)))
-        .collect()
-}
-
-/// Plays `setups` on all cores.
-fn run_all(setups: &[Setup<'_>], values: &BTreeMap<String, u32>) -> Vec<Game> {
-    let next = AtomicUsize::new(0);
-    let mut out: Vec<Option<Game>> = (0..setups.len()).map(|_| None).collect();
-    let cores = thread::available_parallelism().map_or(4, |n| n.get());
-    let results = std::sync::Mutex::new(&mut out);
-    thread::scope(|scope| {
-        for _ in 0..cores {
-            scope.spawn(|| {
-                loop {
-                    let i = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(setup) = setups.get(i) else { break };
-                    let game = play(setup, values);
-                    results.lock().expect("no panics")[i] = Some(game);
-                }
-            });
-        }
-    });
-    out.into_iter()
-        .map(|g| g.expect("every game played"))
-        .collect()
-}
-
-/// The summary line of `games`; with `base` (the same seeds and sides without the upgrade,
-/// in the same order) also the mean change in score per game, which cancels the map's bias.
-fn summary(games: &[Game], base: Option<&[Game]>) -> String {
-    let n = games.len() as f64;
-    let scores: Vec<f64> = games.iter().map(|g| g.score).collect();
-    let wins = games.iter().filter(|g| g.score == 1.0).count();
-    let losses = games.iter().filter(|g| g.score == 0.0).count();
-    let killed: u64 = games.iter().map(|g| g.killed).sum();
-    let lost: u64 = games.iter().map(|g| g.lost).sum();
-    let ended: Vec<u32> = games.iter().filter_map(|g| g.seconds).collect();
-    let mean_end = match u32::try_from(ended.len()) {
-        Ok(count) if count > 0 => {
-            let mean = ended.iter().sum::<u32>() / count;
-            format!("{}:{:02}", mean / 60, mean % 60)
-        }
-        _ => "-".to_owned(),
-    };
-    let paired = base.map_or(String::new(), |base| {
-        let diffs: Vec<f64> = games
-            .iter()
-            .zip(base)
-            .map(|(g, b)| g.score - b.score)
-            .collect();
-        let (mean, se) = mean_se(&diffs);
-        format!("  paired {:+5.1} ± {:3.1}", 100.0 * mean, 100.0 * se)
-    });
-    let (mean, se) = mean_se(&scores);
-    format!(
-        "score {:5.1}% ± {:3.1}  W/L/- {wins:3}/{losses:3}/{:3}  trade {:4.2}  end {mean_end}{paired}",
-        100.0 * mean,
-        100.0 * se,
-        n as usize - wins - losses,
-        killed as f64 / lost.max(1) as f64,
-    )
-}
-
-/// The mean of `xs` and its standard error.
-fn mean_se(xs: &[f64]) -> (f64, f64) {
-    let n = xs.len() as f64;
-    let mean = xs.iter().sum::<f64>() / n;
-    let var = xs.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0).max(1.0);
-    (mean, (var / n).sqrt())
+    })
 }
 
 fn main() -> Result<(), String> {
@@ -518,7 +392,6 @@ fn main() -> Result<(), String> {
         }
     }
     let data = Data::shipped()?;
-    let values = values(&data);
     let chosen: Vec<&Upgrade> = if names.is_empty() {
         UPGRADES.iter().collect()
     } else {
@@ -548,7 +421,7 @@ fn main() -> Result<(), String> {
                 me: side,
             })
             .collect();
-        Ok(run_all(&setups, &values))
+        Ok(run_all(&setups, play))
     });
     let base = base.transpose()?;
     if let Some(base) = &base {
@@ -578,14 +451,14 @@ fn main() -> Result<(), String> {
                         paid.push(setup(seed, side, Some(side), None, side, upgrade.cost));
                     }
                 }
-                let free = run_all(&free, &values);
+                let free = run_all(&free, play);
                 println!(
                     "{:14} free      {}",
                     upgrade.name,
                     summary(&free, base.as_deref())
                 );
                 if upgrade.cost > 0 {
-                    let paid = run_all(&paid, &values);
+                    let paid = run_all(&paid, play);
                     println!(
                         "{:14} {:4} cr   {}",
                         upgrade.name,
@@ -619,7 +492,7 @@ fn main() -> Result<(), String> {
                     }
                 }
                 for (label, setups) in &cases {
-                    let games = run_all(setups, &values);
+                    let games = run_all(setups, play);
                     println!(
                         "{:14} +{extra} {label:15} {}",
                         upgrade.name,

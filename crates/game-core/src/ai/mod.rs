@@ -18,44 +18,58 @@
 //!   [`GUARD_RADIUS`] tiles, refineries first on a tie: at the free site nearest the point
 //!   [`GUARD_OFFSET`] tiles from its middle toward the map centre ([`Ai::guard_site`]).
 //!   With nothing queued at its builder, queues the next building of
-//!   [`AiConfig::build_order`] it lacks (lost ones are rebuilt), or a power plant first when
-//!   that building would leave it short of power; once the order is complete, only power
-//!   plants, when short.
+//!   [`AiConfig::build_order`] it lacks (lost ones are rebuilt); once that is complete and it
+//!   has [`AiConfig::expand_credits`] to spare, the next of [`AiConfig::expand_order`], over
+//!   and over. A power plant comes first when the building would leave it short of power.
 //! - **Produce**: each idle unit producer queues a harvester while the player has fewer than
-//!   [`AiConfig::harvesters_per_refinery`] per refinery (counting those in production), else
-//!   the armed unit type it has fewest of. A producer that could make a harvester the player
+//!   [`AiConfig::harvesters_per_refinery`] per refinery (counting those in production), then a
+//!   scout if one is due, else the armed unit type it has fewest of. A producer that could make a harvester the player
 //!   lacks, but is making something else the player cannot pay the rest of, cancels it (the
 //!   credits paid come back) and queues the harvester: with its harvesters lost and no income,
 //!   the item would never finish. Each one's rally point is its doorstep toward the
 //!   *gather point*, [`AiConfig::rally_distance`] tiles from the base toward the map centre,
 //!   both on ground from which the far side of the map can be reached.
+//! - **Scout**: with [`AiConfig::scout_guard`] armed units at home besides it, one of the
+//!   fastest type leaves to explore: the nearest unexplored rock it can drive to (bases stand on
+//!   rock), then other ground, until it is destroyed or all is explored
+//!   ([`AiConfig::scouts`] in a game).
 //! - **Defend**: armed units at home attack-move to the enemy unit nearest the base that it
-//!   sees within [`AiConfig::defence_radius`] of one of its buildings. With none, idle ones
-//!   guard the gather point.
-//! - **Attack**: once enough armed units are at home ([`AiConfig::first_wave`], growing by
-//!   [`AiConfig::wave_growth`] per wave up to [`AiConfig::max_wave`]) and the base is not under
-//!   attack, they leave as a wave. The wave attack-moves to the enemy building (not a wall)
-//!   it remembers nearest its lead unit (the one with the lowest id), else the nearest enemy unit in
-//!   sight, else explores: the point opposite its base through the map centre, or once that
-//!   is explored the unexplored tile nearest it. It fights until it is destroyed; a new wave
-//!   that leaves while one is under way joins it.
+//!   sees within [`AiConfig::defence_radius`] of one of its buildings, else to an armed one
+//!   within [`AiConfig::harvester_defence_radius`] of a harvester, if they are strong enough
+//!   ([`AiConfig::engage_percent`]). With none, idle ones guard the gather point, on the
+//!   highest ground near it ([`AiConfig::high_ground_search`]).
+//! - **Attack**: once enough armed units are at the gather point ([`AiConfig::first_wave`],
+//!   growing by [`AiConfig::wave_growth`] per wave up to [`AiConfig::max_wave`]) and nothing is
+//!   there to defend against, they leave as a wave. Each wave attack-moves to its target: of the
+//!   enemy buildings (not walls) it remembers and the harvesters in sight, the one worth most
+//!   for the drive and the turrets known around it ([`TargetWorth`]); else the nearest enemy
+//!   unit in sight; else it explores as the scout does. Units more than
+//!   [`AiConfig::wave_spread`] ahead of the rear stop and wait for it. When the enemies near
+//!   the wave are too strong for it ([`AiConfig::retreat_percent`]) it drives back to the gather
+//!   point, and its units leave again with the next wave.
 //!
 //! The AI knows only what its player sees ([`World::sees`], [`Vision::remembered`]), plus
 //! the map's terrain.
 //!
 //! # Where the code is
 //! One module per concern: `build` queues and places buildings, at the sites `site` picks
-//! (`area` checks that a site walls nothing off); `produce` queues units; `army` defends,
-//! gathers and sends waves; `tiles` holds the tile helpers they share.
+//! (`area` checks that a site walls nothing off); `produce` queues units; `army` commands the
+//! units at home, `scout` the scout and `wave` the waves, at the `targets` worth most;
+//! `strength` weighs fights; `config` holds the numbers all of it uses; `tiles` holds the tile helpers they share.
 
 mod area;
 mod army;
 mod build;
+mod config;
 mod produce;
+mod scout;
 mod site;
+mod strength;
+mod targets;
 #[cfg(test)]
 mod tests;
 mod tiles;
+mod wave;
 
 use alloc::vec::Vec;
 
@@ -63,63 +77,31 @@ use crate::base::building::Building;
 use crate::command::Command;
 #[cfg(doc)]
 use crate::map::vision::Vision;
-use crate::rules::{BuildingKind, PlayerId};
+use crate::rules::PlayerId;
 use crate::world::{Unit, UnitId, World};
 
+pub use config::{AiConfig, TargetWorth};
 pub use site::{GUARD_OFFSET, GUARD_RADIUS, SITE_RADIUS};
-use tiles::{centre, field_region};
-
-/// How an AI plays. Loaded from `ai.ron` by the `game-data` crate.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AiConfig {
-    /// Ticks between decisions; at least 1.
-    pub think_interval: u32,
-    /// Buildings to have, in the order they are built; a kind listed twice is built twice.
-    pub build_order: Vec<BuildingKind>,
-    /// Harvesters wanted per refinery.
-    pub harvesters_per_refinery: u32,
-    /// Armed units at home that make the first attack wave.
-    pub first_wave: u32,
-    /// How many more units each later wave waits for.
-    pub wave_growth: u32,
-    /// The largest wave it waits for.
-    pub max_wave: u32,
-    /// Enemies this close to one of its buildings (tiles) are attacked by the units at home.
-    pub defence_radius: i32,
-    /// How far from the base toward the map centre its units gather (tiles).
-    pub rally_distance: i32,
-}
-
-impl Default for AiConfig {
-    /// Thinks twice a second; no build order; two harvesters a refinery; waves of 6, 8, …,
-    /// 16; defends within 12 tiles; gathers 6 tiles out.
-    fn default() -> AiConfig {
-        AiConfig {
-            think_interval: 10,
-            build_order: Vec::new(),
-            harvesters_per_refinery: 2,
-            first_wave: 6,
-            wave_growth: 2,
-            max_wave: 16,
-            defence_radius: 12,
-            rally_distance: 6,
-        }
-    }
-}
+use tiles::{centre, field_region, ground_region};
+use wave::Wave;
 
 /// A computer player's memory between decisions.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ai {
     player: PlayerId,
     config: AiConfig,
-    /// The units of the wave under way, by id.
-    wave: Vec<UnitId>,
+    /// The attack waves under way, in the order they left.
+    waves: Vec<Wave>,
     /// Armed units at home the next wave waits for.
     next_wave: u32,
-    /// Where the wave was last sent.
-    goal: Option<(i32, i32)>,
     /// Waves sent so far.
-    waves: u32,
+    waves_sent: u32,
+    /// The tick from which it looks for room to expand again.
+    expand_from: u64,
+    /// The unit away scouting (it may have died since the last decision).
+    scout: Option<UnitId>,
+    /// Scouts sent so far.
+    scouts_sent: u32,
 }
 
 impl Ai {
@@ -130,9 +112,11 @@ impl Ai {
             player,
             next_wave: config.first_wave,
             config,
-            wave: Vec::new(),
-            goal: None,
-            waves: 0,
+            waves: Vec::new(),
+            waves_sent: 0,
+            expand_from: 0,
+            scout: None,
+            scouts_sent: 0,
         }
     }
 
@@ -149,22 +133,15 @@ impl Ai {
     }
 
     /// Plays by `config` from now on (edited data files loaded into a running game), keeping
-    /// its wave under way and the count of waves sent.
+    /// its waves under way and the count of waves sent.
     pub fn set_config(&mut self, config: AiConfig) {
         self.config = config;
     }
 
-    /// The units of the attack wave under way, by id (some may have died since the last
-    /// decision).
-    #[must_use]
-    pub fn wave(&self) -> &[UnitId] {
-        &self.wave
-    }
-
     /// Attack waves sent so far.
     #[must_use]
-    pub const fn waves(&self) -> u32 {
-        self.waves
+    pub const fn waves_sent(&self) -> u32 {
+        self.waves_sent
     }
 
     /// The commands for the coming step of `world` (see the module docs); empty on ticks it
@@ -181,7 +158,10 @@ impl Ai {
         let mut out = Vec::new();
         self.build(world, home, &mut out);
         let field = field_region(world, home);
-        let gather = self.gather_point(world, home, field);
+        // The ground the far side is on may be out of reach (a pocket there): then units gather
+        // on the base's own ground.
+        let gather = (self.gather_point(world, home, field))
+            .or_else(|| self.gather_point(world, home, ground_region(world, home)));
         self.produce(world, field, gather, &mut out);
         self.command_army(world, home, gather, &mut out);
         out
@@ -194,7 +174,7 @@ impl Ai {
             .buildings()
             .iter()
             .find(|b| b.owner == me)
-            .map(centre)
+            .map(|b| centre(b.origin, b.size))
             .or_else(|| {
                 world
                     .units()

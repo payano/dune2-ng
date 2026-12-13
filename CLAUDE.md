@@ -80,6 +80,9 @@ docs/
 - Rendering cost: `cargo run --release -p game-client -- --bench` (about a minute, prints a table; a window opens
   on the desktop). Claude's shell reaches the laptop's Iris Xe, so Claude runs it. `--size 3440x1440` draws
   offscreen at a screen size the machine does not have
+- AI strength: `cargo run --release -p game-setup --example ai_match -- [--seeds <N>] [<ai.ron>...]` plays the
+  shipped AI (or the files named) against `examples/plain_ai.ron`, sides swapped; 40 seeds take about a minute
+  and give ±5 points
 - Lint: `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all` and
   `cargo doc --workspace --no-deps` (no warnings)
 - Screenshot for verification: `cargo run --release -p game-client -- --screenshot <path> [--zoom <dist>] [--center <x,y>]`,

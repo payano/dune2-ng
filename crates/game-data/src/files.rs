@@ -25,14 +25,54 @@ pub struct AiFile {
     pub think_interval: Decimal,
     /// Building type names, in the order they are built.
     pub build_order: Vec<String>,
+    /// Building type names, added over and over in this order once the build order is complete.
+    pub expand_order: Vec<String>,
+    /// Credits to spare before each of those.
+    pub expand_credits: u32,
     pub harvesters_per_refinery: u32,
     pub first_wave: u32,
     pub wave_growth: u32,
     pub max_wave: u32,
     /// Tiles.
+    pub muster_radius: i32,
+    /// Tiles of driving; 0 for none.
+    pub wave_spread: i32,
+    /// Percent of the wave's own strength; 0 to never retreat.
+    pub retreat_percent: u32,
+    /// Tiles.
+    pub fight_radius: i32,
+    pub targets: TargetsDef,
+    /// Tiles.
     pub defence_radius: i32,
+    /// Tiles; 0 for none.
+    pub harvester_defence_radius: i32,
+    /// Percent of the enemies' strength.
+    pub engage_percent: u32,
+    pub scouts: u32,
+    pub scout_guard: u32,
     /// Tiles.
     pub rally_distance: i32,
+    /// Tiles; 0 for none.
+    pub high_ground_search: i32,
+}
+
+/// What attack waves go for, in points (see [`TargetWorth`](game_core::TargetWorth)).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TargetsDef {
+    pub harvester: i32,
+    pub refinery: i32,
+    /// A building that makes units.
+    pub factory: i32,
+    /// A building that makes buildings.
+    pub builder: i32,
+    /// An armed building.
+    pub turret: i32,
+    pub other: i32,
+    /// Points off per tile of driving.
+    pub per_tile: i32,
+    /// Points off in percent of the price of the armed buildings that cover the target.
+    pub defence_percent: i32,
 }
 
 /// `units.ron`.

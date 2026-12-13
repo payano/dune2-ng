@@ -340,6 +340,8 @@ without a yard site) and the program logs them.
   starts are paved. Setup takes about 0.1 to 0.3 s up to 256 × 256 and 0.5 to 1 s at 512 × 512
   (`cargo run --release -p game-setup --example setup_time -- 512` times it and prints each start's checksum,
   so a change can show it keeps every start as it was).
+  `--example ai_match` plays one `ai.ron` against another on many starts with the sides swapped (by default the
+  shipped one against `examples/plain_ai.ron`, the AI's plain behaviour before #86): run it after changing the AI.
   `--example research_soak` plays AI against AI on many starts with one side upgraded (emulated in data: copies
   of the factory and turret make upgraded copies of the units) and prints how often it wins; how the first
   research shortlist was chosen (#28, PLAN.md's Research section).
@@ -678,18 +680,23 @@ Today (`game-core`):
   Armed units only pick targets their owner sees (`World::sees`); an `Attack` order needs a visible target
   when given.
 - `ai/` (M3-05): computer players. An `Ai` (plain data: its player, an `AiConfig` from `assets/data/ai.ron`,
-  the current attack wave's unit ids and goal) reads `&World` and returns `Command`s; it never changes the
+  the attack waves under way, its scout) reads `&World` and returns `Command`s; it never changes the
   world, and it knows only what its player sees (`World::sees`, `Vision::remembered`) plus the terrain. Call
   `Ai::think` before every step, for each AI in player order, and append its commands to the tick's: every
   peer then issues the same ones. It decides every `think_interval` ticks, offset by player id: places ready
   buildings (`Ai::find_site`: nearest site that keeps a lane, cuts no ground near the base off from the
   map, by a flood fill over a square around the base, and does not split the open ground around its footprint
   into more groups, as a one-tile neck would; armed buildings by `Ai::guard_site`: beside the refinery, else
-  the yard, with the fewest armed buildings within `GUARD_RADIUS`, toward the map centre), queues the next missing building of the build order
-  (a power plant first when it would be short), keeps harvesters at a share per refinery and otherwise makes
-  armed units, sets each factory's rally point to its doorstep on ground that reaches the far side, sends
-  units at home against enemies near its buildings, and launches growing attack waves at the nearest
-  remembered enemy building (else a visible enemy unit, else unexplored ground from the far side inward).
+  the yard, with the fewest armed buildings within `GUARD_RADIUS`, toward the map centre), queues the next
+  missing building of the build order, then with credits to spare those of the expand order over and over (a
+  power plant first when it would be short), keeps harvesters at a share per refinery and otherwise makes
+  armed units, and sets each factory's rally point to its doorstep on ground that reaches the far side. Units at
+  home gather on high ground near the base, attack enemies near its buildings, and go out to protect harvesters
+  if they are strong enough (`strength`: price less lost health). One fast unit scouts early (`scout`), nearest
+  unexplored rock first. Waves (`wave`) leave once enough units are gathered, go for the target worth most for
+  the drive and the known turrets (`targets`), hold those far ahead until the rear catches up, and drive home from
+  a fight they are clearly losing. Every number is in `ai.ron`, where 0 turns most behaviours off. Driving distances
+  come from `units/path/flood.rs` (`Distances`: Dijkstra over the tiles, shared with the harvesters' search for ore).
 - `units/crowd/`: separation (units are discs 0.7 tiles wide, pushed apart along the line between them, capped
   per tick, never into impassable tiles or out of sight of their next waypoint), keep-right side steps for
   oncoming units, waypoint skipping when the one after is in sight, and arrival rules for groups (stop on

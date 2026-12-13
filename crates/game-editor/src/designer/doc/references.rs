@@ -41,7 +41,11 @@ impl DataDoc {
                 uses.push(format!("{who} ({field})"));
             }
         }
-        if table == Table::Buildings && self.ai.build_order.iter().any(|b| b == name) {
+        if table == Table::Buildings
+            && (self.ai.build_order.iter())
+                .chain(&self.ai.expand_order)
+                .any(|b| b == name)
+        {
             uses.push(format!("the AI's build order (`{AI_FILE}`)"));
         }
         uses
@@ -103,7 +107,9 @@ impl DataDoc {
                 let ats = (self.units.units.iter_mut().filter_map(|u| u.build.as_mut()))
                     .chain((self.buildings.buildings.iter_mut()).filter_map(|b| b.build.as_mut()));
                 ats.for_each(|b| carry(&mut b.at));
-                self.ai.build_order.iter_mut().for_each(carry);
+                (self.ai.build_order.iter_mut())
+                    .chain(&mut self.ai.expand_order)
+                    .for_each(carry);
             }
             Table::Weapons => {
                 self.weapons.weapons[i].name = to.to_owned();
@@ -221,6 +227,8 @@ mod tests {
         assert_eq!(unit.build.as_ref().expect("built").at, "works");
         assert!(doc.ai.build_order.contains(&"works".to_owned()));
         assert!(!doc.ai.build_order.contains(&at));
+        assert!(doc.ai.expand_order.contains(&"works".to_owned()));
+        assert!(!doc.ai.expand_order.contains(&at));
         let versus = doc.weapons.weapons.iter().flat_map(|w| w.versus.keys());
         assert!(versus.clone().any(|k| k == "plate"));
         assert!(versus.clone().all(|k| *k != armour));
