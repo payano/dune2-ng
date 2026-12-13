@@ -96,19 +96,21 @@
 //! meanwhile, and a loaded weapon fires at once.
 //!
 //! # Code
-//! This module holds the shared vocabulary (targets, projectiles, ranges) and how targets are
-//! found; `units` runs armed units, `buildings` armed buildings, `projectiles` the shots in
+//! This module holds the shared vocabulary (targets, projectiles, ranges); `search` finds
+//! targets, `units` runs armed units, `buildings` armed buildings, `projectiles` the shots in
 //! flight and `high_ground` what height changes in reach and fire.
 
 mod buildings;
 mod high_ground;
 mod projectiles;
+mod search;
 #[cfg(test)]
 mod test_support;
 mod units;
 
 pub use buildings::muzzle;
 pub use projectiles::{ArcPath, BUILDING_HIT_LIFT, HIT_LIFT, MUZZLE_LIFT, SAMPLE};
+pub(crate) use search::TargetGrid;
 
 use projectiles::Shot;
 
@@ -232,86 +234,6 @@ impl World {
     pub(crate) fn is_enemy(&self, player: PlayerId, target: Target) -> bool {
         self.target_owner(target)
             .is_some_and(|owner| owner != player)
-    }
-
-    /// `aim` while it is an enemy of `player` that `player` sees within `reach` of `centre`
-    /// (along a clear line from there, if `line` asks for one), else the nearest such enemy
-    /// ([`World::nearest_enemy`]).
-    fn keep_or_find(
-        &self,
-        player: PlayerId,
-        aim: Option<Target>,
-        centre: FxVec,
-        reach: Fx,
-        line: Line,
-    ) -> Option<Target> {
-        aim.filter(|&t| {
-            self.is_enemy(player, t)
-                && self.sees(player, t)
-                && self.target_point(t, centre).is_some_and(|p| {
-                    in_range(centre, p, self.reach_to(reach, centre, t))
-                        && self.line_allows(line, centre, t, p)
-                })
-        })
-        .or_else(|| self.nearest_enemy(player, centre, reach, line))
-    }
-
-    /// Whether `line` lets a shooter at `from` take `target` at its point `point`.
-    fn line_allows(&self, line: Line, from: FxVec, target: Target, point: FxVec) -> bool {
-        match line {
-            Line::Any => true,
-            Line::Clear(shot) => self.clear_shot(shot, from, target, point),
-        }
-    }
-
-    /// The nearest enemy of `player` sees within `reach` of `centre` (along a clear line from
-    /// there, if `line` asks for one): units first, then buildings other than walls, then
-    /// walls; ties to the lower id.
-    fn nearest_enemy(
-        &self,
-        player: PlayerId,
-        centre: FxVec,
-        reach: Fx,
-        line: Line,
-    ) -> Option<Target> {
-        let limit = |t: Target| square(self.reach_to(reach, centre, t));
-        let mut best: Option<(i64, Target)> = None;
-        for unit in self
-            .units
-            .iter()
-            .filter(|u| u.owner != player && self.sees(player, Target::Unit(u.id)))
-        {
-            let d = distance_sq(centre, unit.pos);
-            if best.is_none_or(|(b, _)| d < b)
-                && d <= limit(Target::Unit(unit.id))
-                && self.line_allows(line, centre, Target::Unit(unit.id), unit.pos)
-            {
-                best = Some((d, Target::Unit(unit.id)));
-            }
-        }
-        if best.is_some() {
-            return best.map(|(_, t)| t);
-        }
-        for walls in [false, true] {
-            if best.is_some() {
-                break;
-            }
-            for building in self.buildings.iter().filter(|b| {
-                b.owner != player
-                    && self.rules.building(b.kind).is_some_and(|t| t.wall) == walls
-                    && self.sees(player, Target::Building(b.id))
-            }) {
-                let point = nearest_point(building, centre);
-                let d = distance_sq(centre, point);
-                if best.is_none_or(|(b, _)| d < b)
-                    && d <= limit(Target::Building(building.id))
-                    && self.line_allows(line, centre, Target::Building(building.id), point)
-                {
-                    best = Some((d, Target::Building(building.id)));
-                }
-            }
-        }
-        best.map(|(_, t)| t)
     }
 }
 

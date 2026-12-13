@@ -16,8 +16,8 @@ impl World {
     /// was blocked ask for a new path.
     pub(super) fn move_units(&mut self) {
         let before: Vec<_> = self.units.iter().map(crowd::remaining).collect();
-        self.grid.build(&self.map, &self.units);
-        let side_steps = crowd::avoidance(&self.units, &self.grid);
+        self.crowd_grid.build(&self.map, &self.units);
+        let side_steps = crowd::avoidance(&self.units, &self.crowd_grid);
         let mut blocked = Vec::new();
         for (unit, side_step) in self.units.iter_mut().zip(side_steps) {
             if advance(&self.map, unit, side_step) {
@@ -25,9 +25,9 @@ impl World {
             }
         }
 
-        self.grid.build(&self.map, &self.units);
-        crowd::arrive_on_contact(&mut self.units, &self.grid);
-        crowd::separate(&self.map, &mut self.units, &self.grid);
+        self.crowd_grid.build(&self.map, &self.units);
+        crowd::arrive_on_contact(&mut self.units, &self.crowd_grid);
+        crowd::separate(&self.map, &mut self.units, &self.crowd_grid);
         crowd::stop_stalled(&mut self.units, &before);
 
         for id in blocked {

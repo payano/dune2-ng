@@ -31,6 +31,13 @@ impl World {
         self.rules.high_ground.reach(reach, shooter, below)
     }
 
+    /// The farthest a weapon reaching `reach` from `from` reaches any target: one on the
+    /// lowest ground.
+    pub(super) fn farthest_reach(&self, reach: Fx, from: FxVec) -> Fx {
+        let lowest = 0;
+        (self.rules.high_ground).reach(reach, self.level_under(from), lowest)
+    }
+
     /// Whether `player` may fire from `from` at `target`: never blind uphill, so only when
     /// the target stands no higher than `from`, or `player` sees it.
     pub(super) fn may_fire_at(&self, player: PlayerId, from: FxVec, target: Target) -> bool {

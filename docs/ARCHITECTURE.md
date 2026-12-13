@@ -76,8 +76,8 @@ world.checksum()       // u64 over all state, for desync detection and tests
   - `map/`: the tile map itself (`mod.rs`), `grid.rs` (row-major tile indexing: `index`, `tile_at`, `len`,
     cast-free for in-bounds tiles, shared by every per-tile layer), `relief/`, `mapgen/` and `vision/`.
   - `units/`: `path/` (costs in `mod.rs`, `search.rs`, `regions.rs`, `smooth.rs`), `crowd/` and `combat/`
-    (shared rules and target queries in `mod.rs`; `units.rs`, `buildings.rs`, `high_ground.rs`, `projectiles/`
-    with the pure flight geometry in `flight.rs`).
+    (shared rules in `mod.rs`; `search.rs`: finding targets; `units.rs`, `buildings.rs`, `high_ground.rs`, `projectiles/`
+    with the pure flight geometry in `flight.rs`); `unit_grid.rs` finds the units near a point for both.
   - `base/`: `building/` (`footprint.rs`, `placement.rs`), `production/` (`world.rs`: the commands and the
     step; `exit.rs`: where a made unit rolls out), `power.rs` and `economy/` (`search.rs`: ore and dock
     searches; `harvesters/`: the loop, with `threats.rs`).
@@ -340,6 +340,8 @@ without a yard site) and the program logs them.
   starts are paved. Setup takes about 0.1 to 0.3 s up to 256 × 256 and 0.5 to 1 s at 512 × 512
   (`cargo run --release -p game-setup --example setup_time -- 512` times it and prints each start's checksum,
   so a change can show it keeps every start as it was).
+  `--example tick_time` times simulation ticks with armies of 50 to 500 units a side and in a game between
+  computer players, and prints each run's final checksum, so a change can show it only changed the speed.
   `--example ai_match` plays one `ai.ron` against another on many starts with the sides swapped (by default the
   shipped one against `examples/plain_ai.ron`, the AI's plain behaviour before #86): run it after changing the AI.
   `--example research_soak` plays AI against AI on many starts with one side upgraded (emulated in data: copies
@@ -626,6 +628,9 @@ Today (`game-core`):
   `muzzle` (the footprint's middle), keep their `Building::aim` while it is an enemy in sight and range, else take
   the nearest (units first), and fire when `Building::cooldown` is 0 (both in the checksum); while their owner is
   short of power they have no aim and hold fire.
+  Finding the nearest enemy (`search.rs`, #36) looks units up in a `TargetGrid` (`units/unit_grid.rs`, 8-tile
+  buckets), filed once a tick before combat, when no unit moves; buildings are scanned. Scanning every unit took
+  13 ms a tick with 1000 idle units, the grid under 1 ms.
   Shells in fixed-point 3D (M3-10): a `Projectile` has a height in height steps beside its map position. It
   leaves `MUZZLE_LIFT` (1.75 steps, the fog-of-war eye) over the shooter's ground and flies at `HIT_LIFT` (1 step)
   over a unit or `BUILDING_HIT_LIFT` (4 steps, a level) over a building's nearest point. A weapon's `Flight`
@@ -701,7 +706,7 @@ Today (`game-core`):
   per tick, never into impassable tiles or out of sight of their next waypoint), keep-right side steps for
   oncoming units, waypoint skipping when the one after is in sight, and arrival rules for groups (stop on
   touching an idle unit nearer the destination within a radius that grows with the group, or when stalled
-  near it; give up after 10 s stalled anywhere). Uses a per-tile bucket grid in id order; all rules read a
+  near it; give up after 10 s stalled anywhere). Uses a `UnitGrid` with a bucket per tile, in id order; all rules read a
   snapshot and are order-independent.
 
 Later:
