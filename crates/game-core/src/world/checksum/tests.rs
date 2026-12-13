@@ -140,7 +140,7 @@ fn checksum_matches_frozen_value() {
             expires: 90,
         }]
     );
-    assert_eq!(world.checksum(), 0x310e_f2d8_cccc_f735);
+    assert_eq!(world.checksum(), 0x069c_0524_0a35_58da);
 }
 
 /// Half a tile in raw units.

@@ -194,6 +194,8 @@ struct Tally {
     units_lost: usize,
     buildings_lost: usize,
     turret_shots: usize,
+    /// Shots at a target beyond the weapon's own range: only high ground reaches that far.
+    downhill_shots: usize,
     walls_placed: usize,
     walls_paid: u32,
     attacks: usize,
@@ -263,6 +265,14 @@ impl Tally {
             .filter(|p| {
                 let (x, y) = p.from.tile();
                 world.building_at(x, y).is_some_and(|b| b.kind == TURRET)
+            })
+            .count();
+        self.downhill_shots += new_shots()
+            .filter(|p| {
+                let range = world.rules().weapon(p.weapon).expect("fired").range;
+                let (dx, dy) = (p.aim.x - p.from.x, p.aim.y - p.from.y);
+                let sq = |v: Fx| i64::from(v.raw()) * i64::from(v.raw());
+                sq(dx) + sq(dy) > sq(range)
             })
             .count();
         for (was, unit) in before.kept(world) {
@@ -574,6 +584,7 @@ impl Tally {
             landings,
             caught,
             turret_shots,
+            downhill_shots,
             hits,
             units_lost,
             buildings_lost,
@@ -596,6 +607,8 @@ impl Tally {
         assert!(caught > 5, "{caught} shells caught by terrain");
         // Turrets are placed and fire (M3-16).
         assert!(turret_shots > 10, "{turret_shots} turret shots");
+        // High ground lengthens the reach downhill (M3-09).
+        assert!(downhill_shots > 5, "{downhill_shots} shots beyond range");
         assert!(hits > shots / 2, "{hits} hits");
         assert!(units_lost > 20, "{units_lost} units destroyed");
         assert!(buildings_lost > 0, "no building destroyed");

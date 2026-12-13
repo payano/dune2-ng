@@ -96,7 +96,8 @@ fn div_round(a: i32, b: i32) -> i32 {
 }
 
 /// What line of sight is worked out with: the map's ground heights and a [`Shape`] per sight
-/// radius in the rules. Rebuilt when the rules change ([`Command::SetRules`](crate::Command::SetRules)); heights never change.
+/// radius a viewer can have: each type's sight, with the high ground's extra at every level
+/// on the map. Rebuilt when the rules change ([`Command::SetRules`](crate::Command::SetRules)); heights never change.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Sighting {
     width: i32,
@@ -116,11 +117,16 @@ impl Sighting {
             .map(|corners| corners.iter().map(|&c| i32::from(c)).sum())
             .collect();
         let mut shapes = vec![Shape::default(); shape_slot(Rules::MAX_SIGHT) + 1];
+        let top = (0..height)
+            .flat_map(|y| (0..width).map(move |x| map.level_at(x, y)))
+            .max()
+            .unwrap_or(0);
         let radii = rules
             .units
             .iter()
             .map(|u| u.sight)
-            .chain(rules.buildings.iter().map(|b| b.sight));
+            .chain(rules.buildings.iter().map(|b| b.sight))
+            .flat_map(|sight| (0..=top).map(move |level| rules.high_ground.sight_at(sight, level)));
         for r in radii {
             let i = shape_slot(r);
             if shapes[i].rays.is_empty() {

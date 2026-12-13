@@ -7,7 +7,7 @@ mod tests;
 
 use std::path::Path;
 
-use game_core::Rules;
+use game_core::{HighGround, Rules};
 
 use crate::ticks::lifetime_ticks;
 use crate::{
@@ -45,6 +45,10 @@ pub fn to_rules(
         ruin_ticks: lifetime(WEAPONS_FILE, "ruin_time", weapons.ruin_time)?,
         threat_margin: distance("threat_margin", weapons.threat_margin)?,
         threat_ticks: lifetime(WEAPONS_FILE, "threat_time", weapons.threat_time)?,
+        high_ground: HighGround {
+            sight: weapons.high_ground_sight,
+            range: distance("high_ground_range", weapons.high_ground_range)?,
+        },
         storm: storm_type(weapons, &names)?,
     };
     rules

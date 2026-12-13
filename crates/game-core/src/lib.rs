@@ -51,8 +51,8 @@ pub use map::{Map, Terrain, Tile};
 pub use outcome::{Outcome, Standing};
 pub use rng::Rng;
 pub use rules::{
-    ArmourKind, BuildingKind, BuildingType, Flight, HarvesterStats, PlayerId, Recipe, Rules,
-    RulesChangeError, RulesError, StormType, UnitKind, UnitType, WeaponKind, WeaponType,
+    ArmourKind, BuildingKind, BuildingType, Flight, HarvesterStats, HighGround, PlayerId, Recipe,
+    Rules, RulesChangeError, RulesError, StormType, UnitKind, UnitType, WeaponKind, WeaponType,
 };
 pub use storm::Storm;
 pub use units::combat::{ArcPath, Course, Projectile, ProjectileId, Target};

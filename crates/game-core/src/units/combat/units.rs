@@ -5,6 +5,7 @@ use super::{Line, Target, armament, distance_sq, in_range};
 use crate::base::building::Footprint;
 use crate::command::Order;
 use crate::fx::{Fx, FxVec};
+use crate::rules::PlayerId;
 use crate::units::crowd;
 use crate::world::{Unit, World};
 
@@ -42,9 +43,11 @@ impl Mode {
 /// stops within an arrival radius of the spot's centre, not on it.
 const SPOT_MARGIN: Fx = Fx::HALF;
 
-/// What a chasing unit fires with: its weapon's range and what line it needs.
+/// What a chasing unit fires with: its owner (who must see an uphill target), its weapon's
+/// range and what line it needs.
 #[derive(Clone, Copy)]
 struct Reach {
+    owner: PlayerId,
     range: Fx,
     line: Line,
 }
@@ -68,12 +71,16 @@ impl World {
         }
     }
 
-    /// Whether a chaser standing at `spot` would have `target` within `reach` (less
-    /// [`SPOT_MARGIN`]) along the line it needs.
+    /// Whether a chaser standing at `spot` would fire at `target`: within `reach` (with the
+    /// high ground's, less [`SPOT_MARGIN`]), along the line it needs, and not blind uphill.
     fn fires_from(&self, spot: FxVec, target: Target, reach: Reach) -> bool {
         self.target_point(target, spot).is_some_and(|p| {
-            in_range(spot, p, reach.range - SPOT_MARGIN)
-                && self.line_allows(reach.line, spot, target, p)
+            in_range(
+                spot,
+                p,
+                self.reach_to(reach.range, spot, target) - SPOT_MARGIN,
+            ) && self.line_allows(reach.line, spot, target, p)
+                && self.may_fire_at(reach.owner, spot, target)
         })
     }
 
@@ -84,7 +91,10 @@ impl World {
         let (fx, fy) = from.tile();
         let region = self.pathfinder.region(fx, fy)?;
         let (cx, cy) = self.target_point(target, from)?.tile();
-        let r = reach.range.to_int_floor() + 1;
+        // The farthest a spot can be: as high above the target as levels count.
+        let farthest =
+            (self.rules.high_ground).reach(reach.range, u8::MAX, self.target_level(target)?);
+        let r = farthest.to_int_floor() + 1;
         let mut best: Option<(i64, FxVec)> = None;
         for y in (cy - r)..=(cy + r) {
             for x in (cx - r)..=(cx + r) {
@@ -124,11 +134,14 @@ impl World {
             };
             let point = aim.and_then(|t| self.target_point(t, pos));
             let reach = Reach {
+                owner,
                 range,
                 line: Line::of(weapon),
             };
             let in_reach = aim.zip(point).is_some_and(|(t, p)| {
-                in_range(pos, p, range) && self.line_allows(reach.line, pos, t, p)
+                in_range(pos, p, self.reach_to(range, pos, t))
+                    && self.line_allows(reach.line, pos, t, p)
+                    && self.may_fire_at(owner, pos, t)
             });
             self.steer(i, mode, aim, in_reach, reach);
 

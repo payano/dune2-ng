@@ -14,6 +14,7 @@
 
 mod change;
 mod hash;
+mod high_ground;
 mod validate;
 
 #[cfg(test)]
@@ -26,6 +27,7 @@ use crate::base::production::Item;
 use crate::fx::Fx;
 
 pub use change::RulesChangeError;
+pub use high_ground::HighGround;
 pub use validate::RulesError;
 
 /// A player (owner of units and buildings). Player 0 is the local player in single-player.
@@ -245,6 +247,9 @@ pub struct Rules {
     pub threat_margin: Fx,
     /// Ticks a player's harvesters remember where they met an armed enemy.
     pub threat_ticks: u32,
+    /// What high ground gives (see [`vision`](crate::map::vision) and
+    /// [`combat`](crate::units::combat)).
+    pub high_ground: HighGround,
     /// The storms of games that have them on; `None` for rules without storms, which no game
     /// with these rules sees (see [`storm`](crate::storm)).
     pub storm: Option<StormType>,

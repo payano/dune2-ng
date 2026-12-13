@@ -15,7 +15,7 @@ impl Rules {
     /// count (`u64`) and each name; the weapon count (`u64`), then per weapon its name, damage
     /// (`u32`), range, reload (`u32`), projectile speed, the versus count (`u64`) and each
     /// percentage (`u32`); then `chase_range`, `wreck_ticks` and `ruin_ticks` (`u32`), `threat_margin` and
-    /// `threat_ticks` (`u32`); then the storm: `u8` `0` for none, or `1` followed by its
+    /// `threat_ticks` (`u32`); the high ground's `sight` (`i32`) and `range`; then the storm: `u8` `0` for none, or `1` followed by its
     /// radius, speed, damage and interval (`u32`), the versus count (`u64`) and each
     /// percentage (`u32`), the duration and the calm (`u32`). A recipe is `u8` `0`
     /// for none, or `1` followed by `made_at` (`u16`), cost and ticks (`u32`).
@@ -86,6 +86,8 @@ impl Rules {
         hash.u32(self.ruin_ticks);
         hash.fx(self.threat_margin);
         hash.u32(self.threat_ticks);
+        hash.i32(self.high_ground.sight);
+        hash.fx(self.high_ground.range);
         match &self.storm {
             None => hash.u8(0),
             Some(storm) => {
@@ -146,7 +148,7 @@ mod tests {
     fn every_value_changes_the_hash() {
         let base = rules().hash();
         assert_eq!(base, rules().hash());
-        let changes: [fn(&mut Rules); 39] = [
+        let changes: [fn(&mut Rules); 41] = [
             |r| r.units[0].health += 1,
             |r| r.units[0].armour = ArmourKind(1),
             |r| r.units[0].weapon = None,
@@ -187,6 +189,8 @@ mod tests {
             |r| r.ruin_ticks += 1,
             |r| r.threat_margin += Fx::EPSILON,
             |r| r.threat_ticks += 1,
+            |r| r.high_ground.sight += 1,
+            |r| r.high_ground.range += Fx::EPSILON,
             |r| r.weapons.clear(),
         ];
         for change in changes {

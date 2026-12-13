@@ -210,6 +210,16 @@ impl Map {
         self.in_bounds(x, y).then(|| self.slope_unchecked(x, y))
     }
 
+    /// The plateau level tile `(x, y)` stands at: its lowest corner in whole levels
+    /// ([`Map::STEPS_PER_LEVEL`]), rounded down, so a ramp counts as its foot's level until it
+    /// reaches the top. `0` off the map.
+    #[must_use]
+    pub fn level_at(&self, x: i32, y: i32) -> u8 {
+        self.tile_corners(x, y).map_or(0, |c| {
+            c.into_iter().min().unwrap_or(0) / Self::STEPS_PER_LEVEL
+        })
+    }
+
     /// The ground height under `pos`, in steps, interpolated bilinearly from the corners of
     /// the tile it lies on. Positions off the map take the height of the nearest map point.
     ///

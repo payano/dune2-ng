@@ -198,6 +198,7 @@ pub(crate) fn rules() -> Rules {
         ruin_ticks: 200,
         threat_margin: Fx::ONE,
         threat_ticks: 100,
+        high_ground: HighGround::default(),
         storm: None,
     }
 }

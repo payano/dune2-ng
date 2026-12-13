@@ -152,6 +152,10 @@ pub struct WeaponsFile {
     pub threat_margin: Decimal,
     /// Seconds harvesters remember where they met an armed enemy, like `wreck_time`.
     pub threat_time: Decimal,
+    /// Extra sight per plateau level a unit or building stands at, in tiles.
+    pub high_ground_sight: i32,
+    /// Extra weapon range per plateau level a shooter stands above its target, in tiles.
+    pub high_ground_range: Decimal,
     /// Armour type names.
     pub armours: Vec<String>,
     pub weapons: Vec<WeaponDef>,
