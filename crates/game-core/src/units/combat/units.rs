@@ -114,6 +114,7 @@ impl World {
     /// One tick of every armed unit's targeting, chasing and firing, in id order (see the
     /// module docs).
     pub(crate) fn run_combat(&mut self) {
+        self.file_targets();
         for i in 0..self.units.len() {
             let unit = &self.units[i];
             let Some((kind, weapon)) = armament(

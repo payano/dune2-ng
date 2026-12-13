@@ -22,7 +22,7 @@ pub fn muzzle(building: &Building) -> FxVec {
 
 impl World {
     /// One tick of every armed building's targeting and firing, in id order (see the module
-    /// docs).
+    /// docs). Runs right after [`World::run_combat`], whose filed targets it searches.
     pub(crate) fn run_building_combat(&mut self) {
         // Whether each owner's weapons reload this tick, counted once per owner per tick.
         let mut reloads: Vec<(PlayerId, bool)> = Vec::new();

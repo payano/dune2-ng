@@ -32,8 +32,9 @@ use crate::outcome::Standing;
 use crate::rng::Rng;
 use crate::rules::{PlayerId, Rules, UnitKind};
 use crate::storm::Weather;
+use crate::units::combat::TargetGrid;
 use crate::units::combat::{Projectile, Target};
-use crate::units::crowd::Grid;
+use crate::units::crowd::CrowdGrid;
 use crate::units::path::Pathfinder;
 
 pub(crate) use checksum::Fnv1a;
@@ -139,8 +140,10 @@ pub struct World {
     pub(crate) pathfinder: Pathfinder,
     /// Node pops spent on paths during the last step.
     path_nodes: u32,
-    /// Scratch: units bucketed by tile.
-    grid: Grid,
+    /// Scratch: the units by where they stand, rebuilt for each use by the crowd rules.
+    crowd_grid: CrowdGrid,
+    /// Scratch: the units by where they stand when combat begins, for target search.
+    pub(crate) target_grid: TargetGrid,
     /// Shots in flight, sorted by id; ids increase monotonically.
     pub(crate) projectiles: Vec<Projectile>,
     pub(crate) next_projectile_id: u32,
@@ -198,7 +201,8 @@ impl World {
             path_queue: VecDeque::new(),
             path_turn: None,
             path_nodes: 0,
-            grid: Grid::default(),
+            crowd_grid: CrowdGrid::default(),
+            target_grid: TargetGrid::default(),
             projectiles: Vec::new(),
             next_projectile_id: 0,
             wrecks: Vec::new(),

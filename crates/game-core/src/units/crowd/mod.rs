@@ -45,6 +45,7 @@ use alloc::vec::Vec;
 use crate::fx::{Fx, FxVec};
 use crate::map::Map;
 use crate::map::grid;
+use crate::units::unit_grid::UnitGrid;
 use crate::world::{Unit, blocked_stop};
 
 /// The distance between unit centres below which units push each other apart, in tiles.
@@ -78,69 +79,13 @@ pub(crate) fn arrival_radius(n: usize) -> Fx {
     UNIT_SPACING * root
 }
 
-/// Units bucketed by tile, each bucket in id order. Scratch space, rebuilt from the units
-/// whenever it is used, so it is not simulation state.
-#[derive(Clone, Default)]
-pub(crate) struct Grid {
-    width: i32,
-    height: i32,
-    /// Bucket `c` is `items[start[c]..start[c + 1]]`.
-    start: Vec<u32>,
-    items: Vec<u32>,
-    cursor: Vec<u32>,
-}
+/// The units as crowd rules look them up, a bucket per tile: they look no farther than
+/// [`NEAR`].
+pub(crate) type CrowdGrid = UnitGrid<1>;
 
-impl core::fmt::Debug for Grid {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("Grid").finish_non_exhaustive()
-    }
-}
-
-impl Grid {
-    pub(crate) fn build(&mut self, map: &Map, units: &[Unit]) {
-        self.width = map.width();
-        self.height = map.height();
-        let cells = map.terrain_layer().len();
-        self.start.clear();
-        self.start.resize(cells + 1, 0);
-        for unit in units {
-            let cell = self.cell(unit.pos);
-            self.start[cell + 1] += 1;
-        }
-        for c in 0..cells {
-            self.start[c + 1] += self.start[c];
-        }
-        self.cursor.clear();
-        self.cursor.extend_from_slice(&self.start[..cells]);
-        self.items.clear();
-        self.items.resize(units.len(), 0);
-        // Unit indices are kept as u32 (half the memory); a world never holds 2^32 units.
-        for (i, unit) in (0_u32..).zip(units) {
-            let cell = self.cell(unit.pos);
-            self.items[self.cursor[cell] as usize] = i;
-            self.cursor[cell] += 1;
-        }
-    }
-
-    /// Indices of the units on the 3×3 tiles around `pos`: every unit within one tile of it.
-    pub(crate) fn near(&self, pos: FxVec) -> impl Iterator<Item = usize> + '_ {
-        let (tx, ty) = pos.tile();
-        (ty - 1..=ty + 1)
-            .flat_map(move |y| (tx - 1..=tx + 1).map(move |x| (x, y)))
-            .filter(|&(x, y)| x >= 0 && y >= 0 && x < self.width && y < self.height)
-            .flat_map(|(x, y)| {
-                let c = (y * self.width + x).unsigned_abs() as usize;
-                self.items[self.start[c] as usize..self.start[c + 1] as usize].iter()
-            })
-            .map(|&i| i as usize)
-    }
-
-    fn cell(&self, pos: FxVec) -> usize {
-        let (x, y) = pos.tile();
-        debug_assert!(x >= 0 && y >= 0 && x < self.width && y < self.height);
-        (y * self.width + x).unsigned_abs() as usize
-    }
-}
+/// How far around a unit the crowd rules look for others, in tiles: none of their distances
+/// is longer.
+const NEAR: Fx = Fx::ONE;
 
 /// Raw components of `v`, widened.
 fn raw(v: FxVec) -> (i64, i64) {
@@ -169,7 +114,7 @@ fn heading(unit: &Unit) -> Option<(i64, i64)> {
 
 /// For each unit, the direction to side-step in this tick (heading plus its right-hand
 /// perpendicular, so about √2 long), or `None` (see the module docs).
-pub(crate) fn avoidance(units: &[Unit], grid: &Grid) -> Vec<Option<FxVec>> {
+pub(crate) fn avoidance(units: &[Unit], grid: &CrowdGrid) -> Vec<Option<FxVec>> {
     let headings: Vec<_> = units.iter().map(heading).collect();
     let spacing = i64::from(UNIT_SPACING.raw());
     let mut result = vec![None; units.len()];
@@ -177,7 +122,7 @@ pub(crate) fn avoidance(units: &[Unit], grid: &Grid) -> Vec<Option<FxVec>> {
         let Some((hx, hy)) = headings[i] else {
             continue;
         };
-        let oncoming = grid.near(unit.pos).any(|j| {
+        let oncoming = grid.near(unit.pos, NEAR).any(|j| {
             let Some((ox, oy)) = headings[j] else {
                 return false;
             };
@@ -220,7 +165,7 @@ fn last_leg(unit: &Unit) -> Option<(FxVec, i64)> {
 
 /// Stops moving units that touch an idle unit nearer to their destination (see the module
 /// docs). `grid` must hold the current positions.
-pub(crate) fn arrive_on_contact(units: &mut [Unit], grid: &Grid) {
+pub(crate) fn arrive_on_contact(units: &mut [Unit], grid: &CrowdGrid) {
     let spacing_sq = i64::from(UNIT_SPACING.raw()).pow(2);
     let arrived: Vec<usize> = (0..units.len())
         .filter(|&i| {
@@ -230,7 +175,7 @@ pub(crate) fn arrive_on_contact(units: &mut [Unit], grid: &Grid) {
             };
             let own = dist_sq(unit.pos, dest);
             own <= radius_sq
-                && grid.near(unit.pos).any(|j| {
+                && grid.near(unit.pos, NEAR).any(|j| {
                     let other = &units[j];
                     j != i
                         && other.target.is_none()
@@ -263,12 +208,12 @@ fn split_direction(a: u32, b: u32) -> (i64, i64) {
 
 /// Pushes overlapping units apart (see the module docs). `grid` must hold the current
 /// positions.
-pub(crate) fn separate(map: &Map, units: &mut [Unit], grid: &Grid) {
+pub(crate) fn separate(map: &Map, units: &mut [Unit], grid: &CrowdGrid) {
     let spacing = i64::from(UNIT_SPACING.raw());
     let reach = spacing - i64::from(SLOP.raw());
     let mut pushes = vec![(0i64, 0i64); units.len()];
     for i in 0..units.len() {
-        for j in grid.near(units[i].pos).filter(|&j| j > i) {
+        for j in grid.near(units[i].pos, NEAR).filter(|&j| j > i) {
             let (a, b) = (&units[i], &units[j]);
             let (dx, dy) = raw(a.pos - b.pos);
             let d_sq = dx * dx + dy * dy;

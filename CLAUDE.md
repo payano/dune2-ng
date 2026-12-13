@@ -80,6 +80,8 @@ docs/
 - Rendering cost: `cargo run --release -p game-client -- --bench` (about a minute, prints a table; a window opens
   on the desktop). Claude's shell reaches the laptop's Iris Xe, so Claude runs it. `--size 3440x1440` draws
   offscreen at a screen size the machine does not have
+- Simulation cost: `cargo run --release -p game-setup --example tick_time` (seconds; big armies and a whole AI
+  game). Equal checksums before and after a change show it only changed the speed
 - AI strength: `cargo run --release -p game-setup --example ai_match -- [--seeds <N>] [<ai.ron>...]` plays the
   shipped AI (or the files named) against `examples/plain_ai.ron`, sides swapped; 40 seeds take about a minute
   and give ±5 points
