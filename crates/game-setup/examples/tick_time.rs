@@ -121,9 +121,11 @@ fn run_armies(name: &str, size: i32, fight: bool, rules: &Rules) -> Result<(), S
     Ok(())
 }
 
-/// Plays the shipped computer player against itself; its thinking is not timed.
+/// Plays the shipped computer player (hard) against itself; its thinking is not timed.
 fn run_game(rules: &Rules) -> Result<(), String> {
-    let config = game_data::load_shipped_ai(rules).map_err(|e| e.to_string())?;
+    let config = game_data::load_shipped_ai(rules)
+        .map_err(|e| e.to_string())?
+        .hard;
     let mut world = game_setup::start(GAME_SEED, rules).world;
     let mut ais: Vec<Ai> = (0..game_setup::PLAYERS)
         .map(|p| Ai::new(PlayerId(p), config.clone()))

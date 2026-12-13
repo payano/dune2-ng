@@ -20,7 +20,7 @@ mod soak;
 use game_core::ai::{Ai, AiConfig};
 use game_core::{PlayerId, Rules};
 use game_data::{
-    AiFile, BuildingsFile, Decimal, UnitsFile, WeaponsFile, parse_ai, parse_buildings, parse_units,
+    AiDef, BuildingsFile, Decimal, UnitsFile, WeaponsFile, parse_ai, parse_buildings, parse_units,
     parse_weapons,
 };
 use soak::{Game, run_all, summary};
@@ -167,7 +167,8 @@ struct Data {
     units: UnitsFile,
     buildings: BuildingsFile,
     weapons: WeaponsFile,
-    ai: AiFile,
+    /// The shipped AI at its best (hard).
+    ai: AiDef,
 }
 
 impl Data {
@@ -181,7 +182,9 @@ impl Data {
             buildings: parse_buildings(&read(game_data::BUILDINGS_FILE)?)
                 .map_err(|e| e.to_string())?,
             weapons: parse_weapons(&read(game_data::WEAPONS_FILE)?).map_err(|e| e.to_string())?,
-            ai: parse_ai(&read(game_data::AI_FILE)?).map_err(|e| e.to_string())?,
+            ai: parse_ai(&read(game_data::AI_FILE)?)
+                .map_err(|e| e.to_string())?
+                .hard,
         })
     }
 
@@ -229,14 +232,14 @@ impl Data {
         }
         let rules = game_data::to_rules(&data.units, &data.buildings, &data.weapons)
             .map_err(|e| e.to_string())?;
-        let plain = game_data::to_ai(&data.ai, &rules).map_err(|e| e.to_string())?;
+        let plain = game_data::to_ai_config(&data.ai, &rules).map_err(|e| e.to_string())?;
         let mut ai = data.ai.clone();
         for b in ai.build_order.iter_mut().chain(&mut ai.expand_order) {
             if COPIED_BUILDINGS.contains(&b.as_str()) {
                 *b = up(b);
             }
         }
-        let upgraded = game_data::to_ai(&ai, &rules).map_err(|e| e.to_string())?;
+        let upgraded = game_data::to_ai_config(&ai, &rules).map_err(|e| e.to_string())?;
         Ok((rules, plain, upgraded))
     }
 

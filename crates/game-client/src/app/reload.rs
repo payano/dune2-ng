@@ -7,8 +7,8 @@
 //! stepping, like for any other input. The new rules must keep the running game's types
 //! ([`Rules::check_change`]); a file that does not load or is refused leaves the game as it is
 //! and shows why. `ai.ron` goes straight to the computer players ([`Ai::set_config`]), which
-//! the client runs. In multiplayer both would have to reach every peer; for now it is a
-//! single-player tool.
+//! the client runs; they keep the difficulty the game was started with. In multiplayer both
+//! would have to reach every peer; for now it is a single-player tool.
 //!
 //! `models.ron` is not reloaded: the model library is built once at startup.
 //!
@@ -20,7 +20,8 @@ use std::time::SystemTime;
 
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
-use game_core::{AiConfig, Command, Rules, RulesChangeError, World};
+use game_core::{Command, Rules, RulesChangeError, World};
+use game_data::AiLevels;
 
 use crate::app::ai::AiPlayers;
 use crate::sim::{PendingCommands, Sim};
@@ -99,8 +100,8 @@ fn stamps(dir: &Path) -> [Option<SystemTime>; FILES.len()] {
 pub struct Reload {
     /// New rules for the world; `None` if they equal the rules in force.
     pub rules: Option<Rules>,
-    /// The AI config, for the new rules.
-    pub ai: AiConfig,
+    /// How the AI plays at each level, for the new rules.
+    pub ai: AiLevels,
 }
 
 /// Why the data files cannot be put into play.
@@ -188,8 +189,8 @@ fn watch(
     };
 }
 
-/// Puts `reload` into play: the rules as the next tick's first command, the AI config into
-/// every computer player. Returns the notice.
+/// Puts `reload` into play: the rules as the next tick's first command, the AI's settings
+/// into every computer player. Returns the notice.
 fn apply(
     reload: Reload,
     ais: Option<ResMut<AiPlayers>>,
@@ -202,11 +203,8 @@ fn apply(
         what.push("rules");
     }
     if let Some(mut ais) = ais
-        && ais.0.iter().any(|ai| *ai.config() != reload.ai)
+        && ais.set_levels(&reload.ai)
     {
-        for ai in &mut ais.0 {
-            ai.set_config(reload.ai.clone());
-        }
         what.push("AI");
     }
     let files = changed.join(", ");
@@ -245,6 +243,7 @@ fn show_notice(
 mod tests {
     use super::*;
     use game_core::Map;
+    use game_data::Difficulty;
 
     /// A copy of the shipped data files in a fresh directory.
     fn data_copy(name: &str) -> PathBuf {
@@ -351,14 +350,14 @@ mod tests {
         let path = dir.join(game_data::AI_FILE);
         let text = std::fs::read_to_string(&path).expect("readable");
         let mut file = game_data::parse_ai(&text).expect("shipped ai parses");
-        file.think_interval = "0.35".parse().expect("a decimal");
+        file.medium.think_interval = "0.35".parse().expect("a decimal");
         let patched = game_data::ron_edit::patch(&text, &file).expect("patches");
         std::fs::write(&path, patched).expect("writable");
         let reload = load(&dir, &world).expect("loads");
-        assert_eq!(reload.ai.think_interval, 7);
+        assert_eq!(reload.ai.medium.think_interval, 7);
 
         let mut app = App::new();
-        app.insert_resource(AiPlayers::for_opponents(&shipped))
+        app.insert_resource(AiPlayers::for_opponents(&shipped, Difficulty::Medium))
             .init_resource::<PendingCommands>();
         let text = app
             .world_mut()
@@ -378,7 +377,7 @@ mod tests {
             .expect("runs");
         assert_eq!(text, "ai.ron: reloaded, AI updated");
         let ais = app.world().resource::<AiPlayers>();
-        assert!(ais.0.iter().all(|ai| ai.config().think_interval == 7));
+        assert!(ais.ais.iter().all(|ai| ai.config().think_interval == 7));
         assert!(app.world().resource::<PendingCommands>().0.is_empty());
         std::fs::remove_dir_all(dir).ok();
     }

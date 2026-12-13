@@ -69,6 +69,7 @@ docs/
 - Run: `cargo run --release -p game-client` (fullscreen; `-- --windowed` for a window)
 - Maps: `-- --map assets/maps/<file>.ron` plays a map file; `-- --seed <N> --save-map <file>` writes the map a
   seed generates (format: `crates/game-data/src/map_file.rs`)
+- Computer player's strength: `-- --difficulty easy|medium|hard` (medium if left out; values in `assets/data/ai.ron`)
 - Map editor: `cargo run --release -p game-editor -- [assets/maps/<file>.ron]` (or `--seed <N>` for a
   generated map); add `--screenshot <path>` for a picture of it. Its "Play this map" starts the `game-client`
   program beside it, so build both (`cargo build --release`). `--designer` opens the unit designer (units,
@@ -82,9 +83,9 @@ docs/
   offscreen at a screen size the machine does not have
 - Simulation cost: `cargo run --release -p game-setup --example tick_time` (seconds; big armies and a whole AI
   game). Equal checksums before and after a change show it only changed the speed
-- AI strength: `cargo run --release -p game-setup --example ai_match -- [--seeds <N>] [<ai.ron>...]` plays the
-  shipped AI (or the files named) against `examples/plain_ai.ron`, sides swapped; 40 seeds take about a minute
-  and give ±5 points
+- AI strength: `cargo run --release -p game-setup --example ai_match -- [--seeds <N>] [--against <AI>] [<AI>...]`
+  plays the hard level (or the AIs named: `easy`, `medium`, `hard`, or a file with one level's settings) against
+  `examples/plain_ai.ron` (or `--against`), sides swapped; 40 seeds take about a minute and give ±5 points
 - Lint: `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all` and
   `cargo doc --workspace --no-deps` (no warnings)
 - Screenshot for verification: `cargo run --release -p game-client -- --screenshot <path> [--zoom <dist>] [--center <x,y>]`,

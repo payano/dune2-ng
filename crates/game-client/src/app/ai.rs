@@ -2,25 +2,48 @@
 //! its commands join the tick's, after the local player's (see `game_core::ai`).
 
 use bevy::prelude::*;
-use game_core::{Ai, AiConfig, PlayerId};
+use game_core::{Ai, PlayerId};
+use game_data::{AiLevels, Difficulty};
 
 use game_setup::PLAYERS;
 
 use crate::sim::{LOCAL_PLAYER, PendingCommands, Sim, step_world};
 
-/// The computer players, in player order.
-#[derive(Resource, Default)]
-pub struct AiPlayers(pub Vec<Ai>);
+/// The computer players and how strong they are.
+#[derive(Resource)]
+pub struct AiPlayers {
+    /// In player order.
+    pub ais: Vec<Ai>,
+    /// The level all of them play at, for the whole run of the program.
+    difficulty: Difficulty,
+}
 
 impl AiPlayers {
-    /// An AI with `config` for every player of the starting setup but the local one.
-    pub fn for_opponents(config: &AiConfig) -> AiPlayers {
-        AiPlayers(opponents().map(|p| Ai::new(p, config.clone())).collect())
+    /// An AI playing at `difficulty` for every player of the starting setup but the local one.
+    pub fn for_opponents(levels: &AiLevels, difficulty: Difficulty) -> AiPlayers {
+        let config = levels.get(difficulty);
+        AiPlayers {
+            ais: opponents().map(|p| Ai::new(p, config.clone())).collect(),
+            difficulty,
+        }
     }
 
-    /// Fresh AIs for the same players (a new world: R).
+    /// Puts changed settings into play, each AI keeping its level and what it is doing; gives
+    /// whether any AI plays differently for it.
+    pub fn set_levels(&mut self, levels: &AiLevels) -> bool {
+        let config = levels.get(self.difficulty);
+        let changed = self.ais.iter().any(|ai| ai.config() != config);
+        if changed {
+            for ai in &mut self.ais {
+                ai.set_config(config.clone());
+            }
+        }
+        changed
+    }
+
+    /// Fresh AIs for the same players at the same level (a new world: R).
     pub fn restart(&mut self) {
-        for ai in &mut self.0 {
+        for ai in &mut self.ais {
             *ai = Ai::new(ai.player(), ai.config().clone());
         }
     }
@@ -47,7 +70,7 @@ impl Plugin for AiPlugin {
 
 fn think(sim: Res<Sim>, mut ais: ResMut<AiPlayers>, mut pending: ResMut<PendingCommands>) {
     let world = sim.world();
-    for ai in &mut ais.0 {
+    for ai in &mut ais.ais {
         pending.0.extend(ai.think(world));
     }
 }
@@ -55,12 +78,45 @@ fn think(sim: Res<Sim>, mut ais: ResMut<AiPlayers>, mut pending: ResMut<PendingC
 #[cfg(test)]
 mod tests {
     use super::*;
-    use game_core::{Command, Outcome, World};
+    use game_core::{AiConfig, Command, Outcome, World};
 
-    fn shipped() -> (game_core::Rules, AiConfig) {
+    fn shipped_levels() -> (game_core::Rules, AiLevels) {
         let rules = game_data::load_shipped_rules().expect("shipped data");
-        let ai = game_data::load_shipped_ai(&rules).expect("shipped ai");
-        (rules, ai)
+        let levels = game_data::load_shipped_ai(&rules).expect("shipped ai");
+        (rules, levels)
+    }
+
+    /// The shipped AI at its best (hard): the most behaviours to test.
+    fn shipped() -> (game_core::Rules, AiConfig) {
+        let (rules, levels) = shipped_levels();
+        (rules, levels.hard)
+    }
+
+    #[test]
+    fn a_restart_keeps_the_difficulty() {
+        let (_, levels) = shipped_levels();
+        for difficulty in Difficulty::ALL {
+            let mut players = AiPlayers::for_opponents(&levels, difficulty);
+            players.restart();
+            assert!(
+                !players.set_levels(&levels),
+                "{difficulty}: nothing changed"
+            );
+            let config = levels.get(difficulty);
+            assert!(players.ais.iter().all(|ai| ai.config() == config));
+        }
+    }
+
+    #[test]
+    fn changed_settings_reach_only_players_of_their_level() {
+        let (_, levels) = shipped_levels();
+        let mut changed = levels.clone();
+        changed.easy.first_wave += 1;
+        let mut hard = AiPlayers::for_opponents(&levels, Difficulty::Hard);
+        assert!(!hard.set_levels(&changed));
+        let mut easy = AiPlayers::for_opponents(&levels, Difficulty::Easy);
+        assert!(easy.set_levels(&changed));
+        assert!(easy.ais.iter().all(|ai| *ai.config() == changed.easy));
     }
 
     /// Runs `world` with `ais` (and `extra` commands per tick for the others) for up to
@@ -106,12 +162,12 @@ mod tests {
 
     #[test]
     fn the_plugin_feeds_the_ais_commands_into_the_tick() {
-        let (rules, config) = shipped();
+        let (rules, levels) = shipped_levels();
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, crate::sim::SimPlugin, AiPlugin))
             .insert_resource(Sim::new(game_setup::start(0, &rules).world, 0))
-            .insert_resource(AiPlayers::for_opponents(&config));
-        assert_eq!(app.world().resource::<AiPlayers>().0.len(), 1);
+            .insert_resource(AiPlayers::for_opponents(&levels, Difficulty::Hard));
+        assert_eq!(app.world().resource::<AiPlayers>().ais.len(), 1);
         // Player 1 thinks on ticks 9, 19, …: its first decision queues a building.
         for _ in 0..10 {
             app.world_mut().run_schedule(FixedUpdate);

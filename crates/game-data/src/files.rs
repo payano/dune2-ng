@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::{DataError, Decimal};
+use crate::{ByDifficulty, DataError, Decimal};
 
 /// File name of the unit types in the data directory.
 pub const UNITS_FILE: &str = "units.ron";
@@ -17,10 +17,13 @@ pub const WEAPONS_FILE: &str = "weapons.ron";
 /// File name of the computer players' settings in the data directory.
 pub const AI_FILE: &str = "ai.ron";
 
-/// `ai.ron` (see [`AiConfig`](game_core::AiConfig)).
+/// `ai.ron`: how computer players of each [`Difficulty`](crate::Difficulty) play.
+pub type AiFile = ByDifficulty<AiDef>;
+
+/// How one computer player plays (see [`AiConfig`](game_core::AiConfig)).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct AiFile {
+pub struct AiDef {
     /// Seconds between decisions at 1× game speed; rounded down to whole ticks, at least one.
     pub think_interval: Decimal,
     /// Building type names, in the order they are built.
@@ -311,6 +314,15 @@ pub fn parse_ai(text: &str) -> Result<AiFile, DataError> {
     parse(AI_FILE, text)
 }
 
+/// Parses the text of `file`, which holds the settings of one computer player ([`AiDef`])
+/// rather than of every level: a candidate to measure against the shipped ones.
+///
+/// # Errors
+/// The RON error with its position.
+pub fn parse_ai_def(file: &str, text: &str) -> Result<AiDef, DataError> {
+    parse(file, text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -333,10 +345,10 @@ mod tests {
                 .is_empty()
         );
         assert!(
-            !parse_ai(&read_shipped(AI_FILE))
+            parse_ai(&read_shipped(AI_FILE))
                 .expect("ai")
-                .build_order
-                .is_empty()
+                .iter()
+                .all(|ai| !ai.build_order.is_empty())
         );
     }
 
