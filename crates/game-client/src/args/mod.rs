@@ -14,12 +14,13 @@ use std::path::PathBuf;
 
 use crate::camera::{DEFAULT_DISTANCE, MAX_DISTANCE, MIN_DISTANCE};
 use crate::terrain::LEVELS;
+use game_data::Difficulty;
 use staging::STAGING_FLAGS;
 pub use staging::{GhostSpec, Staging};
+use values::{parse_difficulty, parse_render_scale, parse_size, parse_terrain_level, parse_yaw};
 pub use values::{
     parse_frames, parse_pick, parse_seed, parse_tile, parse_zoom, path, set_once, tile, value,
 };
-use values::{parse_render_scale, parse_size, parse_terrain_level, parse_yaw};
 
 /// Frames rendered before a screenshot is captured, unless `--frames` says otherwise.
 /// More than one so shadows and other effects that build up over frames have settled.
@@ -116,6 +117,8 @@ pub struct Game {
     pub no_fog: bool,
     /// Play mode: no computer opponent (player 1 stays idle).
     pub no_ai: bool,
+    /// How strong the computer players are; `None` for the default level.
+    pub difficulty: Option<Difficulty>,
     /// A game without storms ([`World::set_storms`](game_core::World::set_storms)).
     pub no_storms: bool,
 }
@@ -148,6 +151,7 @@ pub enum ArgError {
     InvalidTicks(String),
     InvalidAi(String),
     InvalidProduce(String),
+    InvalidDifficulty(String),
     InvalidSeed(String),
 }
 
@@ -248,6 +252,11 @@ impl fmt::Display for ArgError {
                 f,
                 "--produce must be type names separated by commas like power_plant,tank, got '{value}'"
             ),
+            Self::InvalidDifficulty(value) => write!(
+                f,
+                "--difficulty must be {}, got '{value}'",
+                Difficulty::ALL.map(Difficulty::name).join(" or ")
+            ),
             Self::InvalidSeed(value) => write!(
                 f,
                 "--seed must be a whole number from 0 to 2^64 - 1, in decimal or in hex like \
@@ -260,7 +269,7 @@ impl fmt::Display for ArgError {
 impl std::error::Error for ArgError {}
 
 /// The game's options that take no value or one value, as matched in [`parse`].
-const FLAGS: [&str; 31] = [
+const FLAGS: [&str; 32] = [
     "-h",
     "--help",
     "--windowed",
@@ -269,6 +278,7 @@ const FLAGS: [&str; 31] = [
     "--no-fog",
     "--debug-panel",
     "--no-ai",
+    "--difficulty",
     "--no-storms",
     "--screenshot",
     "--frames",
@@ -329,6 +339,9 @@ Options:
   --no-fog              Start with the fog of war off: the whole map shows (F2 switches it)
   --debug-panel         Start with the debug panel open (F1 switches it)
   --no-ai               No computer opponent: the other player's base stands idle
+  --difficulty <LEVEL>  How strong computer players are: easy, medium (the default) or hard.
+                        They differ in how well they play; none gets extra credits or sees
+                        through the fog
   --no-storms           A game without storms (they otherwise cross the map now and then,
                         hurting everything under them)
   --map <PATH>          Play the map file PATH (see assets/maps) instead of a generated map
@@ -453,6 +466,10 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
             "--no-fog" => game.no_fog = true,
             "--debug-panel" => view.debug_panel = true,
             "--no-ai" => game.no_ai = true,
+            "--difficulty" => {
+                let difficulty = parse_difficulty(value(&mut args, flag)?)?;
+                set_once(&mut game.difficulty, difficulty, flag)?;
+            }
             "--no-storms" => game.no_storms = true,
             "--screenshot" => set_once(&mut screenshot, path(&mut args, flag)?, flag)?,
             "--frames" => set_once(&mut frames, parse_frames(value(&mut args, flag)?)?, flag)?,
@@ -583,6 +600,24 @@ mod tests {
     #[test]
     fn no_args_plays_fullscreen() {
         assert_eq!(run_game(&[]), (play(true), Game::default()));
+    }
+
+    #[test]
+    fn difficulty_is_one_of_the_levels() {
+        assert_eq!(game(&[]).difficulty, None);
+        for level in Difficulty::ALL {
+            let game = game(&["--difficulty", level.name()]);
+            assert_eq!(game.difficulty, Some(level));
+        }
+        let error = parse_strs(&["--difficulty", "brutal"]).expect_err("no such level");
+        assert_eq!(error, ArgError::InvalidDifficulty("brutal".into()));
+        for level in Difficulty::ALL {
+            assert!(error.to_string().contains(level.name()), "{error}");
+        }
+        assert_eq!(
+            parse_strs(&["--difficulty", "easy", "--difficulty", "hard"]),
+            Err(ArgError::Repeated("--difficulty"))
+        );
     }
 
     #[test]

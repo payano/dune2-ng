@@ -280,7 +280,7 @@ mod tests {
     fn stage_on(staging: &Staging, world: &mut World) -> Result<App, StagingError> {
         let mut app = App::new();
         let ai = game_data::load_shipped_ai(world.rules()).expect("shipped data");
-        stage(&mut app, staging, world, &ai).map(|()| app)
+        stage(&mut app, staging, world, &ai.hard).map(|()| app)
     }
 
     /// An open tile near the local player's yard.

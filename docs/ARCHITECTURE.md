@@ -170,9 +170,10 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   `UnitView` when the event arrives; `models::spawn_ruin` is a building's slab and stump), smouldering for
   its first seconds and sinking into the ground in its last. `StartEvents` carries the events of
   `--ticks` into screenshot mode.
-- `app/ai.rs`: `AiPlugin` (M3-05): `AiPlayers` (one `game_core::Ai` per player but the local one, from `ai.ron`; play
-  mode only, not with `--no-ai`) think in `FixedUpdate` before `step_world` and append to `PendingCommands`;
-  R gives fresh AIs. Tests play whole games headless: the AI destroys a passive player's base on several seeds.
+- `app/ai.rs`: `AiPlugin` (M3-05): `AiPlayers` (one `game_core::Ai` per player but the local one, from `ai.ron` at
+  the level `--difficulty` names; play mode only, not with `--no-ai`) think in `FixedUpdate` before `step_world`
+  and append to `PendingCommands`; R gives fresh AIs of the same level. Tests play whole games headless: the AI
+  destroys a passive player's base on several seeds.
 - `fog/`: `FogPlugin` (M3-04): the local player's fog of war. A two-channel texture (`FOG_TEXTURE`, one texel
   per tile: visible, explored), eased toward the sim's `Vision` each frame and uploaded when it changes; the
   terrain shader and `FoggedMaterial` (`StandardMaterial` extended with the same fog code, `fogged.wesl`; used by
@@ -302,8 +303,8 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   `weapons.ron` and `ai.ron`. Polls the files' modification times twice a second (no file-watcher crate); on a
   change loads the rules again and, if they differ and pass `Rules::check_change`, sends them as
   `Command::SetRules` (first command of the next tick); `ai.ron` goes to every `AiPlayers` AI
-  (`Ai::set_config`). A small egui notice under the top bar says what was reloaded, or why a file was not
-  (parse error, or a change a running game cannot take). `models.ron` is not reloaded. Single-player only for
+  (`AiPlayers::set_levels`, each at the level it plays). A small egui notice under the top bar says what was
+  reloaded, or why a file was not (parse error, or a change a running game cannot take). `models.ron` is not reloaded. Single-player only for
   now: in multiplayer the AI config would have to reach every peer too.
 - `app/debug/bench.rs`: `--bench` runs the game in a window with vsync off (with `--size WxH`, drawn instead into an offscreen image of that size, the `OffscreenTarget` screenshots use, to measure a screen the machine lacks), steps through the same settings on its own, records frame times and per-pass GPU times (Bevy's `RenderDiagnosticsPlugin`, timestamp
   queries), prints one table and exits.
@@ -342,8 +343,9 @@ without a yard site) and the program logs them.
   so a change can show it keeps every start as it was).
   `--example tick_time` times simulation ticks with armies of 50 to 500 units a side and in a game between
   computer players, and prints each run's final checksum, so a change can show it only changed the speed.
-  `--example ai_match` plays one `ai.ron` against another on many starts with the sides swapped (by default the
-  shipped one against `examples/plain_ai.ron`, the AI's plain behaviour before #86): run it after changing the AI.
+  `--example ai_match` plays one AI against another on many starts with the sides swapped: a level of `ai.ron` or
+  a file with one level's settings (by default hard against `examples/plain_ai.ron`, the AI's plain behaviour
+  before #86): run it after changing the AI.
   `--example research_soak` plays AI against AI on many starts with one side upgraded (emulated in data: copies
   of the factory and turret make upgraded copies of the units) and prints how often it wins; how the first
   research shortlist was chosen (#28, PLAN.md's Research section).
@@ -700,7 +702,8 @@ Today (`game-core`):
   if they are strong enough (`strength`: price less lost health). One fast unit scouts early (`scout`), nearest
   unexplored rock first. Waves (`wave`) leave once enough units are gathered, go for the target worth most for
   the drive and the known turrets (`targets`), hold those far ahead until the rear catches up, and drive home from
-  a fight they are clearly losing. Every number is in `ai.ron`, where 0 turns most behaviours off. Driving distances
+  a fight they are clearly losing. Every number is in `ai.ron`, once per difficulty
+  (`game_data::Difficulty`: easy, medium, hard), where 0 turns most behaviours off. Driving distances
   come from `units/path/flood.rs` (`Distances`: Dijkstra over the tiles, shared with the harvesters' search for ore).
 - `units/crowd/`: separation (units are discs 0.7 tiles wide, pushed apart along the line between them, capped
   per tick, never into impassable tiles or out of sight of their next waypoint), keep-right side steps for
@@ -751,7 +754,8 @@ Later:
 ## Data files (`game-data`)
 `lib.rs` re-exports the crate's API from its modules: `files.rs` (the serde types of the four data files and
 `parse_*`), `rules/` (`to_rules`: `tables.rs` converts the unit, building and weapon tables, looking names up
-through `Names`; `mod.rs` the rest and loading), `ai.rs` (`to_ai`, `load_ai`), `ticks.rs` (seconds to ticks),
+through `Names`; `mod.rs` the rest and loading), `ai.rs` (`to_ai`, `load_ai`),
+`difficulty.rs` (`Difficulty`, and `ByDifficulty`: a value per level, as `ai.ron` holds), `ticks.rs` (seconds to ticks),
 `decimal.rs`, `error.rs` (`DataError`, which keeps its cause), `data_dir.rs` (`find_data_dir`), and the two
 folders below.
 

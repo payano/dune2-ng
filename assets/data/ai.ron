@@ -1,8 +1,14 @@
-// How computer players play. Loaded by the `game-data` crate together with the other data
-// files (building names are looked up in buildings.ron). See game-core's `ai` module for
-// what the AI does with these.
+// How computer players play. One set of values per difficulty (`--difficulty`), loaded by the
+// `game-data` crate together with the other data files (building names are looked up in
+// buildings.ron). See game-core's `ai` module for what the AI does with these.
 //
-//   think_interval:  seconds between decisions at 1x game speed (at least one tick).
+// The levels differ only in how well the AI plays: none gets free credits or sees through the
+// fog. Check a change with `ai_match` (CLAUDE.md, Commands): hard should clearly beat medium,
+// and medium easy.
+//
+//   think_interval:  seconds between decisions at 1x game speed (at least one tick). What sets
+//                    the levels apart most: a factory is only given its next unit at a
+//                    decision, so near the time a unit takes to make (6 to 16 s) it stands idle.
 //   build_order:     buildings to have, in the order they are built, by name; a name listed
 //                    twice is built twice. Lost buildings are rebuilt. A power plant comes
 //                    first whenever the next building would leave the player short of power.
@@ -38,33 +44,102 @@
 //   high_ground_search: they gather on the highest ground this close to that point (tiles);
 //                    0: at the point.
 (
-    think_interval: "0.5",
-    build_order: ["power_plant", "factory", "refinery", "gun_turret", "refinery", "power_plant", "gun_turret"],
-    expand_order: ["factory", "refinery", "gun_turret"],
-    expand_credits: 2000,
-    harvesters_per_refinery: 2,
-    first_wave: 10,
-    wave_growth: 2,
-    max_wave: 20,
-    muster_radius: 8,
-    wave_spread: 6,
-    retreat_percent: 100,
-    fight_radius: 10,
-    targets: (
-        harvester: 700,
-        refinery: 1000,
-        factory: 900,
-        builder: 800,
-        turret: 300,
-        other: 300,
-        per_tile: 20,
-        defence_percent: 50,
+    // Very slow to react, so its factory often stands idle; a small base with a late factory, and
+    // small waves that fight to the end.
+    easy: (
+        think_interval: "20",
+        build_order: ["power_plant", "refinery", "gun_turret", "factory"],
+        expand_order: [],
+        expand_credits: 0,
+        harvesters_per_refinery: 2,
+        first_wave: 4,
+        wave_growth: 1,
+        max_wave: 6,
+        muster_radius: 8,
+        wave_spread: 0,
+        retreat_percent: 0,
+        fight_radius: 10,
+        targets: (
+            harvester: 700,
+            refinery: 1000,
+            factory: 900,
+            builder: 800,
+            turret: 300,
+            other: 300,
+            per_tile: 20,
+            defence_percent: 50,
+        ),
+        defence_radius: 12,
+        harvester_defence_radius: 0,
+        engage_percent: 120,
+        scouts: 0,
+        scout_guard: 0,
+        rally_distance: 6,
+        high_ground_search: 0,
     ),
-    defence_radius: 12,
-    harvester_defence_radius: 8,
-    engage_percent: 120,
-    scouts: 1,
-    scout_guard: 4,
-    rally_distance: 6,
-    high_ground_search: 6,
+    // Slow to react; the full build order but no expansion; middling waves that neither wait for
+    // their rear nor retreat.
+    medium: (
+        think_interval: "5",
+        build_order: ["power_plant", "factory", "refinery", "gun_turret", "refinery", "power_plant", "gun_turret"],
+        expand_order: [],
+        expand_credits: 0,
+        harvesters_per_refinery: 2,
+        first_wave: 6,
+        wave_growth: 1,
+        max_wave: 10,
+        muster_radius: 8,
+        wave_spread: 0,
+        retreat_percent: 0,
+        fight_radius: 10,
+        targets: (
+            harvester: 700,
+            refinery: 1000,
+            factory: 900,
+            builder: 800,
+            turret: 300,
+            other: 300,
+            per_tile: 20,
+            defence_percent: 50,
+        ),
+        defence_radius: 12,
+        harvester_defence_radius: 0,
+        engage_percent: 120,
+        scouts: 1,
+        scout_guard: 4,
+        rally_distance: 6,
+        high_ground_search: 6,
+    ),
+    // As well as the AI can.
+    hard: (
+        think_interval: "0.5",
+        build_order: ["power_plant", "factory", "refinery", "gun_turret", "refinery", "power_plant", "gun_turret"],
+        expand_order: ["factory", "refinery", "gun_turret"],
+        expand_credits: 2000,
+        harvesters_per_refinery: 2,
+        first_wave: 10,
+        wave_growth: 2,
+        max_wave: 20,
+        muster_radius: 8,
+        wave_spread: 6,
+        retreat_percent: 100,
+        fight_radius: 10,
+        targets: (
+            harvester: 700,
+            refinery: 1000,
+            factory: 900,
+            builder: 800,
+            turret: 300,
+            other: 300,
+            per_tile: 20,
+            defence_percent: 50,
+        ),
+        defence_radius: 12,
+        harvester_defence_radius: 8,
+        engage_percent: 120,
+        scouts: 1,
+        scout_guard: 4,
+        rally_distance: 6,
+        high_ground_search: 6,
+    ),
 )

@@ -5,6 +5,8 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
+use game_data::Difficulty;
+
 use super::ArgError;
 use crate::camera::scale::RenderScale;
 use crate::camera::{MAX_DISTANCE, MIN_DISTANCE};
@@ -70,6 +72,14 @@ pub fn parse_seed(value: OsString) -> Result<u64, ArgError> {
             None => s.parse().ok(),
         })
         .ok_or_else(|| ArgError::InvalidSeed(lossy(&value)))
+}
+
+/// Parses a difficulty level by its name.
+pub(super) fn parse_difficulty(value: OsString) -> Result<Difficulty, ArgError> {
+    value
+        .to_str()
+        .and_then(Difficulty::from_name)
+        .ok_or_else(|| ArgError::InvalidDifficulty(lossy(&value)))
 }
 
 /// Parses a camera distance in tiles, from [`MIN_DISTANCE`] to [`MAX_DISTANCE`].

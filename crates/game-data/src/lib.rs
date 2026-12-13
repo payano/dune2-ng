@@ -15,8 +15,9 @@
 //! - `weapons.ron` ([`WeaponsFile`]): armour types, weapon types (damage, range, reload,
 //!   projectile speed, damage against each armour type), how far units chase, and the storm
 //!   ([`StormDef`]) of games that have storms.
-//! - `ai.ron` ([`AiFile`]): how computer players play ([`AiConfig`](game_core::AiConfig));
-//!   names building types, so it is converted against the rules ([`to_ai`]).
+//! - `ai.ron` ([`AiFile`]): how computer players play ([`AiConfig`](game_core::AiConfig)), one
+//!   set of values per [`Difficulty`]; names building types, so it is converted against the
+//!   rules ([`to_ai`]).
 //!
 //! - Map files in `assets/maps` ([`map_file`]): terrain, heights, ore and start positions.
 //!
@@ -28,6 +29,7 @@
 mod ai;
 mod data_dir;
 pub mod decimal;
+mod difficulty;
 mod error;
 mod files;
 pub mod map_file;
@@ -35,14 +37,15 @@ pub mod ron_edit;
 mod rules;
 mod ticks;
 
-pub use ai::{load_ai, load_shipped_ai, to_ai};
+pub use ai::{AiLevels, load_ai, load_shipped_ai, to_ai, to_ai_config};
 pub use data_dir::find_data_dir;
 pub use decimal::Decimal;
+pub use difficulty::{ByDifficulty, Difficulty};
 pub use error::DataError;
 pub use files::{
-    AI_FILE, AiFile, ArcDef, BUILDINGS_FILE, BuildDef, BuildingDef, BuildingsFile, HarvesterDef,
-    StormDef, TargetsDef, UNITS_FILE, UnitDef, UnitsFile, WEAPONS_FILE, WeaponDef, WeaponsFile,
-    parse_ai, parse_buildings, parse_units, parse_weapons,
+    AI_FILE, AiDef, AiFile, ArcDef, BUILDINGS_FILE, BuildDef, BuildingDef, BuildingsFile,
+    HarvesterDef, StormDef, TargetsDef, UNITS_FILE, UnitDef, UnitsFile, WEAPONS_FILE, WeaponDef,
+    WeaponsFile, parse_ai, parse_ai_def, parse_buildings, parse_units, parse_weapons,
 };
 pub use map_file::{MapData, MapError, StartBases, load_map, save_map};
 pub use rules::{load_rules, load_shipped_rules, rules_from_str, to_rules};

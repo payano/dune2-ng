@@ -53,8 +53,9 @@ const SKY: Color = Color::srgb(0.72, 0.62, 0.50);
 /// The app for `mode`, playing `game` from the `started` world (set up by `main`:
 /// [`game_setup::start`] or [`game_setup::start_on_map`]; its notes are logged once the app
 /// runs) whose simulation was seeded with `seed`. In play mode the
-/// computer opponents play by `ai` (unless `--no-ai`); a screenshot's [`Staging`] is applied
-/// to the world first (`staging::stage`), its `--ai` players also playing by `ai`.
+/// computer opponents play by `ai` at the game's difficulty (unless `--no-ai`); a screenshot's
+/// [`Staging`] is applied to the world first (`staging::stage`), its `--ai` players also
+/// playing by `ai` at that difficulty.
 ///
 /// # Errors
 /// The screenshot's staging cannot be applied ([`StagingError`]).
@@ -63,7 +64,7 @@ pub fn build(
     game: &Game,
     started: game_setup::Started,
     seed: u64,
-    ai: &game_core::AiConfig,
+    ai: &game_data::AiLevels,
     recipes: ModelRecipes,
 ) -> Result<App, StagingError> {
     let mut app = App::new();
@@ -71,6 +72,7 @@ pub fn build(
     world.set_storms(!game.no_storms);
     // Once the log is set up.
     app.add_systems(Startup, move || scenario::log_notes(&notes));
+    let difficulty = game.difficulty.unwrap_or_default();
     let staging: Option<Staging> = mode.staging().cloned();
     let playing = matches!(mode, Mode::Play { .. });
     let view = base(&mut app, mode);
@@ -84,7 +86,7 @@ pub fn build(
             ),
         );
         if !game.no_ai {
-            app.insert_resource(AiPlayers::for_opponents(ai));
+            app.insert_resource(AiPlayers::for_opponents(ai, difficulty));
         }
         app.add_plugins(reload::ReloadPlugin);
     }
@@ -92,7 +94,7 @@ pub fn build(
         enabled: !game.no_fog,
     });
     if let Some(staging) = &staging {
-        staging::stage(&mut app, staging, &mut world, ai)?;
+        staging::stage(&mut app, staging, &mut world, ai.get(difficulty))?;
     }
     app.add_plugins((
         SimPlugin,
