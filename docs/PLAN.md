@@ -103,6 +103,7 @@ voices; polish the interface; balance; packaging for Linux, Windows, macOS.
 | Network transport (QUIC vs. WebRTC) | M7 | Open |
 | Web build as a target | Any time | Not a goal; Bevy's WebGPU build keeps it possible |
 | Minimum GPU | M1-23 | Vulkan/Metal/DX12 class; a low-quality setting for weaker GPUs |
+| Base level rules | X-04 (#30) | **Decided** (#27): three levels, bought at the construction yard; a level unlocks units, buildings, building upgrades and research. A player who loses their last yard falls back to level 1 and keeps what is already built. The factory can make a new, expensive yard (#92) |
 | Which research ships first | X-06 (#32) | **Proposed** (#28): six upgrades, three per base level; see Research below |
 
 ## Research: the first shortlist (#28)
