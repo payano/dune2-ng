@@ -27,9 +27,8 @@ fn load(ai: &str, rules: &Rules) -> Result<AiConfig, String> {
         return Ok(levels.get(level).clone());
     }
     let text = std::fs::read_to_string(ai).map_err(|e| format!("{ai}: {e}"))?;
-    game_data::parse_ai_def(ai, &text)
-        .and_then(|def| game_data::to_ai_config(&def, rules))
-        .map_err(|e| format!("{ai}: {e}"))
+    let def = game_data::parse_ai_def(ai, &text).map_err(|e| format!("{ai}: {e}"))?;
+    game_data::to_ai_config(&def, rules).map_err(|e| format!("{ai}: {e}"))
 }
 
 fn main() -> Result<(), String> {

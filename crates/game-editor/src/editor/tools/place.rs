@@ -3,7 +3,8 @@
 //! ([`piece_fits`], the game's own rules); a drag that begins on a placed piece moves it, a
 //! right click takes it away.
 
-use game_core::World;
+use game_core::{Footprint, Rules, World};
+use game_data::MapData;
 use game_data::map_file::Placed;
 use game_setup::PieceProblem;
 
@@ -15,13 +16,23 @@ use crate::editor::{Editor, Status};
 /// What the Place tool places: a building or unit type, by its index in the rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Piece {
+    /// A type of [`Rules::buildings`].
     Building(usize),
+    /// A type of [`Rules::units`].
     Unit(usize),
 }
 
 impl Piece {
+    /// The list of the map it goes into.
+    pub fn list(self) -> PieceList {
+        match self {
+            Piece::Building(_) => PieceList::Buildings,
+            Piece::Unit(_) => PieceList::Units,
+        }
+    }
+
     /// Its type's name in `rules`, if the rules have it.
-    pub fn name(self, rules: &game_core::Rules) -> Option<&str> {
+    pub fn name(self, rules: &Rules) -> Option<&str> {
         match self {
             Piece::Building(i) => rules.buildings.get(i).map(|b| b.name.as_str()),
             Piece::Unit(i) => rules.units.get(i).map(|u| u.name.as_str()),
@@ -29,61 +40,106 @@ impl Piece {
     }
 }
 
-/// A piece the map places: its index in the map's buildings or units.
+/// One of the two lists of pieces a map places.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PlacedRef {
-    Building(usize),
-    Unit(usize),
+pub enum PieceList {
+    /// [`MapData::buildings`].
+    Buildings,
+    /// [`MapData::units`].
+    Units,
+}
+
+impl PieceList {
+    /// The list in `data`.
+    fn of(self, data: &MapData) -> &Vec<Placed> {
+        match self {
+            PieceList::Buildings => &data.buildings,
+            PieceList::Units => &data.units,
+        }
+    }
+
+    /// The edit that makes `pieces` the list.
+    fn op(self, pieces: Vec<Placed>) -> Op {
+        match self {
+            PieceList::Buildings => Op::Buildings(pieces),
+            PieceList::Units => Op::Units(pieces),
+        }
+    }
+
+    /// The tiles a piece of the list of the type named `kind` covers when the Place tool puts
+    /// it down with the cursor on `tile`: a building centred on it, a unit on it. `None` if
+    /// the rules have no such building.
+    fn under(self, rules: &Rules, kind: &str, tile: (i32, i32)) -> Option<Footprint> {
+        match self {
+            PieceList::Buildings => {
+                let (w, h) = building_size(rules, kind)?;
+                Some(Footprint::new((tile.0 - w / 2, tile.1 - h / 2), (w, h)))
+            }
+            PieceList::Units => Some(Footprint::new(tile, (1, 1))),
+        }
+    }
+
+    /// The tiles `piece` of the list covers: a building's footprint (one tile if the rules do
+    /// not have it), a unit's tile.
+    pub fn footprint(self, rules: &Rules, piece: &Placed) -> Footprint {
+        let size = match self {
+            PieceList::Buildings => building_size(rules, &piece.kind).unwrap_or((1, 1)),
+            PieceList::Units => (1, 1),
+        };
+        Footprint::new(piece.at, size)
+    }
+}
+
+/// A piece the map places.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlacedRef {
+    /// The list it is in.
+    pub list: PieceList,
+    /// Its place in the list.
+    pub index: usize,
+}
+
+impl PlacedRef {
+    /// The piece in `data`, if it is still there.
+    pub fn piece(self, data: &MapData) -> Option<&Placed> {
+        self.list.of(data).get(self.index)
+    }
 }
 
 /// The placed piece at `tile` in `data`: a unit on it first, else a building covering it.
-pub fn placed_under(
-    data: &game_data::MapData,
-    rules: &game_core::Rules,
-    tile: (i32, i32),
-) -> Option<PlacedRef> {
-    if let Some(i) = data.units.iter().position(|u| u.at == tile) {
-        return Some(PlacedRef::Unit(i));
-    }
-    (data.buildings.iter())
-        .position(|b| {
-            building_size(rules, &b.kind).is_some_and(|(w, h)| {
-                (b.at.0..b.at.0 + w).contains(&tile.0) && (b.at.1..b.at.1 + h).contains(&tile.1)
-            })
-        })
-        .map(PlacedRef::Building)
+pub fn placed_under(data: &MapData, rules: &Rules, tile: (i32, i32)) -> Option<PlacedRef> {
+    let on = |list: PieceList| {
+        let covers = |piece: &Placed| list.footprint(rules, piece).contains(tile.0, tile.1);
+        (list.of(data).iter())
+            .position(covers)
+            .map(|index| PlacedRef { list, index })
+    };
+    on(PieceList::Units).or_else(|| on(PieceList::Buildings))
 }
 
 /// The footprint size of the building type named `kind`.
-pub fn building_size(rules: &game_core::Rules, kind: &str) -> Option<(i32, i32)> {
+pub fn building_size(rules: &Rules, kind: &str) -> Option<(i32, i32)> {
     let ty = rules.building(rules.building_kind(kind)?)?;
     Some((ty.width, ty.height))
 }
 
 /// The piece the Place tool would put down with the cursor on `tile`: a building centred on
 /// it, a unit on it.
-pub fn piece_at(brush: &Brush, rules: &game_core::Rules, tile: (i32, i32)) -> Option<Placed> {
+pub fn piece_at(brush: &Brush, rules: &Rules, tile: (i32, i32)) -> Option<Placed> {
     let name = brush.piece.name(rules)?;
-    let at = match brush.piece {
-        Piece::Building(_) => {
-            let (w, h) = building_size(rules, name)?;
-            (tile.0 - w / 2, tile.1 - h / 2)
-        }
-        Piece::Unit(_) => tile,
-    };
-    Some(Placed::new(brush.owner, name, at))
+    let under = brush.piece.list().under(rules, name, tile)?;
+    Some(Placed::new(brush.owner, name, under.origin))
 }
 
-/// Whether `piece` (a building, or else a unit) fits on the edited map among what is there
-/// already (start yards, placed buildings and units), leaving out `moving`, the piece it
-/// replaces.
+/// Whether `piece`, for `list`, fits on the edited map among what is there already (start
+/// yards, placed buildings and units), leaving out `moving`, the piece it replaces.
 ///
 /// # Errors
 /// Why it does not fit, for the status line.
 pub fn piece_fits(
     editor: &Editor,
     piece: &Placed,
-    building: bool,
+    list: PieceList,
     moving: Option<PlacedRef>,
 ) -> Result<(), PieceError> {
     let data = editor.data();
@@ -91,28 +147,26 @@ pub fn piece_fits(
         return Err(PieceError::NoStart(piece.player));
     }
     let mut others = data.clone();
-    match moving {
-        Some(PlacedRef::Building(i)) if i < others.buildings.len() => {
-            others.buildings.remove(i);
-        }
-        Some(PlacedRef::Unit(i)) if i < others.units.len() => {
-            others.units.remove(i);
-        }
-        _ => {}
+    if let Some(moving) = moving
+        && moving.piece(&others).is_some()
+    {
+        match moving.list {
+            PieceList::Buildings => others.buildings.remove(moving.index),
+            PieceList::Units => others.units.remove(moving.index),
+        };
     }
     let world = game_setup::editor_world(&others, editor.seed, &editor.rules);
-    fits_on(&world, piece, building).map_err(PieceError::Problem)
+    fits_on(&world, piece, list).map_err(PieceError::Problem)
 }
 
-/// Whether `piece` fits on `world` (see [`piece_fits`]).
+/// Whether `piece`, for `list`, fits on `world` (see [`piece_fits`]).
 ///
 /// # Errors
 /// Why not.
-pub fn fits_on(world: &World, piece: &Placed, building: bool) -> Result<(), PieceProblem> {
-    if building {
-        game_setup::check_placed_building(world, piece).map(drop)
-    } else {
-        game_setup::check_placed_unit(world, piece).map(drop)
+pub fn fits_on(world: &World, piece: &Placed, list: PieceList) -> Result<(), PieceProblem> {
+    match list {
+        PieceList::Buildings => game_setup::check_placed_building(world, piece).map(drop),
+        PieceList::Units => game_setup::check_placed_unit(world, piece).map(drop),
     }
 }
 
@@ -122,20 +176,13 @@ pub fn fits_on(world: &World, piece: &Placed, building: bool) -> Result<(), Piec
 pub(super) fn click_piece(editor: &mut Editor, tile: (i32, i32), right: bool) {
     let under = placed_under(editor.data(), &editor.rules, tile);
     if right {
-        let data = editor.data();
-        match under {
-            Some(PlacedRef::Building(i)) => {
-                let mut list = data.buildings.clone();
-                list.remove(i);
-                editor.doc.apply(Op::Buildings(list));
-            }
-            Some(PlacedRef::Unit(i)) => {
-                let mut list = data.units.clone();
-                list.remove(i);
-                editor.doc.apply(Op::Units(list));
-            }
-            None => editor.status = Status::error("nothing placed here to remove"),
-        }
+        let Some(PlacedRef { list, index }) = under else {
+            editor.status = Status::error("nothing placed here to remove");
+            return;
+        };
+        let mut pieces = list.of(editor.data()).clone();
+        pieces.remove(index);
+        editor.doc.apply(list.op(pieces));
         return;
     }
     if under.is_some() {
@@ -145,68 +192,38 @@ pub(super) fn click_piece(editor: &mut Editor, tile: (i32, i32), right: bool) {
     let Some(piece) = piece_at(&editor.brush, &editor.rules, tile) else {
         return;
     };
-    let building = matches!(editor.brush.piece, Piece::Building(_));
-    if let Err(why) = piece_fits(editor, &piece, building, None) {
+    let list = editor.brush.piece.list();
+    if let Err(why) = piece_fits(editor, &piece, list, None) {
         editor.status = Status::error(format!("cannot place the {} here: {why}", piece.kind));
         return;
     }
-    let data = editor.data();
-    let (op, placed) = if building {
-        let mut list = data.buildings.clone();
-        list.push(piece);
-        (
-            Op::Buildings(list.clone()),
-            PlacedRef::Building(list.len() - 1),
-        )
-    } else {
-        let mut list = data.units.clone();
-        list.push(piece);
-        (Op::Units(list.clone()), PlacedRef::Unit(list.len() - 1))
-    };
-    editor.doc.apply(op);
-    editor.stroke.as_mut().expect("a stroke is open").piece = Some(placed);
+    let mut pieces = list.of(editor.data()).clone();
+    let index = pieces.len();
+    pieces.push(piece);
+    editor.doc.apply(list.op(pieces));
+    editor.stroke.as_mut().expect("a stroke is open").piece = Some(PlacedRef { list, index });
 }
 
 /// Moves placed piece `which` so that it is where the Place tool would put it with the cursor
 /// on `tile`, if it fits there; otherwise it stays.
 pub(super) fn move_piece(editor: &mut Editor, which: PlacedRef, tile: (i32, i32)) {
-    let data = editor.data();
-    let (piece, building) = match which {
-        PlacedRef::Building(i) => (data.buildings.get(i), true),
-        PlacedRef::Unit(i) => (data.units.get(i), false),
-    };
-    let Some(piece) = piece else {
+    let PlacedRef { list, index } = which;
+    let Some(piece) = which.piece(editor.data()) else {
         return;
     };
-    let at = if building {
-        let Some((w, h)) = building_size(&editor.rules, &piece.kind) else {
-            return;
-        };
-        (tile.0 - w / 2, tile.1 - h / 2)
-    } else {
-        tile
+    let Some(under) = list.under(&editor.rules, &piece.kind, tile) else {
+        return;
     };
     let moved = Placed {
-        at,
+        at: under.origin,
         ..piece.clone()
     };
-    if moved == *piece || piece_fits(editor, &moved, building, Some(which)).is_err() {
+    if moved == *piece || piece_fits(editor, &moved, list, Some(which)).is_err() {
         return;
     }
-    let data = editor.data();
-    let op = match which {
-        PlacedRef::Building(i) => {
-            let mut list = data.buildings.clone();
-            list[i] = moved;
-            Op::Buildings(list)
-        }
-        PlacedRef::Unit(i) => {
-            let mut list = data.units.clone();
-            list[i] = moved;
-            Op::Units(list)
-        }
-    };
-    editor.doc.apply(op);
+    let mut pieces = list.of(editor.data()).clone();
+    pieces[index] = moved;
+    editor.doc.apply(list.op(pieces));
 }
 
 #[cfg(test)]

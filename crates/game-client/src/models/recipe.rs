@@ -189,7 +189,7 @@ impl fmt::Display for RecipeError {
             RecipeError::Parse(e) => write!(f, "{MODELS_FILE}: {e}"),
             RecipeError::NoModels => write!(f, "{MODELS_FILE}: no models"),
             RecipeError::Invalid { model, problem } => {
-                write!(f, "{MODELS_FILE}: model '{model}': {problem}")
+                write!(f, "{MODELS_FILE}: model `{model}`: {problem}")
             }
         }
     }

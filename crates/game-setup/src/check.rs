@@ -21,7 +21,7 @@ use crate::siting::{field_drives, full_room, room, without_own_ore};
 use crate::{BaseProblem, PLAYERS, PieceProblem, START_BUILDING, check_placed_unit};
 use game_core::units::path::Pathfinder;
 use game_core::{PlayerId, Rules, World};
-use game_data::MapData;
+use game_data::{MapData, MapError};
 
 /// Something the checks found.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,7 +29,7 @@ pub enum Problem {
     /// Fewer starts than a game has players.
     TooFewStarts { have: usize, need: usize },
     /// The map file would be refused on loading, for this reason.
-    File(String),
+    File(MapError),
     /// This many walkable regions are cut off from the main ground.
     Closed(usize),
     /// The start's standard base is not whole.
@@ -146,7 +146,7 @@ pub fn check(data: &MapData, seed: u64, rules: &Rules) -> MapCheck {
         });
     }
     if let Err(error) = data.to_file().and_then(|file| file.to_data()) {
-        out.problems.push(Problem::File(error.to_string()));
+        out.problems.push(Problem::File(error));
     }
 
     let map = &data.map;

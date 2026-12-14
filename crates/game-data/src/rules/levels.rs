@@ -2,51 +2,36 @@
 
 use game_core::{BaseLevels, LevelUpgrade};
 
-use super::tables::Names;
-use crate::ticks::seconds_to_ticks;
-use crate::{BUILDINGS_FILE, BaseLevelsDef, DataError};
+use super::tables::{Names, ticks};
+use crate::{BaseLevelsDef, ValueProblem};
 
-/// The base levels of `buildings.ron`, if it has them: building names looked up, times in
-/// ticks.
+/// The base levels `def` of `buildings.ron`: building names looked up, times in ticks.
 pub(super) fn base_levels(
-    def: Option<&BaseLevelsDef>,
+    def: &BaseLevelsDef,
     names: &Names<'_>,
-) -> Result<Option<BaseLevels>, DataError> {
-    let Some(def) = def else {
-        return Ok(None);
-    };
-    let error = |message: String| DataError::Value {
-        file: BUILDINGS_FILE.into(),
-        message: format!("base_levels: {message}"),
-    };
-    let building = |name: &str| {
-        (names.building(name)).ok_or_else(|| error(format!("unknown building `{name}`")))
-    };
+) -> Result<BaseLevels, ValueProblem> {
     let upgrades = (def.upgrades.iter())
         .map(|u| {
             Ok(LevelUpgrade {
                 cost: u.cost,
-                ticks: seconds_to_ticks(u.time)
-                    .ok_or_else(|| error(format!("time {} out of range", u.time)))?,
-                needs: u
-                    .needs
-                    .iter()
-                    .map(|n| building(n))
+                ticks: ticks("time", u.time)?,
+                needs: (u.needs.iter())
+                    .map(|name| names.building(name))
                     .collect::<Result<_, _>>()?,
             })
         })
-        .collect::<Result<_, DataError>>()?;
-    Ok(Some(BaseLevels {
-        at: building(&def.at)?,
+        .collect::<Result<_, _>>()?;
+    Ok(BaseLevels {
+        at: names.building(&def.at)?,
         upgrades,
-    }))
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use game_core::{BaseLevel, BuildingKind, Item, RulesError};
 
-    use crate::{DataError, rules_from_str};
+    use crate::{DataEntry, DataError, ValueProblem, rules_from_str};
 
     const UNITS: &str = r#"#![enable(implicit_some)] (units: [(name: "t", speed: "1", health: 10, sight: 3, armour: "a",
         build: (at: "yard", cost: 10, time: "1", needs_base: 2))])"#;
@@ -86,11 +71,28 @@ mod tests {
     #[test]
     fn bad_levels_are_reported() {
         let err = |levels: &str| rules_from_str(UNITS, &buildings(levels), WEAPONS).unwrap_err();
-        let unknown =
-            err(r#"base_levels: (at: "yard", upgrades: [(cost: 1, time: "1", needs: ["x"])])"#);
-        assert!(matches!(unknown, DataError::Value { .. }), "{unknown}");
-        let short = err(r#"base_levels: (at: "nowhere", upgrades: [(cost: 1, time: "1")])"#);
-        assert!(matches!(short, DataError::Value { .. }), "{short}");
+        for (levels, name) in [
+            (
+                r#"base_levels: (at: "yard", upgrades: [(cost: 1, time: "1", needs: ["x"])])"#,
+                "x",
+            ),
+            (
+                r#"base_levels: (at: "nowhere", upgrades: [(cost: 1, time: "1")])"#,
+                "nowhere",
+            ),
+        ] {
+            let error = err(levels);
+            assert!(
+                matches!(
+                    &error,
+                    DataError::Value {
+                        entry: DataEntry::BaseLevels,
+                        problem: ValueProblem::UnknownBuilding(unknown),
+                    } if unknown == name
+                ),
+                "{error}"
+            );
+        }
         // Without levels, the unit's level 2 is out of reach.
         assert!(matches!(
             err(""),

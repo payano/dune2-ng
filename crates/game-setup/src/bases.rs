@@ -3,7 +3,7 @@
 //! `add_standard_bases`); as a game adds it to a map of [`StartBases::Standard`], and as the
 //! map editor places it as ordinary pieces ([`standard_bases`]).
 
-use game_core::{BuildingKind, PlaceError, PlayerId, Rules, World, tile_distance_sq};
+use game_core::{BuildingKind, Footprint, PlaceError, PlayerId, Rules, World, tile_distance_sq};
 use game_data::map_file::Placed;
 use game_data::{MapData, StartBases};
 
@@ -25,13 +25,13 @@ pub(crate) struct StartSetup {
     pub left_out: Vec<(usize, PieceProblem)>,
 }
 
-/// A standard base set up on a start (`build_start_bases`): each building as its origin and
-/// size.
+/// A standard base set up on a start (`build_start_bases`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct StartBase {
-    pub yard: ((i32, i32), (i32, i32)),
+    /// The construction yard.
+    pub yard: Footprint,
     /// The player's refinery, placed or put up beside the yard; `None` if it has none.
-    pub refinery: Option<((i32, i32), (i32, i32))>,
+    pub refinery: Option<Footprint>,
 }
 
 /// Why a start does not get its whole standard base.
@@ -83,8 +83,6 @@ pub(crate) fn build_start_bases(
     yard: BuildingKind,
     refinery: Option<BuildingKind>,
 ) -> StartSetup {
-    let size = footprint(world, yard).expect("a building type");
-    let (w, h) = size;
     let mut setup = StartSetup {
         bases: vec![None; starts.len()],
         problems: Vec::new(),
@@ -93,77 +91,99 @@ pub(crate) fn build_start_bases(
         left_out: Vec::new(),
     };
     for &i in based {
-        let (x, y) = starts[i];
-        let origin = (x - w / 2, y - h / 2);
+        setup.put_yard(world, i, starts[i], yard);
+    }
+    let has_refinery = setup.put_placed(world, placed, refinery);
+    if let Some(kind) = refinery {
+        for &i in based.iter().filter(|&&i| !has_refinery[i]) {
+            setup.put_refinery(world, i, starts, kind);
+        }
+    }
+    setup
+}
+
+impl StartSetup {
+    /// Puts the yard (type `kind`) of start `i` up, centred on the start at `(x, y)`.
+    fn put_yard(&mut self, world: &mut World, i: usize, (x, y): (i32, i32), kind: BuildingKind) {
+        let size = footprint(world, kind).expect("a building type");
+        let origin = (x - size.0 / 2, y - size.1 / 2);
         let owner = player_of(i);
         // A first building has no base to be near.
-        let built = match world.can_place(owner, yard, origin) {
-            Ok(()) | Err(PlaceError::TooFar) => world.spawn_building(owner, yard, origin),
+        let built = match world.can_place(owner, kind, origin) {
+            Ok(()) | Err(PlaceError::TooFar) => world.spawn_building(owner, kind, origin),
             Err(error) => Err(error),
         };
         match built {
             Ok(_) => {
-                setup.bases[i] = Some(StartBase {
-                    yard: (origin, size),
+                self.bases[i] = Some(StartBase {
+                    yard: Footprint::new(origin, size),
                     refinery: None,
                 });
-                setup
-                    .yards
-                    .push(Placed::new(owner.0, START_BUILDING, origin));
+                (self.yards).push(Placed::new(owner.0, START_BUILDING, origin));
             }
-            Err(error) => setup.problems.push((i, BaseProblem::Yard(error))),
+            Err(error) => self.problems.push((i, BaseProblem::Yard(error))),
         }
     }
-    let mut has_refinery = vec![false; starts.len()];
-    for (index, building) in placed.iter().enumerate() {
-        let player = usize::from(building.player);
-        if player >= starts.len() {
-            continue;
-        }
-        match spawn_placed_building(world, building) {
-            Ok(id) => {
-                let b = world.building(id).expect("just built");
-                if Some(b.kind) == refinery {
-                    has_refinery[player] = true;
-                    if let Some(base) = &mut setup.bases[player] {
-                        base.refinery = Some((b.origin, b.size));
+
+    /// Puts up the `placed` buildings of the players with a start. Gives whether each player
+    /// has a building of type `refinery` among them.
+    fn put_placed(
+        &mut self,
+        world: &mut World,
+        placed: &[Placed],
+        refinery: Option<BuildingKind>,
+    ) -> Vec<bool> {
+        let mut has_refinery = vec![false; self.bases.len()];
+        for (index, building) in placed.iter().enumerate() {
+            let player = usize::from(building.player);
+            if player >= self.bases.len() {
+                continue;
+            }
+            match spawn_placed_building(world, building) {
+                Ok(id) => {
+                    let b = world.building(id).expect("just built");
+                    if Some(b.kind) == refinery {
+                        has_refinery[player] = true;
+                        if let Some(base) = &mut self.bases[player] {
+                            base.refinery = Some(b.footprint());
+                        }
                     }
                 }
+                Err(problem) => self.left_out.push((index, problem)),
             }
-            Err(problem) => setup.left_out.push((index, problem)),
         }
+        has_refinery
     }
-    let Some(kind) = refinery else {
-        return setup;
-    };
-    for &i in based {
-        let start = starts[i];
-        let Some(base) = &mut setup.bases[i] else {
-            continue;
+
+    /// Puts the refinery (type `kind`) of start `i` up beside its yard, if it has one, by the
+    /// ore nearer that start than any other of `starts`.
+    fn put_refinery(
+        &mut self,
+        world: &mut World,
+        i: usize,
+        starts: &[(i32, i32)],
+        kind: BuildingKind,
+    ) {
+        let Some(base) = &mut self.bases[i] else {
+            return;
         };
-        if has_refinery[i] {
-            continue;
-        }
-        let nearest = |tile: (i32, i32)| {
-            let own = tile_distance_sq(tile, start);
-            starts
-                .iter()
+        let start = starts[i];
+        let nearest = |x: i32, y: i32| {
+            let own = tile_distance_sq((x, y), start);
+            (starts.iter())
                 .filter(|&&other| other != start)
-                .all(|&other| own < tile_distance_sq(tile, other))
+                .all(|&other| own < tile_distance_sq((x, y), other))
         };
         let owner = player_of(i);
-        match place_refinery(world, owner, kind, base.yard.0, &|x, y| nearest((x, y))) {
+        match place_refinery(world, owner, kind, base.yard.origin, &nearest) {
             Some(id) => {
                 let b = world.building(id).expect("just built");
-                base.refinery = Some((b.origin, b.size));
-                setup
-                    .refineries
-                    .push(Placed::new(owner.0, START_REFINERY, b.origin));
+                base.refinery = Some(b.footprint());
+                (self.refineries).push(Placed::new(owner.0, START_REFINERY, b.origin));
             }
-            None => setup.problems.push((i, BaseProblem::Refinery)),
+            None => self.problems.push((i, BaseProblem::Refinery)),
         }
     }
-    setup
 }
 
 /// The player of start `i`.
@@ -223,8 +243,8 @@ pub(crate) fn add_standard_bases(
             continue;
         }
         // The group gathers by the refinery, or else the yard.
-        let (origin, size) = base.refinery.unwrap_or(base.yard);
-        let home = home_tile(world.map(), origin, size);
+        let gather = base.refinery.unwrap_or(base.yard);
+        let home = home_tile(world.map(), gather.origin, gather.size);
         let before = world.units().len();
         if !spawn_group(&mut world, owner, data.starts[i], home) {
             notes.push(Note::NoUnitTile(owner));

@@ -119,15 +119,10 @@ impl DataDoc {
         Ok(())
     }
 
-    /// The entry of `table` a failed check is about: the first name in backticks in its
-    /// message that names one.
+    /// The entry of `table` a failed check is about, if it is about one
+    /// ([`CheckError::is_about`]).
     pub fn entry_in(&self, why: &CheckError, table: Table) -> Option<usize> {
-        let names = self.names(table);
-        why.to_string()
-            .split('`')
-            .skip(1)
-            .step_by(2)
-            .find_map(|quoted| names.iter().position(|n| n == quoted))
+        (self.names(table).iter()).position(|name| why.is_about(table, name))
     }
 }
 

@@ -149,6 +149,36 @@ impl fmt::Display for RulesError {
 
 impl core::error::Error for RulesError {}
 
+impl RulesError {
+    /// The name of the unit, building or weapon type it is about, if it is about one.
+    #[must_use]
+    pub fn type_name(&self) -> Option<&str> {
+        match self {
+            RulesError::DuplicateName(name)
+            | RulesError::NegativeSpeed(name)
+            | RulesError::BadFootprint(name)
+            | RulesError::BadHarvester(name)
+            | RulesError::BadRecipe(name)
+            | RulesError::BadPower(name)
+            | RulesError::BadHealth(name)
+            | RulesError::BadArmour(name)
+            | RulesError::BadArmament(name)
+            | RulesError::BadWeapon(name)
+            | RulesError::BadSight(name)
+            | RulesError::BadWall(name) => Some(name),
+            RulesError::TooManyTypes
+            | RulesError::EmptyName
+            | RulesError::BadBuildDistance(_)
+            | RulesError::BadLowPowerSpeed(_)
+            | RulesError::BadChaseRange
+            | RulesError::BadThreatMargin
+            | RulesError::BadHighGround
+            | RulesError::BadStorm
+            | RulesError::BadBaseLevels => None,
+        }
+    }
+}
+
 impl Rules {
     /// Checks the tables for values the simulation cannot work with.
     ///

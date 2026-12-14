@@ -244,8 +244,12 @@ fn explode(
                     &assets,
                     &mut materials,
                     world,
-                    (p, 1.0, start),
-                    unit.0,
+                    Blast {
+                        at: p,
+                        scale: 1.0,
+                        start,
+                        seed: unit.0,
+                    },
                 );
             }
             Event::BuildingDestroyed {
@@ -274,8 +278,12 @@ fn explode(
                             &assets,
                             &mut materials,
                             world,
-                            (p, 1.2 + 0.6 * near.max(0.0), start + delay),
-                            seed.wrapping_add(i),
+                            Blast {
+                                at: p,
+                                scale: 1.2 + 0.6 * near.max(0.0),
+                                start: start + delay,
+                                seed: seed.wrapping_add(i),
+                            },
                         );
                         i += 3;
                     }
@@ -286,17 +294,32 @@ fn explode(
     }
 }
 
-/// One explosion at map point `p`, `scale` times a unit's, starting at game time `start`:
-/// fireballs, smoke and a flash of light, laid out by `seed`.
+/// Where, how big and when an explosion is.
+struct Blast {
+    /// The map point.
+    at: Vec2,
+    /// Its size, in sizes of a unit's explosion.
+    scale: f32,
+    /// The game time it starts, in seconds.
+    start: f32,
+    /// What lays out its fireballs and smoke.
+    seed: u32,
+}
+
+/// One explosion: fireballs, smoke and a flash of light.
 fn blast(
     commands: &mut Commands,
     assets: &WreckAssets,
     materials: &mut Assets<StandardMaterial>,
     world: &World,
-    (p, scale, start): (Vec2, f32, f32),
-    seed: u32,
+    Blast {
+        at,
+        scale,
+        start,
+        seed,
+    }: Blast,
 ) {
-    let base = over_ground(world, p, 0.25 * scale);
+    let base = over_ground(world, at, 0.25 * scale);
     let mut puff = |commands: &mut Commands, puff: Puff, unlit: bool| {
         let material = materials.add(StandardMaterial {
             base_color: Color::NONE,
