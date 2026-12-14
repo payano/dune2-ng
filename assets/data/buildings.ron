@@ -38,6 +38,9 @@
             health: 1500,
             armour: "structure",
             sight: 7,
+            // Dear, so that losing the yard still hurts: a player who has a factory left can
+            // get back into building, from base level 1 (#27).
+            build: (at: "factory", cost: 2500, time: "45"),
         ),
         (
             name: "refinery",

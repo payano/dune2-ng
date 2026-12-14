@@ -35,7 +35,13 @@ const BUTTON_READY: Color = Color::srgba(0.16, 0.42, 0.2, 0.95);
 const BUTTON_ACTIVE: Color = Color::srgba(0.45, 0.38, 0.12, 0.95);
 const BAR: Color = Color::srgb(0.4, 0.85, 1.0);
 const FLAG: Color = Color::srgb(0.95, 0.85, 0.2);
-const BUTTON_WIDTH: f32 = 132.0;
+/// Width of an item button, logical pixels.
+/// Wide enough for the longest word of a name and a four-digit cost ("Construction 2500").
+const BUTTON_WIDTH: f32 = 148.0;
+/// Height of an item button whose name fits on one line, logical pixels.
+const BUTTON_MIN_HEIGHT: f32 = 42.0;
+/// Least space between an item's name and its cost, logical pixels.
+const COST_GAP: f32 = 6.0;
 /// Item buttons per row.
 const COLUMNS: usize = 4;
 /// Flag pole height above the ground, world units.
@@ -374,7 +380,9 @@ fn spawn_item_button(
         Node {
             width: px(BUTTON_WIDTH),
             min_width: px(BUTTON_WIDTH),
-            height: px(42.0),
+            // At least: a long name ("Construction yard") wraps onto a second line, and the
+            // button grows with it (its row with it) instead of pushing the status out.
+            min_height: px(BUTTON_MIN_HEIGHT),
             flex_shrink: 0.0,
             flex_direction: FlexDirection::Column,
             padding: UiRect::axes(px(6.0), px(3.0)),
@@ -391,7 +399,15 @@ fn spawn_item_button(
             })
             .with_children(|line| {
                 line.spawn(style::text(item_name(rules, item), 13.0, TEXT));
-                line.spawn(style::text(cost.to_string(), 13.0, DIM));
+                // The cost keeps its width; the name wraps instead.
+                line.spawn((
+                    style::text(cost.to_string(), 13.0, DIM),
+                    Node {
+                        flex_shrink: 0.0,
+                        margin: UiRect::left(px(COST_GAP)),
+                        ..default()
+                    },
+                ));
             });
         button.spawn((StatusText, style::text("", 12.0, DIM)));
         button.spawn((

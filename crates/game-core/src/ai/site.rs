@@ -7,7 +7,6 @@ use super::Ai;
 use super::area::Area;
 use super::tiles::{centre, dist2, isqrt};
 use crate::base::building::Building;
-use crate::base::production::Item;
 use crate::rules::BuildingKind;
 use crate::world::World;
 
@@ -110,9 +109,7 @@ impl Ai {
             .map(middle)
             .collect();
         let refinery = |b: &&Building| rules.building(b.kind).is_some_and(|t| t.refinery);
-        let builder = |b: &&Building| {
-            (rules.made_at(b.kind).iter()).any(|item| matches!(item, Item::Building(_)))
-        };
+        let builder = |b: &&Building| rules.is_builder(b.kind);
         let guards = |b: &Building| {
             let r2 = GUARD_RADIUS * GUARD_RADIUS;
             armed.iter().filter(|&&t| dist2(t, middle(b)) <= r2).count()

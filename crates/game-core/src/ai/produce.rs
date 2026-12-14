@@ -13,8 +13,7 @@ use crate::rules::{Rules, UnitKind};
 use crate::world::World;
 
 impl Ai {
-    /// Queues a unit at each idle unit producer (one that makes no buildings: those are
-    /// left to [`Ai::build`]), cancelling an item that blocks a needed harvester (see the
+    /// Queues a unit at each idle unit producer, cancelling an item that blocks a needed harvester (see the
     /// module docs), and keeps each one's rally point on its doorstep ([`door`]).
     pub(super) fn produce(
         &self,
@@ -110,14 +109,12 @@ fn is_harvester(rules: &Rules, kind: UnitKind) -> bool {
     rules.unit(kind).is_some_and(|t| t.harvester.is_some())
 }
 
-/// The unit types a `kind` building makes, if it makes units and no buildings: the unit
-/// producers the AI queues units at.
+/// The unit types a `kind` building makes, if it makes units: the unit producers the AI
+/// queues units at. A building it makes there too (a new yard at the factory) is queued by
+/// [`Ai::build`], which runs first.
 fn unit_menu(rules: &Rules, kind: crate::rules::BuildingKind) -> Option<Vec<UnitKind>> {
-    let made = rules.made_at(kind);
-    if made.iter().any(|item| matches!(item, Item::Building(_))) {
-        return None;
-    }
-    let units: Vec<UnitKind> = made
+    let units: Vec<UnitKind> = rules
+        .made_at(kind)
         .into_iter()
         .filter_map(|item| match item {
             Item::Unit(kind) => Some(kind),

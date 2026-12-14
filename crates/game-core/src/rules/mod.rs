@@ -363,6 +363,16 @@ impl Rules {
             || self.buildings.iter().any(|b| !b.wall && at(&b.recipe))
     }
 
+    /// Whether `kind` is a base's builder (the construction yard): it makes buildings and no
+    /// units. A unit producer that can also make a building (the factory, which makes a new
+    /// yard) is no builder.
+    #[must_use]
+    pub fn is_builder(&self, kind: BuildingKind) -> bool {
+        let made = self.made_at(kind);
+        made.iter().any(|i| matches!(i, Item::Building(_)))
+            && !made.iter().any(|i| matches!(i, Item::Unit(_)))
+    }
+
     /// Every building kind, in table order.
     pub fn building_kinds(&self) -> impl ExactSizeIterator<Item = BuildingKind> + use<> {
         let n = u16::try_from(self.buildings.len()).unwrap_or(u16::MAX);

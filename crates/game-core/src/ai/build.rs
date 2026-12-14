@@ -53,8 +53,8 @@ impl Ai {
         }
     }
 
-    /// The next building to queue: the first of the build order it lacks (counting standing
-    /// and queued ones), once it lacks none the next of the expand order if there are credits
+    /// The next building to queue: a builder (the yard) if it has none, standing or queued;
+    /// else the first of the build order it lacks (counting standing and queued ones), once it lacks none the next of the expand order if there are credits
     /// to spare and a site for it; or a power plant if that one, or the player already, would
     /// be short of power. `None` when there is nothing to build and power suffices.
     fn next_building(&mut self, world: &World, home: (i32, i32)) -> Option<BuildingKind> {
@@ -70,6 +70,12 @@ impl Ai {
                     surplus += power_of(rules, kind);
                 }
             }
+        }
+        if !have.iter().any(|&(kind, _)| rules.is_builder(kind))
+            && let Some(builder) = (rules.building_kinds())
+                .find(|&kind| rules.is_builder(kind) && is_producible(rules, kind))
+        {
+            return Some(builder);
         }
         let mut wanted: Vec<(BuildingKind, u32)> = Vec::new();
         let want = self.config.build_order.iter().copied().find(|&kind| {
@@ -153,7 +159,10 @@ fn power_plant(rules: &Rules) -> Option<BuildingKind> {
 mod tests {
     use super::*;
     use crate::ai::AiConfig;
-    use crate::ai::tests::{P0, POST, REFINERY, YARD, base, config, queued};
+    use crate::ai::tests::{
+        FACTORY, P0, POST, REFINERY, UNIT, YARD, base, config, queued, rock_map, rules,
+    };
+    use crate::world::World;
 
     #[test]
     fn it_follows_the_build_order_with_power_first_when_short() {
@@ -196,6 +205,30 @@ mod tests {
         assert_eq!(
             built(9_000),
             [YARD, REFINERY, POST, REFINERY, POST, REFINERY]
+        );
+    }
+
+    #[test]
+    fn it_replaces_a_lost_yard_at_the_factory_first() {
+        // The yard is gone; a factory and a refinery are left.
+        let mut world = World::new(rules(), rock_map(40, 40), 1);
+        world.spawn_building(P0, FACTORY, (4, 4)).expect("rock");
+        world.spawn_building(P0, REFINERY, (8, 4)).expect("rock");
+        world.set_credits(P0, 100_000);
+        let mut ai = Ai::new(P0, config(&[REFINERY, POST]));
+        let mut items = Vec::new();
+        for _ in 0..200 {
+            let commands = ai.think(&world);
+            items.extend(queued(&commands));
+            world.step(&commands);
+        }
+        // The yard comes before any unit at the factory, and the build order goes on from it.
+        assert_eq!(items[0], Item::Building(YARD), "{items:?}");
+        let kinds: Vec<_> = world.buildings().iter().map(|b| b.kind).collect();
+        assert_eq!(kinds, [FACTORY, REFINERY, YARD, POST]);
+        assert!(
+            items.contains(&Item::Unit(UNIT)),
+            "units again after it: {items:?}"
         );
     }
 }

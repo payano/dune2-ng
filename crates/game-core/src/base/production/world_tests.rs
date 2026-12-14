@@ -22,18 +22,23 @@ const POST: Item = Item::Building(BuildingKind(2));
 
 /// A 16×12 rock world with player 0's yard at (2, 2) (covering 2..5) and `credits`.
 fn world(credits: u32) -> World {
+    let mut world = World::new(rules(), rock_map(), 3);
+    world
+        .spawn_building(P0, BuildingKind(0), (2, 2))
+        .expect("rock");
+    world.set_credits(P0, credits);
+    world
+}
+
+/// A 16×12 map of rock.
+fn rock_map() -> Map {
     let mut map = Map::new(16, 12);
     for y in 0..12 {
         for x in 0..16 {
             map.set_terrain(x, y, Terrain::Rock);
         }
     }
-    let mut world = World::new(rules(), map, 3);
-    world
-        .spawn_building(P0, BuildingKind(0), (2, 2))
-        .expect("rock");
-    world.set_credits(P0, credits);
-    world
+    map
 }
 
 fn queue(item: Item) -> Command {
@@ -360,4 +365,68 @@ fn a_walled_in_producer_keeps_its_unit_inside() {
     assert_eq!(world.units(), []);
     assert_eq!(production(&world).queue, [UNIT, UNIT]);
     assert_eq!(world.credits(P0), 900, "only the first is paid for");
+}
+
+/// #92: a player whose only building is a factory, the one maker of yards, makes a yard
+/// there, places it beside the factory and produces buildings from it again.
+#[test]
+fn a_player_without_a_yard_makes_one_at_the_factory() {
+    use crate::rules::{BuildingType, Recipe};
+    let mut rules = rules();
+    let yard_kind = BuildingKind(0);
+    let factory_kind = BuildingKind(3);
+    rules.buildings.push(BuildingType {
+        name: "factory".into(),
+        power: 0,
+        refinery: false,
+        ..rules.buildings[1].clone()
+    });
+    for unit in &mut rules.units {
+        unit.recipe = unit.recipe.map(|r| Recipe {
+            made_at: factory_kind,
+            ..r
+        });
+    }
+    rules.buildings[0].recipe = Some(Recipe {
+        made_at: factory_kind,
+        cost: 400,
+        ticks: 8,
+    });
+    assert!(rules.is_builder(yard_kind) && !rules.is_builder(factory_kind));
+    let yard = Item::Building(yard_kind);
+    // Only a factory (2×2 at (10, 2)) is left.
+    let mut world = World::new(rules, rock_map(), 3);
+    let factory = world
+        .spawn_building(P0, factory_kind, (10, 2))
+        .expect("rock");
+    world.set_credits(P0, 1000);
+    world.step(&[Command::Queue {
+        player: P0,
+        producer: factory,
+        item: yard,
+    }]);
+    run(&mut world, 10);
+    let at_factory = &world.building(factory).expect("the factory").production;
+    assert_eq!(at_factory.ready_building(world.rules()), Some(yard_kind));
+    assert_eq!(world.credits(P0), 600);
+    // Placed like any building: too far from the factory is refused, beside it is taken.
+    let place = |origin| Command::PlaceBuilding {
+        owner: P0,
+        kind: yard_kind,
+        origin,
+    };
+    world.step(&[place((1, 8))]);
+    assert_eq!(world.buildings().len(), 1);
+    world.step(&[place((6, 2))]);
+    let new_yard = world.building_at(6, 2).expect("the new yard").id;
+    assert_eq!(world.building(new_yard).expect("placed").kind, yard_kind);
+    // The new yard makes buildings again.
+    world.step(&[Command::Queue {
+        player: P0,
+        producer: new_yard,
+        item: POST,
+    }]);
+    run(&mut world, 3);
+    let at_yard = &world.building(new_yard).expect("the yard").production;
+    assert_eq!(at_yard.ready_building(world.rules()), Some(BuildingKind(2)));
 }

@@ -10,8 +10,8 @@ use alloc::string::ToString;
 
 pub(super) const P0: PlayerId = PlayerId(0);
 pub(super) const P1: PlayerId = PlayerId(1);
-/// Kinds of [`rules`]: the test rules' 3×3 yard (+20 power), 2×2 refinery (−10) and
-/// 1×1 post (+30), and a 2×2 factory (−5) made at the yard.
+/// Kinds of [`rules`]: the test rules' 3×3 yard (+20 power, made at the factory), 2×2
+/// refinery (−10) and 1×1 post (+30), and a 2×2 factory (−5) made at the yard.
 pub(super) const YARD: BuildingKind = BuildingKind(0);
 pub(super) const REFINERY: BuildingKind = BuildingKind(1);
 pub(super) const POST: BuildingKind = BuildingKind(2);
@@ -19,7 +19,8 @@ pub(super) const FACTORY: BuildingKind = BuildingKind(3);
 pub(super) const UNIT: UnitKind = UnitKind(0);
 pub(super) const HARVESTER: UnitKind = UnitKind(1);
 
-/// The crate's test rules with the units made at a factory instead of the yard.
+/// The crate's test rules with the units made at a factory instead of the yard, and the yard
+/// at the factory.
 pub(super) fn rules() -> Rules {
     let mut rules = crate::rules::tests::rules();
     rules.buildings.push(BuildingType {
@@ -34,6 +35,11 @@ pub(super) fn rules() -> Rules {
             ..unit.recipe.expect("made")
         });
     }
+    rules.buildings[0].recipe = Some(Recipe {
+        made_at: FACTORY,
+        cost: 1000,
+        ticks: 20,
+    });
     rules
 }
 

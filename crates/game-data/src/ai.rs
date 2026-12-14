@@ -162,7 +162,7 @@ mod tests {
             let def = (file.iter_mut().zip(Difficulty::ALL))
                 .find_map(|(def, d)| (d == level).then_some(def))
                 .expect("every level has settings");
-            def.build_order.push("construction_yard".into());
+            def.build_order.push("no_such_building".into());
             let message = problem(&file, &rules);
             assert!(message.starts_with(level.name()), "{message}");
         }
