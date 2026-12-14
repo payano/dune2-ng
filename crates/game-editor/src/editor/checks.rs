@@ -1,4 +1,4 @@
-//! The editor's live checks (M4-10): the start setup's checks on the edited map
+//! The editor's live checks: the start setup's checks on the edited map
 //! ([`game_setup::check`]), run again after every change on a background task (a 512-tile map
 //! takes a few hundred milliseconds), listed in the side panel and shown on the map: the
 //! areas no ramp joins to the main ground outlined in red, and a ring around every start with

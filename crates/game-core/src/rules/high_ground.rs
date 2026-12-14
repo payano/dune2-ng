@@ -4,7 +4,7 @@ use super::Rules;
 use crate::fx::Fx;
 use crate::map::relief::MAX_LEVEL;
 
-/// What standing on high ground gives a unit or building (M3-09): more sight, and more weapon
+/// What standing on high ground gives a unit or building: more sight, and more weapon
 /// range against targets below it. Heights count in plateau levels ([`Map::level_at`]).
 /// The default gives nothing.
 ///

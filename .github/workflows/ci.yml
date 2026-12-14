@@ -30,6 +30,10 @@ jobs:
         run: cargo fmt --all --check
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Docs
+        run: cargo doc --workspace --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
       - name: Tests (release)
         run: cargo test --workspace --release
       - name: game-core tests (dev, overflow checks)

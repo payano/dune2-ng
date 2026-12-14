@@ -1,21 +1,22 @@
 //! The AI's units: each idle unit producer makes harvesters up to the refineries' share,
-//! then a scout if one is due, else the armed unit type the player has fewest of, and rallies them on its doorstep.
-//! Only unit types the player's base level unlocks are made.
+//! then a scout if one is due, else the armed unit type the player has fewest of, and rallies them
+//! on its doorstep. Only unit types the player's base level unlocks are made.
 
 use alloc::vec::Vec;
 
 use super::Ai;
-use super::tiles::{centre, dist2, in_field, ring};
-use crate::base::building::Building;
+use super::tiles::in_field;
+use crate::base::building::{Building, Footprint};
 use crate::base::production::Item;
 use crate::command::Command;
 use crate::fx::FxVec;
+use crate::map::tile_distance_sq;
 use crate::rules::{BuildingKind, PlayerId, Rules, UnitKind};
 use crate::world::World;
 
 impl Ai {
-    /// Queues a unit at each idle unit producer, cancelling an item that blocks a needed harvester (see the
-    /// module docs), and keeps each one's rally point on its doorstep ([`door`]).
+    /// Queues a unit at each idle unit producer, cancelling an item that blocks a needed harvester
+    /// (see the module docs), and keeps each one's rally point on its doorstep ([`door`]).
     pub(super) fn produce(
         &self,
         world: &World,
@@ -134,10 +135,11 @@ fn door(
     field: Option<u32>,
     gather: Option<(i32, i32)>,
 ) -> Option<(i32, i32)> {
-    let to = gather.unwrap_or_else(|| centre(producer.origin, producer.size));
-    ring(producer.origin, producer.size)
+    let to = gather.unwrap_or_else(|| Footprint::new(producer.origin, producer.size).middle_tile());
+    Footprint::new(producer.origin, producer.size)
+        .ring()
         .filter(|&(x, y)| in_field(world, field, x, y))
-        .min_by_key(|&t| (dist2(t, to), t.1, t.0))
+        .min_by_key(|&t| (tile_distance_sq(t, to), t.1, t.0))
 }
 
 #[cfg(test)]

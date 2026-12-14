@@ -11,17 +11,18 @@ impl Rules {
     /// armour (`u16`), weapon (`u8` `0` for none, or `1` and the kind as `u16`) and sight
     /// (`i32`); the building count (`u64`), then per building its name, footprint width and
     /// height (`i32`), refinery flag (`u8`), power (`i32`), recipe, health (`u32`), armour
-    /// (`u16`), sight (`i32`), weapon (as a unit's) and wall flag (`u8`); then `build_distance` (`i32`) and `low_power_min_speed` (`u32`); the armour
-    /// count (`u64`) and each name; the weapon count (`u64`), then per weapon its name, damage
-    /// (`u32`), range, reload (`u32`), projectile speed, the versus count (`u64`) and each
-    /// percentage (`u32`); then `chase_range`, `wreck_ticks` and `ruin_ticks` (`u32`), `threat_margin` and
-    /// `threat_ticks` (`u32`); the high ground's `sight` (`i32`) and `range`; then the storm: `u8` `0` for none, or `1` followed by its
-    /// radius, speed, damage and interval (`u32`), the versus count (`u64`) and each
-    /// percentage (`u32`), the duration and the calm (`u32`); then the base levels: `u8` `0`
-    /// for none, or `1` followed by where they are made (`u16`), the upgrade count (`u64`)
-    /// and per upgrade its cost and ticks (`u32`), the needed building count (`u64`) and each
-    /// one (`u16`). A recipe is `u8` `0` for none, or `1` followed by `made_at` (`u16`), cost
-    /// and ticks (`u32`) and `needs_base` (`u8`).
+    /// (`u16`), sight (`i32`), weapon (as a unit's) and wall flag (`u8`); then `build_distance`
+    /// (`i32`) and `low_power_min_speed` (`u32`); the armour count (`u64`) and each name; the
+    /// weapon count (`u64`), then per weapon its name, damage (`u32`), range, reload (`u32`),
+    /// projectile speed, the versus count (`u64`) and each percentage (`u32`); then `chase_range`,
+    /// `wreck_ticks` and `ruin_ticks` (`u32`), `threat_margin` and `threat_ticks` (`u32`); the high
+    /// ground's `sight` (`i32`) and `range`; then the storm: `u8` `0` for none, or `1` followed by
+    /// its radius, speed, damage and interval (`u32`), the versus count (`u64`) and each percentage
+    /// (`u32`), the duration and the calm (`u32`); then the base levels: `u8` `0` for none, or `1`
+    /// followed by where they are made (`u16`), the upgrade count (`u64`) and per upgrade its cost
+    /// and ticks (`u32`), the needed building count (`u64`) and each one (`u16`). A recipe is `u8`
+    /// `0` for none, or `1` followed by `made_at` (`u16`), cost and ticks (`u32`) and `needs_base`
+    /// (`u8`).
     #[must_use]
     pub fn hash(&self) -> u64 {
         let mut hash = Fnv1a::new();

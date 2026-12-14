@@ -1,4 +1,4 @@
-//! The turntable preview of a unit's model (X-19): a camera of its own renders the model, as
+//! The turntable preview of a unit's model: a camera of its own renders the model, as
 //! the designer has it now, into an image the designer's panel shows. Built with the model
 //! kit like the game's units, on a plate with the unit's selection ring, in a team colour the
 //! panel picks; rebuilt whenever the recipe, the palette or the options change.
@@ -12,7 +12,7 @@ use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
 use bevy_egui::{EguiContexts, EguiTextureHandle, egui};
-use game_client::models::kit::{MeshData, PartMeshes};
+use game_client::models::parts::{self, Skin};
 use game_client::models::recipe::{Colour, Recipe, Shape};
 use game_client::models::{ModelRecipes, TeamColour};
 use std::collections::BTreeMap;
@@ -88,20 +88,10 @@ pub fn setup(
         Transform::default().looking_at(Vec3::new(0.5, -0.8, 0.35), Vec3::Y),
         RenderLayers::layer(LAYER),
     ));
-    let fixed = materials.add(StandardMaterial {
-        base_color: Color::WHITE,
-        perceptual_roughness: 0.75,
-        ..default()
-    });
+    let fixed = materials.add(parts::fixed_material());
     let teams = TeamColour::ALL
         .into_iter()
-        .map(|team| {
-            materials.add(StandardMaterial {
-                base_color: team.colour(),
-                perceptual_roughness: 0.55,
-                ..default()
-            })
-        })
+        .map(|team| materials.add(parts::team_material(team)))
         .collect();
     let plate = materials.add(StandardMaterial {
         base_color: Color::srgb(0.62, 0.55, 0.42),
@@ -235,44 +225,18 @@ pub fn rebuild(
             layer.clone(),
         ))
         .id();
-    let team = preview.teams[TeamColour::ALL
-        .iter()
-        .position(|t| *t == key.team)
-        .unwrap_or(0)]
-    .clone();
-    let mut add = |meshes_of: PartMeshes, parent: Entity, commands: &mut Commands| {
-        for (data, material) in [
-            (meshes_of.fixed, preview.fixed.clone()),
-            (meshes_of.team, team.clone()),
-        ] {
-            if !data.is_empty() {
-                commands.spawn((
-                    Mesh3d(meshes.add(MeshData::into_mesh(data))),
-                    MeshMaterial3d(material),
-                    layer.clone(),
-                    ChildOf(parent),
-                ));
-            }
-        }
-    };
-    let mut extras = blueprint.extras;
-    for part in blueprint.parts {
-        let entity = commands
-            .spawn((
-                part.name,
-                part.mount,
-                Visibility::default(),
-                layer.clone(),
-                ChildOf(root),
-            ))
-            .id();
-        add(part.meshes, entity, &mut commands);
-        for extra in extras.extract_if(.., |e| e.part == part.name) {
-            if key.extras.contains(&extra.name) {
-                add(extra.meshes, entity, &mut commands);
-            }
-        }
-    }
+    let extras: Vec<&str> = key.extras.iter().map(String::as_str).collect();
+    parts::spawn_with_extras(
+        &mut commands,
+        &Skin {
+            fixed: &preview.fixed,
+            team: &preview.teams[key.team.index()],
+            layers: Some(&layer),
+        },
+        &parts::assemble(blueprint, &mut meshes),
+        root,
+        &extras,
+    );
     // The plate it stands on (not turning) and its selection ring.
     let plate = Circle::new(0.95).mesh().resolution(48).build();
     let ring = Annulus::new(key.recipe.ring - 0.012, key.recipe.ring + 0.012)

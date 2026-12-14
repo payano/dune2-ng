@@ -21,7 +21,7 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::ui::RelativeCursorPosition;
 use game_core::{Map, Sight, Target, Terrain, Vision, World};
 
-use super::pings::{self, PING_COLOR, Pings};
+use super::pings::{self, PING_COLOUR, Pings};
 use super::style::{MARGIN, PANEL_BG};
 use super::{HudBlock, HudInputSet, HudPanelsSet};
 use crate::camera::{Lens, MapView};
@@ -58,7 +58,8 @@ const STORM_EDGE: [u8; 4] = [70, 48, 28, 230];
 /// Ground never seen.
 const SHROUD: [u8; 4] = [14, 12, 11, 255];
 
-pub struct MinimapPlugin;
+/// Draws the minimap and moves the camera to where it is clicked.
+pub(super) struct MinimapPlugin;
 
 impl Plugin for MinimapPlugin {
     fn build(&self, app: &mut App) {
@@ -79,17 +80,8 @@ impl Plugin for MinimapPlugin {
 /// proportion (at least one pixel); and the pixels per tile.
 pub fn image_size(width: i32, height: i32) -> (u32, u32, f32) {
     let longest = width.max(height).max(1);
-    #[expect(clippy::cast_precision_loss, reason = "map sides are at most 1024")]
     let scale = SIZE as f32 / longest as f32;
-    let side = |tiles: i32| {
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "positive and at most SIZE"
-        )]
-        let px = (tiles as f32 * scale).round().max(1.0) as u32;
-        px
-    };
+    let side = |tiles: i32| (tiles as f32 * scale).round().max(1.0) as u32;
     (side(width), side(height), scale)
 }
 
@@ -121,11 +113,6 @@ pub fn terrain_colour(terrain: Terrain, ore: u16, ore_full: u16, shade: f32) -> 
     out
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "clamped to 0..=255 first"
-)]
 fn to_byte(c: f32) -> u8 {
     (c.clamp(0.0, 1.0) * 255.0).round() as u8
 }
@@ -155,11 +142,6 @@ pub fn base_pixels(map: &Map, width: u32, height: u32, scale: f32, ore_full: u16
     for py in 0..height {
         for px in 0..width {
             let tile = |p: u32, side: i32| {
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    clippy::cast_precision_loss,
-                    reason = "pixel to tile, both small"
-                )]
                 let t = ((p as f32 + 0.5) / scale).floor() as i32;
                 t.clamp(0, side - 1)
             };
@@ -226,7 +208,6 @@ fn new_image(width: u32, height: u32) -> Image {
     )
 }
 
-#[expect(clippy::cast_precision_loss, reason = "pixel sizes")]
 fn node_size(width: u32, height: u32) -> (Val, Val) {
     (px(width as f32), px(height as f32))
 }
@@ -298,7 +279,6 @@ fn input(
     };
     let world = sim.world();
     let map = world.map();
-    #[expect(clippy::cast_precision_loss, reason = "map sides are at most 1024")]
     let map_size = Vec2::new(map.width() as f32, map.height() as f32);
     let at = view.normalized.map(|n| to_map(n, map_size));
     let over = view.cursor_over;
@@ -403,7 +383,7 @@ fn redraw(
     let now = time.elapsed_secs();
     for ping in &pings.0 {
         if let Some((size, alpha)) = pings::ring(ping.age(now)) {
-            let mut colour = rgba(PING_COLOR);
+            let mut colour = rgba(PING_COLOUR);
             colour[3] = to_byte(alpha);
             let radius = (pings::GROUND_RADIUS * 3.0 * size * minimap.scale).max(4.0 * size);
             canvas.circle(ping.at * minimap.scale, radius, colour);
@@ -432,11 +412,6 @@ pub fn fog_pixels(canvas: &mut Canvas, vision: &Vision, map_width: i32, scale: f
     for py in 0..canvas.height {
         for px in 0..canvas.width {
             let tile = |p: u32, side: i32| {
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    clippy::cast_precision_loss,
-                    reason = "pixel to tile, both small"
-                )]
                 let t = ((p as f32 + 0.5) / scale).floor() as i32;
                 t.clamp(0, side - 1)
             };

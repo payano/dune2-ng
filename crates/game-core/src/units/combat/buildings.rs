@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use super::{Line, armament};
 use crate::base::building::Building;
 use crate::base::power::Power;
-use crate::fx::{Fx, FxVec};
+use crate::fx::FxVec;
 use crate::rules::PlayerId;
 use crate::world::World;
 
@@ -15,9 +15,7 @@ use crate::world::World;
 /// footprint.
 #[must_use]
 pub fn muzzle(building: &Building) -> FxVec {
-    let (x, y) = building.origin;
-    let (w, h) = building.size;
-    FxVec::new(Fx::from_ratio(2 * x + w, 2), Fx::from_ratio(2 * y + h, 2))
+    building.footprint().centre()
 }
 
 impl World {
@@ -68,6 +66,7 @@ mod tests {
     use super::*;
     use crate::base::building::BuildingId;
     use crate::command::Order;
+    use crate::fx::Fx;
     use crate::map::{Map, Terrain};
     use crate::rules::BuildingKind;
     use crate::rules::tests::{TURRET, with_turret};

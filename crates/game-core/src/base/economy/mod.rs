@@ -1,8 +1,8 @@
 //! The economy: credits and the harvester loop.
 //!
 //! Every player has a credit balance ([`World::credits`](crate::World::credits)). Credits come
-//! from ore: harvesters (units whose type has [`HarvesterStats`](crate::HarvesterStats)) gather it from the map's ore
-//! layer and unload it at their owner's refineries (building types with
+//! from ore: harvesters (units whose type has [`HarvesterStats`](crate::HarvesterStats)) gather it
+//! from the map's ore layer and unload it at their owner's refineries (building types with
 //! [`BuildingType::refinery`](crate::BuildingType::refinery)), one credit per ore unit.
 //!
 //! # The loop ([`Job`])
@@ -70,7 +70,7 @@ use crate::units::combat::in_range;
 use crate::world::TICKS_PER_SECOND;
 
 pub use search::{THREAT_CLEARANCE, nearest_ore, ore_route};
-pub(crate) use search::{claimed_tiles, distance_sq, nearest_dock, touches};
+pub(crate) use search::{claimed_tiles, nearest_dock, touches};
 
 /// How many tiles a harvester's search for ore may reach (the nearest first, by path cost):
 /// a whole 256×256 map, so a harvester finds ore wherever its region has some, however far

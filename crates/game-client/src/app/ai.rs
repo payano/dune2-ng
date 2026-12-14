@@ -249,7 +249,7 @@ mod tests {
         run
     }
 
-    /// M3-07: AI against AI for 10 000 ticks, twice from the same start; the two runs must
+    /// AI against AI for 10 000 ticks, twice from the same start; the two runs must
     /// agree on the checksum after every tick. Exercises everything the AIs touch (building,
     /// production, harvesting, power, pathing, combat, destruction, fog) over a long game,
     /// where the determinism test's scripted 2000 ticks do not reach.
@@ -307,10 +307,9 @@ mod tests {
         })
     }
 
-    /// M3-14: AI against AI on seeds 0 to 5 (the shipped data and starting setup), no AI that
+    /// AI against AI on seeds 0 to 5 (the shipped data and starting setup), no AI that
     /// can build sits for a minute on the credits for any building of its build order while
-    /// the order is unfinished. Seeds 1 and 2 used to start a base where nothing more fit, and
-    /// its AI hoarded credits all game.
+    /// the order is unfinished, as one would whose base has no room for anything more.
     #[test]
     fn no_ai_sits_on_credits_with_its_build_order_unfinished() {
         let (rules, config) = shipped();
@@ -361,10 +360,6 @@ mod tests {
                 ais.iter().map(Ai::waves_sent).collect::<Vec<_>>(),
                 summary(&world)
             );
-            // M3-15 checked here that seed 3's player 0, which used to start with no ore of its
-            // own, finishes its build order. Since M3-18 its base stands near the centre, 23
-            // tiles from the enemy's, and it loses the opening tank fight; that every player
-            // starts with ore of its own is `game_setup`'s `every_players_nearest_ore_is_its_own`.
         }
         assert!(stalls.is_empty(), "AIs stalled:\n{}", stalls.join("\n"));
     }
@@ -382,9 +377,7 @@ mod tests {
         ] {
             let mut world = game_setup::start(seed, &rules).world;
             let mut ais = [Ai::new(PlayerId(1), config.clone())];
-            // Thirty minutes. Before M3-10 the third seed took about 23 of them: tanks below a
-            // plateau rim were found last. Since chasers drive to the nearest spot they can
-            // fire from, every seed is won in the first wave, in under four minutes.
+            // Thirty minutes at most; the first wave wins every seed, in under four.
             let ticks = play(&mut world, &mut ais, 3 * TEN_MINUTES, |_| Vec::new());
             println!(
                 "seed {seed:#x}: {ticks} ticks, {} waves: {}",
@@ -426,14 +419,14 @@ mod tests {
         world
     }
 
-    /// #12: AI against AI on seeds 0 to 23, each played twice with the sides swapped, for up
+    /// AI against AI on seeds 0 to 23, each played twice with the sides swapped, for up
     /// to twenty minutes; neither player wins clearly more than half the games decided (20 and
     /// 24 of 44). The site a player starts on decides most seeds whichever player holds it.
-    /// Player 1 used to win more: the path queue served first come, first served, and player
-    /// 1's AI thinks a tick before player 0's in every cycle, so when both sent tanks in the
-    /// same cycle player 1's set off first. That showed over seeds 0 to 99 (player 1 won from
+    /// A path queue served first come, first served would favour player 1, whose AI thinks a
+    /// tick before player 0's in every cycle. That shows over seeds 0 to 99 (player 1 wins from
     /// both sides on 7 seeds, player 0 on 2; 7 and 8 with turns), not on these 24, so the
-    /// queue's own test guards the cause: `players_take_turns_whatever_the_order_of_their_commands`.
+    /// queue's own test guards against it:
+    /// `players_take_turns_whatever_the_order_of_their_commands`.
     #[test]
     fn neither_player_wins_most_ai_games_from_both_sides() {
         let (rules, config) = shipped();

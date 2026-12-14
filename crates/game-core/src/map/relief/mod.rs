@@ -1,5 +1,5 @@
 //! A map's relief: a plateau level per tile and the ramps between levels, and the one rule
-//! that turns them into the [`Map`]'s corner heights (M4-08).
+//! that turns them into the [`Map`]'s corner heights.
 //!
 //! The generator, the map file loader and the map editor all describe relief this way and
 //! derive the corners with [`Relief::write_corners`], so a map can never hold heights that
@@ -223,7 +223,8 @@ impl Relief {
     }
 
     /// Whether `ramp` fits these levels on its own: all its lanes on the map, its approach and
-    /// top row at its level (at least 1), its run and foot one lower. Other ramps are not looked at.
+    /// top row at its level (at least 1), its run and foot one lower. Other ramps are not looked
+    /// at.
     ///
     /// # Errors
     /// The first tile, row by row from the approach, that is off the map or at the wrong level.

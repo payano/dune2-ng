@@ -41,7 +41,7 @@ pub use ai::{AiLevels, level_step, load_ai, load_shipped_ai, to_ai, to_ai_config
 pub use data_dir::find_data_dir;
 pub use decimal::Decimal;
 pub use difficulty::{ByDifficulty, Difficulty};
-pub use error::DataError;
+pub use error::{DataEntry, DataError, ValueProblem};
 pub use files::{
     AI_FILE, AiDef, AiFile, ArcDef, BUILDINGS_FILE, BaseLevelsDef, BuildDef, BuildingDef,
     BuildingsFile, HarvesterDef, LevelUpgradeDef, StormDef, TargetsDef, UNITS_FILE, UnitDef,

@@ -2,8 +2,9 @@
 //! less the share of their health they have lost.
 
 use super::Ai;
-use super::tiles::{centre, dist2};
 use crate::Target;
+use crate::base::building::Footprint;
+use crate::map::tile_distance_sq;
 use crate::map::vision::Remembered;
 use crate::rules::{Recipe, Rules};
 use crate::world::{Unit, World};
@@ -41,7 +42,11 @@ impl Ai {
     pub(super) fn enemy_strength(&self, world: &World, points: &[(i32, i32)], radius: i32) -> u64 {
         let me = self.player;
         let rules = world.rules();
-        let near = |t: (i32, i32)| points.iter().any(|&p| dist2(p, t) <= radius * radius);
+        let near = |t: (i32, i32)| {
+            points
+                .iter()
+                .any(|&p| tile_distance_sq(p, t) <= radius * radius)
+        };
         let units = strength(
             rules,
             world
@@ -52,7 +57,7 @@ impl Ai {
         );
         let turrets: u64 = world.vision(me).map_or(0, |v| {
             (v.remembered().iter())
-                .filter(|r| r.owner != me && near(centre(r.origin, r.size)))
+                .filter(|r| r.owner != me && near(Footprint::new(r.origin, r.size).middle_tile()))
                 .map(|r| turret_strength(rules, r))
                 .sum()
         });

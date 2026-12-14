@@ -1,5 +1,5 @@
-//! Low-poly models built from primitives (M1-24): unit models from the recipes in
-//! `assets/data/models.ron` ([`recipe`], X-01), building models in code (`structures`).
+//! Low-poly models built from primitives: unit models from the recipes in
+//! `assets/data/models.ron` ([`recipe`]), building models in code (`structures`).
 //!
 //! # The model interface
 //! Everything outside this module sees models only through:
@@ -14,10 +14,10 @@
 //!
 //! Buildings work the same way: [`spawn_building`] spawns the model of a sim building type
 //! ([`BuildingKind`]); the library builds one per type in the sim's rules at startup, from
-//! its `structures::Design` and footprint (`structures::blueprint`). Their root carries [`BuildingModel`],
-//! not [`Model`], so picking does not take them for units. A building can be spawned under
-//! construction: then it also gets its [`PartName::Scaffold`], and [`set_construction`] poses
-//! its parts for how far along it is ([`construction_pose`]).
+//! its `structures::Design` and footprint (`structures::blueprint`). Their root carries
+//! [`BuildingModel`], not [`Model`], so picking does not take them for units. A building can be
+//! spawned under construction: then it also gets its [`PartName::Scaffold`], and
+//! [`set_construction`] poses its parts for how far along it is ([`construction_pose`]).
 //!
 //! # Kinds without a model
 //! A unit's [`ModelKind`] comes from the [`Roster`], built from the same recipes as the library:
@@ -29,9 +29,9 @@
 //! Either way the sim is unaffected: models are only a view.
 //!
 //! Where the meshes come from is the library's business. Today [`ModelRecipes::blueprint`]
-//! and `structures::blueprint` build them with the [`kit`]; a loaded higher-poly glTF model can later fill the same
-//! [`Blueprint`] (one mesh per named part and material slot) and nothing that spawns or
-//! animates models changes.
+//! and `structures::blueprint` build them with the [`kit`]; a loaded higher-poly glTF model can
+//! later fill the same [`Blueprint`] (one mesh per named part and material slot) and nothing that
+//! spawns or animates models changes.
 //!
 //! # Team colour
 //! Every part has up to two meshes: fixed colours (vertex colours under one shared material)
@@ -39,6 +39,7 @@
 //! shared by all teams; only the material differs.
 
 pub mod kit;
+pub mod parts;
 pub mod recipe;
 mod roster;
 mod structures;
@@ -51,6 +52,7 @@ use game_core::BuildingKind;
 use serde::{Deserialize, Serialize};
 
 use kit::PartMeshes;
+use parts::{MeshPair, PartAsset, Skin, assemble, spawn_part, spawn_with_extras};
 
 use crate::fog::{FoggedMaterial, fogged};
 use crate::sim::Sim;
@@ -67,10 +69,7 @@ impl Plugin for ModelsPlugin {
         app.add_systems(Startup, build_library).add_systems(
             Update,
             (
-                build_library
-                    .run_if(recipes_replaced)
-                    .in_set(LibrarySet)
-                    .before(crate::view::units::UnitsSet),
+                build_library.run_if(recipes_replaced).in_set(LibrarySet),
                 aim_turrets,
             ),
         );
@@ -78,7 +77,8 @@ impl Plugin for ModelsPlugin {
 }
 
 /// Where the library is built again after [`ModelRecipes`] changed: systems replacing the
-/// recipes (and the [`Roster`] that goes with them) run before it.
+/// recipes (and the [`Roster`] that goes with them) run before it, and those drawing models
+/// after it.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct LibrarySet;
 
@@ -96,6 +96,7 @@ pub enum TeamColour {
 }
 
 impl TeamColour {
+    /// Every team colour, in [`TeamColour::index`] order.
     pub const ALL: [TeamColour; 4] = [
         TeamColour::Blue,
         TeamColour::Red,
@@ -114,7 +115,8 @@ impl TeamColour {
         }
     }
 
-    fn index(self) -> usize {
+    /// Its place in [`TeamColour::ALL`].
+    pub fn index(self) -> usize {
         self as usize
     }
 }
@@ -149,6 +151,7 @@ pub struct ExtraBlueprint {
     pub meshes: PartMeshes,
 }
 
+/// A part's meshes, and where the model carries it.
 pub struct PartBlueprint {
     pub name: PartName,
     pub mount: Transform,
@@ -203,32 +206,19 @@ struct ModelAsset {
     parts: Vec<PartAsset>,
 }
 
-struct PartAsset {
-    name: PartName,
-    mount: Transform,
-    meshes: MeshPair,
-    /// The extras that go on this part, by name.
-    extras: Vec<(String, MeshPair)>,
-}
-
-/// A fixed-colour and a team-coloured mesh, either possibly empty.
-#[derive(Clone, Default)]
-struct MeshPair {
-    fixed: Option<Handle<Mesh>>,
-    team: Option<Handle<Mesh>>,
-}
-
 impl ModelLibrary {
-    /// The materials for fixed and team-coloured meshes: `team`'s, or charred for `None`.
-    fn materials(&self, team: Option<TeamColour>) -> ModelMaterials<'_> {
+    /// What models in `team`'s colour are drawn with; charred for `None`.
+    fn skin(&self, team: Option<TeamColour>) -> Skin<'_, FoggedMaterial> {
         match team {
-            Some(team) => ModelMaterials {
+            Some(team) => Skin {
                 fixed: &self.fixed_material,
                 team: &self.team_materials[team.index()],
+                layers: None,
             },
-            None => ModelMaterials {
+            None => Skin {
                 fixed: &self.charred_material,
                 team: &self.charred_material,
+                layers: None,
             },
         }
     }
@@ -278,38 +268,13 @@ fn build_library(
     recipes: Res<ModelRecipes>,
     sim: Option<Res<Sim>>,
 ) {
-    let mut add = |data: kit::MeshData| (!data.is_empty()).then(|| meshes.add(data.into_mesh()));
-    let mut pair = |m: PartMeshes| MeshPair {
-        fixed: add(m.fixed),
-        team: add(m.team),
-    };
-    let mut assets = |blueprint: Blueprint| -> Vec<PartAsset> {
-        let mut extras: Vec<(PartName, String, MeshPair)> = blueprint
-            .extras
-            .into_iter()
-            .map(|e| (e.part, e.name, pair(e.meshes)))
-            .collect();
-        blueprint
-            .parts
-            .into_iter()
-            .map(|part| PartAsset {
-                name: part.name,
-                mount: part.mount,
-                meshes: pair(part.meshes),
-                extras: extras
-                    .extract_if(.., |(on, ..)| *on == part.name)
-                    .map(|(_, name, meshes)| (name, meshes))
-                    .collect(),
-            })
-            .collect()
-    };
     let models = recipes
         .recipes()
         .iter()
         .map(|recipe| ModelAsset {
             name: recipe.name.clone(),
             ring: recipe.ring,
-            parts: assets(recipes.blueprint(recipe)),
+            parts: assemble(recipes.blueprint(recipe), &mut meshes),
         })
         .collect();
     // Building types come from the sim's rules, which stay the same for the whole run
@@ -327,25 +292,17 @@ fn build_library(
                         ty.name
                     );
                 }
-                assets(structures::blueprint(design, ty.width, ty.height))
+                assemble(
+                    structures::blueprint(design, ty.width, ty.height),
+                    &mut meshes,
+                )
             })
             .collect()
     });
-    // Vertex colours carry the fixed colours, so this material is white.
-    let fixed_material = materials.add(fogged(StandardMaterial {
-        base_color: Color::WHITE,
-        perceptual_roughness: 0.75,
-        ..default()
-    }));
+    let fixed_material = materials.add(fogged(parts::fixed_material()));
     let team_materials = TeamColour::ALL
         .into_iter()
-        .map(|team| {
-            materials.add(fogged(StandardMaterial {
-                base_color: team.colour(),
-                perceptual_roughness: 0.55,
-                ..default()
-            }))
-        })
+        .map(|team| materials.add(fogged(parts::team_material(team))))
         .collect();
     // Multiplies the vertex colours, so the fixed colours stay faintly visible in the soot.
     let charred_material = materials.add(fogged(StandardMaterial {
@@ -356,7 +313,7 @@ fn build_library(
     let wall_join = PartAsset {
         name: PartName::Join,
         mount: Transform::IDENTITY,
-        meshes: pair(structures::wall_join()),
+        meshes: MeshPair::upload(structures::wall_join(), &mut meshes),
         extras: Vec::new(),
     };
     commands.insert_resource(ModelLibrary {
@@ -404,17 +361,13 @@ pub fn spawn_model_with(
             Visibility::default(),
         ))
         .id();
-    let materials = library.materials(Some(team));
-    for part in &model.parts {
-        let entity = spawn_part(commands, materials, part, part.mount, root);
-        for (_, meshes) in part
-            .extras
-            .iter()
-            .filter(|(n, _)| extras.contains(&n.as_str()))
-        {
-            spawn_meshes(commands, materials, meshes, entity);
-        }
-    }
+    spawn_with_extras(
+        commands,
+        &library.skin(Some(team)),
+        &model.parts,
+        root,
+        extras,
+    );
     root
 }
 
@@ -439,7 +392,7 @@ pub fn spawn_wreck(
         .id();
     spawn_parts(
         commands,
-        library.materials(None),
+        &library.skin(None),
         library.parts(kind),
         root,
         None,
@@ -474,7 +427,7 @@ pub fn spawn_ruin(
             PartName::Foundation | PartName::Scaffold => 1.0,
         };
         let mount = part.mount * Transform::from_scale(Vec3::new(1.0, squash, 1.0));
-        spawn_part(commands, library.materials(None), part, mount, root);
+        spawn_part(commands, &library.skin(None), part, mount, root);
     }
     Some(root)
 }
@@ -505,7 +458,7 @@ pub fn spawn_building(
         .filter(|p| construction.is_some() || p.name != PartName::Scaffold);
     spawn_parts(
         commands,
-        library.materials(Some(team)),
+        &library.skin(Some(team)),
         parts,
         root,
         construction,
@@ -530,7 +483,7 @@ pub fn spawn_wall_join(
     };
     spawn_part(
         commands,
-        library.materials(Some(team)),
+        &library.skin(Some(team)),
         &library.wall_join,
         mount,
         root,
@@ -583,18 +536,10 @@ pub fn set_construction(
     }
 }
 
-/// The materials a model's meshes are drawn with.
-#[derive(Clone, Copy)]
-struct ModelMaterials<'a> {
-    fixed: &'a Handle<FoggedMaterial>,
-    team: &'a Handle<FoggedMaterial>,
-}
-
-/// Spawns `parts` under `root`, each with its fixed and team meshes in their `materials`, posed for
-/// `construction` if given.
+/// Spawns `parts` under `root`, drawn with `skin` and posed for `construction` if given.
 fn spawn_parts<'a>(
     commands: &mut Commands,
-    materials: ModelMaterials<'_>,
+    skin: &Skin<'_, FoggedMaterial>,
     parts: impl IntoIterator<Item = &'a PartAsset>,
     root: Entity,
     construction: Option<f32>,
@@ -604,44 +549,7 @@ fn spawn_parts<'a>(
             Some(p) => part.mount * construction_pose(part.name, p),
             None => part.mount,
         };
-        spawn_part(commands, materials, part, mount, root);
-    }
-}
-
-/// Spawns `part` under `root` at `mount`, with its meshes in `materials`. Returns the part's
-/// entity.
-fn spawn_part(
-    commands: &mut Commands,
-    materials: ModelMaterials<'_>,
-    part: &PartAsset,
-    mount: Transform,
-    root: Entity,
-) -> Entity {
-    let entity = commands
-        .spawn((part.name, mount, Visibility::default(), ChildOf(root)))
-        .id();
-    spawn_meshes(commands, materials, &part.meshes, entity);
-    entity
-}
-
-/// Spawns `meshes` in `materials` under `parent`.
-fn spawn_meshes(
-    commands: &mut Commands,
-    materials: ModelMaterials<'_>,
-    meshes: &MeshPair,
-    parent: Entity,
-) {
-    for (mesh, material) in [
-        (&meshes.fixed, materials.fixed),
-        (&meshes.team, materials.team),
-    ] {
-        if let Some(mesh) = mesh {
-            commands.spawn((
-                Mesh3d(mesh.clone()),
-                MeshMaterial3d(material.clone()),
-                ChildOf(parent),
-            ));
-        }
+        spawn_part(commands, skin, part, mount, root);
     }
 }
 

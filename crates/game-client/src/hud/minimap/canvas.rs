@@ -46,13 +46,7 @@ impl Canvas {
     /// A one-pixel line from `a` to `b` (pixel coordinates).
     pub fn line(&mut self, a: Vec2, b: Vec2, colour: [u8; 4]) {
         let steps = (b - a).abs().max_element().ceil().max(1.0);
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "a pixel count"
-        )]
         for i in 0..=steps as u32 {
-            #[expect(clippy::cast_precision_loss, reason = "a pixel count")]
             self.blend(to_px(a.lerp(b, i as f32 / steps)), colour);
         }
     }
@@ -73,13 +67,7 @@ impl Canvas {
     /// A one-pixel circle around `centre` (pixels).
     pub fn circle(&mut self, centre: Vec2, radius: f32, colour: [u8; 4]) {
         let steps = (radius * std::f32::consts::TAU).ceil().max(8.0);
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "a pixel count"
-        )]
         for i in 0..steps as u32 {
-            #[expect(clippy::cast_precision_loss, reason = "a pixel count")]
             let angle = i as f32 / steps * std::f32::consts::TAU;
             self.blend(to_px(centre + Vec2::from_angle(angle) * radius), colour);
         }

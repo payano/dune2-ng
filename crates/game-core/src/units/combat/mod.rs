@@ -1,5 +1,5 @@
-//! Combat: health, armour, weapons and projectiles (M3-01), and how armed units pick, chase
-//! and fire at targets (M3-02).
+//! Combat: health, armour, weapons and projectiles, and how armed units pick, chase
+//! and fire at targets.
 //!
 //! # Health and armour
 //! Every unit and building has hit points ([`Unit::health`], [`Building::health`]), starting
@@ -75,25 +75,26 @@
 //!   enemies within range.
 //!
 //! A unit keeps its aim while that still qualifies, otherwise picks the nearest enemy that
-//! does: units before buildings, walls last, ties to the lower id. Enemies are everything of another
-//! player; outside an attack order, only those its owner sees qualify (see
+//! does: units before buildings, walls last, ties to the lower id. Enemies are everything of
+//! another player; outside an attack order, only those its owner sees qualify (see
 //! [`vision`](crate::map::vision)). An attack order needs a target the player sees when it is
-//! given, but is then followed out of sight. A unit chasing an aim out of range drives to it (a unit's position, or the
-//! passable tile next to a building nearest to the chaser) and asks for a new path when its
-//! quarry has moved more than a tile from where it was heading; in range, it stops.
+//! given, but is then followed out of sight. A unit chasing an aim it cannot fire at drives to the
+//! nearest tile it could fire from, or, if there is none, to the aim itself (a unit's position, or
+//! the passable tile next to a building nearest to the chaser). It looks for another spot once it
+//! could not fire from where it is heading any more; when it can fire, it stops.
 //!
 //! # Armed buildings
 //! A building whose type has a weapon ([`BuildingType::weapon`](crate::BuildingType::weapon))
 //! fights like a unit without orders, from the middle of its footprint ([`muzzle`]): after
 //! the units, in id order, it keeps its aim ([`Building::aim`]) while that is an enemy its
-//! owner sees within range, else picks the nearest such enemy (units before buildings, walls last, ties
-//! to the lower id), and fires when the aim is in range and its cooldown
+//! owner sees within range, else picks the nearest such enemy (units before buildings, walls last,
+//! ties to the lower id), and fires when the aim is in range and its cooldown
 //! ([`Building::cooldown`]) is zero. Its reload needs power: while its owner is short
-//! ([`Power::is_short`](crate::Power::is_short), counted when it aims) the cooldown counts
-//! down only on the ticks the owner's production advances
-//! ([`Power::advances`](crate::Power::advances)), so it reloads at the production speed, never
-//! below [`low_power_min_speed`](crate::Rules::low_power_min_speed) percent. It keeps aiming
-//! meanwhile, and a loaded weapon fires at once.
+//! ([`Power::is_short`](crate::Power::is_short), counted when it aims) the cooldown counts down
+//! only on the ticks the owner's production advances ([`Power::advances`](crate::Power::advances)),
+//! so it reloads at the production speed, never below
+//! [`low_power_min_speed`](crate::Rules::low_power_min_speed) percent. It keeps aiming meanwhile,
+//! and a loaded weapon fires at once.
 //!
 //! # Code
 //! This module holds the shared vocabulary (targets, projectiles, ranges); `search` finds
@@ -177,14 +178,7 @@ pub enum Course {
 /// Whether `to` is within `range` of `from` (inclusive).
 #[must_use]
 pub fn in_range(from: FxVec, to: FxVec, range: Fx) -> bool {
-    distance_sq(from, to) <= square(range)
-}
-
-/// The squared distance in raw units squared. Exact: positions are within a map.
-fn distance_sq(a: FxVec, b: FxVec) -> i64 {
-    let dx = i64::from(b.x.raw()) - i64::from(a.x.raw());
-    let dy = i64::from(b.y.raw()) - i64::from(a.y.raw());
-    dx * dx + dy * dy
+    from.distance_sq(to) <= square(range)
 }
 
 fn square(v: Fx) -> i64 {

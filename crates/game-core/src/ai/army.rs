@@ -6,10 +6,12 @@ use core::cmp::Reverse;
 
 use super::Ai;
 use super::strength::strength;
-use super::tiles::{RALLY_SEARCH, centre, dist2, in_field, is_open, isqrt};
+use super::tiles::{RALLY_SEARCH, in_field, is_open};
 use super::wave::Wave;
+use crate::base::building::Footprint;
 use crate::command::{Command, Order};
 use crate::fx::FxVec;
+use crate::map::tile_distance_sq;
 use crate::rules::PlayerId;
 use crate::units::path::Distances;
 use crate::world::{Unit, UnitId, World};
@@ -33,7 +35,7 @@ impl Ai {
         let map = world.map();
         let mid = (map.width() / 2, map.height() / 2);
         let (dx, dy) = (mid.0 - home.0, mid.1 - home.1);
-        let len = isqrt(dx * dx + dy * dy).max(1);
+        let len = (dx * dx + dy * dy).isqrt().max(1);
         let d = self.config.rally_distance;
         let point = (home.0 + dx * d / len, home.1 + dy * d / len);
         (-RALLY_SEARCH..=RALLY_SEARCH)
@@ -41,7 +43,7 @@ impl Ai {
                 (-RALLY_SEARCH..=RALLY_SEARCH).map(move |dx| (point.0 + dx, point.1 + dy))
             })
             .filter(|&(x, y)| in_field(world, field, x, y))
-            .min_by_key(|&t| (dist2(t, point), t.1, t.0))
+            .min_by_key(|&t| (tile_distance_sq(t, point), t.1, t.0))
             .map(|point| self.higher_ground(world, point))
     }
 
@@ -55,16 +57,24 @@ impl Ai {
         let level = map.level_at(point.0, point.1);
         let mut higher: Vec<(i32, i32)> = (-radius..=radius)
             .flat_map(|dy| (-radius..=radius).map(move |dx| (point.0 + dx, point.1 + dy)))
-            .filter(|&t| dist2(t, point) <= radius * radius)
+            .filter(|&t| tile_distance_sq(t, point) <= radius * radius)
             .filter(|&(x, y)| is_open(world, x, y) && map.level_at(x, y) > level)
             .collect();
         if higher.is_empty() {
             return point;
         }
-        higher.sort_by_key(|&t| (Reverse(map.level_at(t.0, t.1)), dist2(t, point), t.1, t.0));
+        higher.sort_by_key(|&t| {
+            (
+                Reverse(map.level_at(t.0, t.1)),
+                tile_distance_sq(t, point),
+                t.1,
+                t.0,
+            )
+        });
         let drive = Distances::within(map, point, HIGH_GROUND_DETOUR * (radius + 1));
         let near = |&t: &(i32, i32)| {
-            (drive.tiles(t)).is_some_and(|d| d <= HIGH_GROUND_DETOUR * (isqrt(dist2(t, point)) + 1))
+            (drive.tiles(t))
+                .is_some_and(|d| d <= HIGH_GROUND_DETOUR * (tile_distance_sq(t, point).isqrt() + 1))
         };
         higher.into_iter().find(near).unwrap_or(point)
     }
@@ -123,7 +133,8 @@ impl Ai {
         // There: near the point, or as near as the crowd and the ground let it come.
         let r2 = self.config.muster_radius * self.config.muster_radius;
         let there = |u: &&Unit| {
-            dist2(u.pos.tile(), gather) <= r2 || (u.order == Some(guard) && u.target.is_none())
+            tile_distance_sq(u.pos.tile(), gather) <= r2
+                || (u.order == Some(guard) && u.target.is_none())
         };
         let mustered = ids(at_home.iter().copied().filter(there));
         if !mustered.is_empty() && mustered.len() >= self.next_wave as usize {
@@ -137,7 +148,7 @@ impl Ai {
     /// [`AiConfig::defence_radius`](super::AiConfig::defence_radius) of one of its buildings.
     fn base_threat(&self, world: &World, home: (i32, i32)) -> Option<FxVec> {
         let bases: Vec<(i32, i32)> = (self.own_buildings(world))
-            .map(|b| centre(b.origin, b.size))
+            .map(|b| Footprint::new(b.origin, b.size).middle_tile())
             .collect();
         self.enemy_near(world, home, &bases, self.config.defence_radius, false)
     }
@@ -183,8 +194,10 @@ impl Ai {
             .iter()
             .filter(|u| u.owner != me && world.sees(me, crate::Target::Unit(u.id)))
             .filter(|u| !armed || world.rules().unit_weapon(u.kind).is_some())
-            .filter(|u| (points.iter()).any(|&p| dist2(p, u.pos.tile()) <= radius * radius))
-            .min_by_key(|u| (dist2(home, u.pos.tile()), u.id))
+            .filter(|u| {
+                (points.iter()).any(|&p| tile_distance_sq(p, u.pos.tile()) <= radius * radius)
+            })
+            .min_by_key(|u| (tile_distance_sq(home, u.pos.tile()), u.id))
             .map(|u| u.pos)
     }
 }

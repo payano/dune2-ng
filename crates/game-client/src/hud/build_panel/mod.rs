@@ -1,11 +1,11 @@
-//! Production panel (M2-07): the local player's queues, in the heads-up interface's
+//! Production panel: the local player's queues, in the heads-up interface's
 //! bottom-right corner (credits, power and base level are in its top bar).
 //!
 //! One section per producer building of the local player (construction yard, factory), each
 //! with a button per item it makes ([`items`]). A button shows the item's name, cost and state
-//! ([`status`](mod@status)): how many are queued, the progress of the one in production (also as a bar),
-//! *waiting for money*, *low power*, or *ready* for a building that waits to be placed; an idle
-//! building's button shows the power it supplies or uses. The yard lists the upgrade to the
+//! ([`status`](mod@status)): how many are queued, the progress of the one in production (also as a
+//! bar), *waiting for money*, *low power*, or *ready* for a building that waits to be placed; an
+//! idle building's button shows the power it supplies or uses. The yard lists the upgrade to the
 //! next base level (#30) like any item.
 //!
 //! A locked item (one that needs a higher base level, or an upgrade whose buildings are
@@ -51,8 +51,8 @@ const BUTTON_LOCKED: Color = Color::srgba(0.11, 0.11, 0.12, 0.95);
 /// A locked item's name and cost.
 const LOCKED_TEXT: Color = Color::srgb(0.45, 0.45, 0.44);
 const BAR: Color = Color::srgb(0.4, 0.85, 1.0);
-/// Width of an item button, logical pixels.
-/// Wide enough for the longest word of a name and a four-digit cost ("Construction 2500").
+/// Width of an item button, logical pixels: wide enough for the longest word of a name and a
+/// four-digit cost ("Construction 2500").
 const BUTTON_WIDTH: f32 = 148.0;
 /// Height of an item button whose name fits on one line, logical pixels.
 const BUTTON_MIN_HEIGHT: f32 = 42.0;
@@ -61,12 +61,12 @@ const COST_GAP: f32 = 6.0;
 /// Item buttons per row.
 const COLUMNS: usize = 4;
 
-pub struct BuildPanelPlugin;
+/// The build panel: what each producer can make, its queue and its rally point.
+pub(super) struct BuildPanelPlugin;
 
 impl Plugin for BuildPanelPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<CursorMode>()
-            .add_systems(Startup, (spawn_panel, rally::spawn_flag_assets))
+        app.add_systems(Startup, (spawn_panel, rally::spawn_flag_assets))
             .add_systems(
                 Update,
                 (

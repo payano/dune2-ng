@@ -1,4 +1,4 @@
-//! The Start tool (M4-10): a click places a start position, up to [`MAX_STARTS`], on sand too
+//! The Start tool: a click places a start position, up to [`MAX_STARTS`], on sand too
 //! (#60): it lays a rock pad under the construction yard where the ground is not bare rock
 //! ([`start_spot`]), then the rock its base needs to build on, as a generated map's cramped
 //! bases get it ([`game_setup::room_to_build`]), then its standard base as placed pieces
@@ -7,7 +7,7 @@
 //! of its player (onto flat rock only, so a drag leaves no trail of rock, and only where every
 //! piece fits); a right click takes it away (with what is placed for its player).
 
-use game_core::{PlaceError, PlayerId, Terrain, World};
+use game_core::{Footprint, PlaceError, PlayerId, Terrain, World};
 use game_data::map_file::{MAX_STARTS, Placed};
 use game_setup::{PieceProblem, START_BUILDING};
 
@@ -100,7 +100,7 @@ pub fn start_spot(
     starts: &[(i32, i32)],
     tile: (i32, i32),
 ) -> Result<StartSpot, StartSpotError> {
-    let Some((_, (w, h))) = yard_at(world, tile) else {
+    let Some(Footprint { size: (w, h), .. }) = yard_at(world, tile) else {
         return Err(StartSpotError::NoYardType);
     };
     let map = world.map();
@@ -148,11 +148,7 @@ pub fn start_spot(
 
 /// The tiles of the yard centred on `at`, row by row; none if the rules have no yard.
 fn yard_tiles(world: &World, at: (i32, i32)) -> Vec<(i32, i32)> {
-    yard_at(world, at).map_or_else(Vec::new, |((x0, y0), (w, h))| {
-        (y0..y0 + h)
-            .flat_map(|y| (x0..x0 + w).map(move |x| (x, y)))
-            .collect()
-    })
+    yard_at(world, at).map_or_else(Vec::new, |yard| yard.tiles().collect())
 }
 
 /// Moves start `i` to `tile`, with every building and unit of its player by the same step, if
@@ -233,13 +229,13 @@ pub fn start_under(starts: &[(i32, i32)], tile: (i32, i32)) -> Option<usize> {
         .min_by_key(|&i| (starts[i].0 - tile.0).pow(2) + (starts[i].1 - tile.1).pow(2))
 }
 
-/// The footprint (origin, size) of the construction yard centred on start `at`, as a game puts
+/// The footprint of the construction yard centred on start `at`, as a game puts
 /// it; `None` if the rules have no yard.
-pub fn yard_at(world: &World, at: (i32, i32)) -> Option<((i32, i32), (i32, i32))> {
+pub fn yard_at(world: &World, at: (i32, i32)) -> Option<Footprint> {
     let kind = world.rules().building_kind(START_BUILDING)?;
     let ty = world.rules().building(kind)?;
     let (w, h) = (ty.width, ty.height);
-    Some(((at.0 - w / 2, at.1 - h / 2), (w, h)))
+    Some(Footprint::new((at.0 - w / 2, at.1 - h / 2), (w, h)))
 }
 
 /// Whether a start can go on `tile` (start `moving` of `starts` moved there, or a new one): the
@@ -254,7 +250,11 @@ pub fn start_fits(
     moving: Option<usize>,
     tile: (i32, i32),
 ) -> Result<(), StartSpotError> {
-    let Some((origin, (w, h))) = yard_at(world, tile) else {
+    let Some(Footprint {
+        origin,
+        size: (w, h),
+    }) = yard_at(world, tile)
+    else {
         return Err(StartSpotError::NoYardType);
     };
     let others = (0..starts.len()).filter(|&i| Some(i) != moving);
@@ -493,7 +493,10 @@ mod tests {
         assert!(does_not_fit((0, 0)));
         assert!(does_not_fit((40, 5)));
         // The yard is centred on the start.
-        assert_eq!(yard_at(&world, (10, 10)), Some(((9, 9), (3, 3))));
+        assert_eq!(
+            yard_at(&world, (10, 10)),
+            Some(Footprint::new((9, 9), (3, 3)))
+        );
         assert_eq!(start_under(starts, (17, 15)), Some(0));
         assert_eq!(start_under(starts, (18, 16)), None);
     }

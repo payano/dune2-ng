@@ -1,4 +1,4 @@
-//! Game speed (M1-14): P pauses, − and + (main row or keypad) step from 0.5× to 8×.
+//! Game speed: P pauses, − and + (main row or keypad) step from 0.5× to 8×.
 //!
 //! Speed scales Bevy's virtual time, which feeds the fixed-timestep accumulator: at 2× twice
 //! as many ticks run per real second; a tick's contents never change, so the simulation stays
@@ -9,6 +9,7 @@
 use bevy::input::keyboard::Key;
 use bevy::prelude::*;
 
+/// Pauses the game and resumes it.
 pub const PAUSE_KEY: KeyCode = KeyCode::KeyP;
 /// The keypad's − and +, by position (in case the keypad types no character).
 const KEYPAD: [(KeyCode, i32); 2] = [(KeyCode::NumpadSubtract, -1), (KeyCode::NumpadAdd, 1)];
@@ -18,7 +19,8 @@ pub const STEPS: [f32; 8] = [0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 8.0];
 /// Index of 1× in [`STEPS`].
 const NORMAL: usize = 2;
 
-pub struct SpeedPlugin;
+/// Changes the game speed and pauses from the keyboard.
+pub(super) struct SpeedPlugin;
 
 impl Plugin for SpeedPlugin {
     fn build(&self, app: &mut App) {
@@ -51,6 +53,7 @@ impl GameSpeed {
         STEPS[self.step]
     }
 
+    /// The next speed up; the fastest stays.
     pub fn faster(self) -> GameSpeed {
         GameSpeed {
             step: (self.step + 1).min(STEPS.len() - 1),
@@ -58,6 +61,7 @@ impl GameSpeed {
         }
     }
 
+    /// The next speed down; the slowest stays.
     pub fn slower(self) -> GameSpeed {
         GameSpeed {
             step: self.step.saturating_sub(1),

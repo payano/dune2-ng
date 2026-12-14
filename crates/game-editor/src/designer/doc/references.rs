@@ -1,4 +1,4 @@
-//! References between the designer's entries stay whole (X-18): where an entry is named
+//! References between the designer's entries stay whole: where an entry is named
 //! ([`DataDoc::uses`], which keeps a named entry from being deleted), and a rename that
 //! carries through to everything naming it ([`DataDoc::rename`]).
 
@@ -69,8 +69,8 @@ impl DataDoc {
 
     /// Renames entry `i` of `table` to `to`, and everything that names it: units' and
     /// buildings' armour, weapon and made-at, weapons' and the storm's `versus`, the base
-    /// levels' made-at and needs, the AI's build order, and a unit's model (unless another model already has the new name: the unit is then drawn
-    /// with that one).
+    /// levels' made-at and needs, the AI's build order, and a unit's model (unless another model
+    /// already has the new name: the unit is then drawn with that one).
     ///
     /// # Errors
     /// `to` is empty or already names another entry of `table`.

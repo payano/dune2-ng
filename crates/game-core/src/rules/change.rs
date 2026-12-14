@@ -67,6 +67,22 @@ impl fmt::Display for RulesChangeError {
         }
     }
 }
+
+impl core::error::Error for RulesChangeError {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        match self {
+            RulesChangeError::Invalid(error) => Some(error),
+            RulesChangeError::Types(_)
+            | RulesChangeError::Footprint(_)
+            | RulesChangeError::Harvester(_)
+            | RulesChangeError::Armed(_)
+            | RulesChangeError::Role(_)
+            | RulesChangeError::MadeAt(_)
+            | RulesChangeError::BaseLevels => None,
+        }
+    }
+}
+
 impl Rules {
     /// Whether `new` can replace these rules in a running world ([`Command::SetRules`]):
     /// valid, and keeping every type and what a world builds around it (see

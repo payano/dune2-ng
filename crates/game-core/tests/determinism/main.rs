@@ -1,4 +1,4 @@
-//! Determinism test (M1-08): the guard for every later simulation change.
+//! Determinism test: the guard for every later simulation change.
 //!
 //! A scenario is a rules table, a generated map, a world seed, a construction yard, a
 //! refinery and a factory per player, starting credits, a set of spawned units (some of them
@@ -15,6 +15,11 @@
 //! and holds the determinism checks and the frozen values.
 //!
 //! Uses only the crate's public API, as a peer or a replay player would.
+
+#![allow(
+    clippy::unwrap_used,
+    reason = "the whole crate is a test; clippy only exempts `#[test]` functions here"
+)]
 
 mod coverage;
 mod rules;

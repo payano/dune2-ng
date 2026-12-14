@@ -145,7 +145,8 @@ pub struct UnitType {
     pub name: String,
     /// Maximum distance moved per tick, in tiles. Non-negative.
     pub speed: Fx,
-    /// Set for units that gather ore and bring it to refineries (see [`economy`](crate::base::economy)).
+    /// Set for units that gather ore and bring it to refineries (see
+    /// [`economy`](crate::base::economy)).
     pub harvester: Option<HarvesterStats>,
     /// Where and for what the unit is produced; `None` for units only placed at setup.
     pub recipe: Option<Recipe>,
@@ -211,7 +212,8 @@ pub struct BuildingType {
     /// [`vision`](crate::map::vision)). `1..=`[`Rules::MAX_SIGHT`].
     pub sight: i32,
     /// The weapon it fires, from the middle of its footprint, at enemies in range while its
-    /// owner has power to spare (see [`combat`](crate::units::combat)); `None` for unarmed buildings.
+    /// owner has power to spare (see [`combat`](crate::units::combat)); `None` for unarmed
+    /// buildings.
     pub weapon: Option<WeaponKind>,
     /// A wall segment: 1×1, never queued, but placed straight away and paid for when placed
     /// (its recipe has `0` ticks; see [`building`](crate::base::building)). Walls count toward

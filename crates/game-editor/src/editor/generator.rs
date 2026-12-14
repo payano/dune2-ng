@@ -1,4 +1,4 @@
-//! The editor's map generator (M4-03): the procedural generator's settings (size, seed, the
+//! The editor's map generator: the procedural generator's settings (size, seed, the
 //! rock, mountain, dune and ore shares) as sliders in the side panel, the map made again while
 //! one is dragged.
 //!
@@ -6,8 +6,8 @@
 //! its levels and ramps) takes milliseconds: 12 ms for 128 × 128, about 50 ms for 256 × 256 and
 //! 150 ms for 512 × 512. The start setup a game does on it (bases sought, rock paved around
 //! cramped ones, the starts read back: [`game_setup::start_map_with`]) takes longer: about
-//! 0.2 s up to 256 × 256, 0.5 s to 1 s for 512 × 512 (M4-12 brought it down from up to a
-//! minute; the generator makes every size a new map may have, up to [`NEW_MAX_SIDE`]). So
+//! 0.2 s up to 256 × 256, 0.5 s to 1 s for 512 × 512 (the generator
+//! makes every size a new map may have, up to [`NEW_MAX_SIDE`]). So
 //! while a slider is held the map shows the terrain alone, with no starts; letting go (or a
 //! click, a typed value, Generate) runs the whole setup. Both run on
 //! a background task, never more than one at a time, and every map made from one drag up to

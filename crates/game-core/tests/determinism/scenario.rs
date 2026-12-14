@@ -8,7 +8,7 @@ use game_core::{
 
 use crate::rules::{FACTORY, REFINERY, WALL, YARD, rules};
 
-/// More ticks than the 1000 the backlog asks for: 100 s of game time.
+/// Length of the run, in ticks: 100 s of game time.
 pub(crate) const TICKS: usize = 2000;
 const UNITS: u32 = 40;
 /// Harvesters per player, spawned after the other units next to the owner's refinery.

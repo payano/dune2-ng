@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use game_core::map::relief::MAX_LEVEL;
-use game_core::{Ramp, Terrain};
+use game_core::{Map, Ramp, Relief, Terrain};
 use game_data::MapData;
 use game_data::map_file::Placed;
 
@@ -27,7 +27,8 @@ pub enum Op {
     /// Sets the level of each tile (the first time a tile is named counts; levels above
     /// [`MAX_LEVEL`] are taken as it). Ramps the new levels break are removed with it.
     Levels(Vec<((i32, i32), u8)>),
-    /// Sets the ramps. The tools only make ramps that fit ([`Relief::check_new_ramp`](game_core::Relief::check_new_ramp)).
+    /// Sets the ramps. The tools only make ramps that fit
+    /// ([`Relief::check_new_ramp`](game_core::Relief::check_new_ramp)).
     Ramps(Vec<Ramp>),
     /// Sets the start positions, player 0 first.
     Starts(Vec<(i32, i32)>),
@@ -151,67 +152,9 @@ pub(super) fn steps_of(data: &MapData, op: Op) -> Vec<Step> {
     let map = &data.map;
     let mut steps = Vec::new();
     match op {
-        Op::Terrain { tiles, terrain } => {
-            for at in unique(tiles) {
-                let Some(tile) = map.get(at.0, at.1) else {
-                    continue;
-                };
-                if tile.terrain != terrain {
-                    steps.push(Step::Terrain {
-                        at,
-                        from: tile.terrain,
-                        to: terrain,
-                    });
-                }
-                if tile.ore > 0 {
-                    steps.push(Step::Ore {
-                        at,
-                        from: tile.ore,
-                        to: 0,
-                    });
-                }
-            }
-        }
-        Op::Ore { tiles, amount } => {
-            for at in unique(tiles) {
-                match map.get(at.0, at.1) {
-                    Some(tile) if carries_ore(tile.terrain) && tile.ore != amount => {
-                        steps.push(Step::Ore {
-                            at,
-                            from: tile.ore,
-                            to: amount,
-                        });
-                    }
-                    _ => {}
-                }
-            }
-        }
-        Op::Levels(levels) => {
-            let mut seen = BTreeSet::new();
-            let mut after = data.relief.clone();
-            for (at, level) in levels {
-                let to = level.min(MAX_LEVEL);
-                match data.relief.level(at.0, at.1) {
-                    Some(from) if seen.insert(at) && from != to => {
-                        steps.push(Step::Level { at, from, to });
-                        after.set_level(at.0, at.1, to);
-                    }
-                    _ => {}
-                }
-            }
-            // Ramps that no longer climb one level go with the change (undo brings them back).
-            let ramps = data.relief.ramps();
-            let kept: Vec<Ramp> = (ramps.iter())
-                .filter(|ramp| after.check_ramp(ramp).is_ok())
-                .copied()
-                .collect();
-            if !steps.is_empty() && kept.len() != ramps.len() {
-                steps.push(Step::Ramps {
-                    from: ramps.to_vec(),
-                    to: kept,
-                });
-            }
-        }
+        Op::Terrain { tiles, terrain } => steps = terrain_steps(map, tiles, terrain),
+        Op::Ore { tiles, amount } => steps = ore_steps(map, tiles, amount),
+        Op::Levels(levels) => steps = level_steps(&data.relief, levels),
         Op::Ramps(ramps) => {
             if ramps != data.relief.ramps() {
                 steps.push(Step::Ramps {
@@ -228,25 +171,7 @@ pub(super) fn steps_of(data: &MapData, op: Op) -> Vec<Step> {
                 });
             }
         }
-        Op::RemoveStart(i) => {
-            if i < data.starts.len() {
-                let mut starts = data.starts.clone();
-                starts.remove(i);
-                steps.extend(steps_of(data, Op::Starts(starts)));
-                let player = u8::try_from(i).unwrap_or(u8::MAX);
-                let renumber = |list: &[Placed]| -> Vec<Placed> {
-                    (list.iter())
-                        .filter(|p| p.player != player)
-                        .map(|p| Placed {
-                            player: p.player - u8::from(p.player > player),
-                            ..p.clone()
-                        })
-                        .collect()
-                };
-                steps.extend(steps_of(data, Op::Buildings(renumber(&data.buildings))));
-                steps.extend(steps_of(data, Op::Units(renumber(&data.units))));
-            }
-        }
+        Op::RemoveStart(i) => steps = without_start(data, i),
         Op::Buildings(buildings) => {
             if buildings != data.buildings {
                 steps.push(Step::Buildings {
@@ -271,6 +196,102 @@ pub(super) fn steps_of(data: &MapData, op: Op) -> Vec<Step> {
                 });
             }
         }
+    }
+    steps
+}
+
+/// Painting `tiles` with `terrain`, which takes any ore on them away.
+fn terrain_steps(map: &Map, tiles: Vec<(i32, i32)>, terrain: Terrain) -> Vec<Step> {
+    let mut steps = Vec::new();
+    for at in unique(tiles) {
+        let Some(tile) = map.get(at.0, at.1) else {
+            continue;
+        };
+        if tile.terrain != terrain {
+            steps.push(Step::Terrain {
+                at,
+                from: tile.terrain,
+                to: terrain,
+            });
+        }
+        if tile.ore > 0 {
+            steps.push(Step::Ore {
+                at,
+                from: tile.ore,
+                to: 0,
+            });
+        }
+    }
+    steps
+}
+
+/// Putting `amount` of ore on those of `tiles` that can carry it.
+fn ore_steps(map: &Map, tiles: Vec<(i32, i32)>, amount: u16) -> Vec<Step> {
+    let mut steps = Vec::new();
+    for at in unique(tiles) {
+        match map.get(at.0, at.1) {
+            Some(tile) if carries_ore(tile.terrain) && tile.ore != amount => {
+                steps.push(Step::Ore {
+                    at,
+                    from: tile.ore,
+                    to: amount,
+                });
+            }
+            _ => {}
+        }
+    }
+    steps
+}
+
+/// Setting each tile's level; the first one given for a tile counts.
+fn level_steps(relief: &Relief, levels: Vec<((i32, i32), u8)>) -> Vec<Step> {
+    let mut steps = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut after = relief.clone();
+    for (at, level) in levels {
+        let to = level.min(MAX_LEVEL);
+        match relief.level(at.0, at.1) {
+            Some(from) if seen.insert(at) && from != to => {
+                steps.push(Step::Level { at, from, to });
+                after.set_level(at.0, at.1, to);
+            }
+            _ => {}
+        }
+    }
+    // Ramps that no longer climb one level go with the change (undo brings them back).
+    let ramps = relief.ramps();
+    let kept: Vec<Ramp> = (ramps.iter())
+        .filter(|ramp| after.check_ramp(ramp).is_ok())
+        .copied()
+        .collect();
+    if !steps.is_empty() && kept.len() != ramps.len() {
+        steps.push(Step::Ramps {
+            from: ramps.to_vec(),
+            to: kept,
+        });
+    }
+    steps
+}
+
+/// Taking start `i` away with its player's pieces; later players move up one.
+fn without_start(data: &MapData, i: usize) -> Vec<Step> {
+    let mut steps = Vec::new();
+    if i < data.starts.len() {
+        let mut starts = data.starts.clone();
+        starts.remove(i);
+        steps.extend(steps_of(data, Op::Starts(starts)));
+        let player = u8::try_from(i).unwrap_or(u8::MAX);
+        let renumber = |list: &[Placed]| -> Vec<Placed> {
+            (list.iter())
+                .filter(|p| p.player != player)
+                .map(|p| Placed {
+                    player: p.player - u8::from(p.player > player),
+                    ..p.clone()
+                })
+                .collect()
+        };
+        steps.extend(steps_of(data, Op::Buildings(renumber(&data.buildings))));
+        steps.extend(steps_of(data, Op::Units(renumber(&data.units))));
     }
     steps
 }

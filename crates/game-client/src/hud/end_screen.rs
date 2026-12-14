@@ -1,4 +1,4 @@
-//! End screen (M3-06): victory, defeat or draw over the map once the game is decided for the
+//! End screen: victory, defeat or draw over the map once the game is decided for the
 //! local player (see `game_core::outcome`).
 //!
 //! The game goes on behind it: the map dims and the panel offers a new map (as R), to keep
@@ -10,18 +10,17 @@ use bevy::prelude::*;
 use game_core::{Outcome, PlayerId, Standing, World};
 
 use super::style::{self, BAD, BUTTON_BG, BUTTON_HOVER, DIM, GOOD, PANEL_BG, TEXT};
-use super::top_bar::clock;
 use super::{HudBlock, HudInputSet, HudPanelsSet};
 use crate::app::ai::AiPlayers;
 use crate::app::scenario;
-use crate::sim::LOCAL_PLAYER;
-use crate::sim::{PendingCommands, Sim};
+use crate::sim::{LOCAL_PLAYER, PendingCommands, Sim, clock};
 
 /// Dims the map behind the panel.
 const BACKDROP: Color = Color::srgba(0.0, 0.0, 0.0, 0.45);
 const BUTTON_WIDTH: f32 = 150.0;
 
-pub struct EndScreenPlugin;
+/// Shows how the game ended once it has.
+pub(super) struct EndScreenPlugin;
 
 impl Plugin for EndScreenPlugin {
     fn build(&self, app: &mut App) {

@@ -124,7 +124,7 @@ mod tests {
 
     #[test]
     fn a_saved_map_plays_with_the_same_bases() {
-        // M4-05: a generated start saved as a map file and played from it puts every yard on
+        // A generated start saved as a map file and played from it puts every yard on
         // the same tiles, and the bases pass the start checks: room to grow and ore of their own.
         let mut seeds: Vec<u64> = (0..6).collect();
         seeds.extend(std::iter::successors(Some(next_seed(0)), |&s| Some(next_seed(s))).take(6));

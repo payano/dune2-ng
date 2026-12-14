@@ -1,24 +1,24 @@
-//! The map editor (M4-06 on): `game-editor [file]` opens a map with no game running.
+//! The map editor: `game-editor [file]` opens a map with no game running.
 //!
 //! The map being edited is a [`Doc`] ([`edit`]): a `MapData` changed only by operations, with
 //! undo and redo. The editor shows it through the usual views by putting a world built from
-//! the map, never stepped, into the [`Sim`](game_client::sim::Sim): an edit gives a fresh world on the edited map
-//! ([`Sim::show_edit`](game_client::sim::Sim::show_edit), the terrain re-meshes only what changed), a map of another size a new
-//! one ([`Sim::replace`](game_client::sim::Sim::replace)) and a new camera. No sim state is ever changed by the editor
-//! (determinism rule 4): a game on the map starts from the map file.
+//! the map, never stepped, into the [`Sim`](game_client::sim::Sim): an edit gives a fresh world on
+//! the edited map ([`Sim::show_edit`](game_client::sim::Sim::show_edit), the terrain re-meshes only
+//! what changed), a map of another size a new one
+//! ([`Sim::replace`](game_client::sim::Sim::replace)) and a new camera. No sim state is ever
+//! changed by the editor (determinism rule 4): a game on the map starts from the map file.
 //!
-//! The side panel (egui, [`panel`](mod@panel)) starts with the toolbox ([`tools`]): terrain, ore and
-//! clear-ore brushes painted with the left mouse button, a Height tool that raises and lowers
-//! plateau levels, a Ramp tool that puts ramps down cliffs, a brush outline (or ramp ghost)
-//! under the cursor, and a Start tool that places, moves and takes away start positions. Below
-//! it, the live checks ([`checks`]): what would keep the map from playing, or play badly,
-//! listed per start and shown on the map. Then the map's file ([`files`]), New (size), Open,
-//! the generator ([`generator`]: size, seed and terrain shares as sliders, the map made again
-//! as they move), Save, Undo, Redo and "Play this map", which saves the map to a scratch file
-//! and starts the game on it in a process of its own (the `game-client` program beside this
-//! one), so the editor stays open behind it. Buttons and keys queue an
-//! [`Action`](actions::Action); [`actions::perform`] carries them out in `Update`. The 3D view
-//! is kept on the edited map by [`view`].
+//! The side panel (egui, [`panel`](mod@panel)) starts with the toolbox ([`tools`]): terrain, ore
+//! and clear-ore brushes painted with the left mouse button, a Height tool that raises and lowers
+//! plateau levels, a Ramp tool that puts ramps down cliffs, a brush outline (or ramp ghost) under
+//! the cursor, and a Start tool that places, moves and takes away start positions. Below it, the
+//! live checks ([`checks`]): what would keep the map from playing, or play badly, listed per start
+//! and shown on the map. Then the map's file ([`files`]), New (size), Open, the generator
+//! ([`generator`]: size, seed and terrain shares as sliders, the map made again as they move),
+//! Save, Undo, Redo and "Play this map", which saves the map to a scratch file and starts the game
+//! on it in a process of its own (the `game-client` program beside this one), so the editor stays
+//! open behind it. Buttons and keys queue an [`Action`](actions::Action); [`actions::perform`]
+//! carries them out in `Update`. The 3D view is kept on the edited map by [`view`].
 
 pub mod actions;
 pub mod checks;
@@ -84,8 +84,8 @@ pub struct Editor {
     maps: Vec<PathBuf>,
     /// The [`Doc::revision`] the [`Sim`](game_client::sim::Sim) shows.
     shown: u64,
-    /// The [`Sim`](game_client::sim::Sim) shows another world (the designer's test fight): the map's goes back in
-    /// as a new world, with a new camera.
+    /// The [`Sim`](game_client::sim::Sim) shows another world (the designer's test fight): the
+    /// map's goes back in as a new world, with a new camera.
     away: bool,
     /// The tool in hand.
     brush: Brush,
@@ -184,8 +184,8 @@ impl Editor {
         game_setup::editor_world(self.data(), self.seed, &self.rules)
     }
 
-    /// The [`Sim`](game_client::sim::Sim) was given another world: show the map's again when the map editor or
-    /// designer shows.
+    /// The [`Sim`](game_client::sim::Sim) was given another world: show the map's again when the
+    /// map editor or designer shows.
     pub fn sim_taken(&mut self) {
         self.away = true;
     }

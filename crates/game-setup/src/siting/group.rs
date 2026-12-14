@@ -1,9 +1,8 @@
 //! A player's starting group of units ([`spawn_group`]).
 
 use game_core::units::path::Pathfinder;
-use game_core::{FxVec, PlayerId, UnitKind, World};
+use game_core::{FxVec, PlayerId, UnitKind, World, tile_distance_sq};
 
-use super::tiles::distance_sq;
 use crate::GROUP;
 
 /// Spawns `owner`'s [`GROUP`] one unit per tile on the passable tiles nearest `gather`
@@ -36,7 +35,7 @@ pub(crate) fn spawn_group(
             .filter(|&(x, y)| map.is_passable(x, y))
             .collect();
     }
-    tiles.sort_by_key(|&tile| (distance_sq(tile, gather), tile.1, tile.0));
+    tiles.sort_by_key(|&tile| (tile_distance_sq(tile, gather), tile.1, tile.0));
     if tiles.is_empty() {
         return false;
     }
@@ -67,7 +66,7 @@ mod tests {
             world
                 .units()
                 .iter()
-                .all(|u| distance_sq(u.pos.tile(), (10, 10)) <= 2)
+                .all(|u| tile_distance_sq(u.pos.tile(), (10, 10)) <= 2)
         );
     }
 

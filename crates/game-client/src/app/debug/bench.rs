@@ -4,8 +4,8 @@
 //! the display's rate (where it doesn't, the GPU times per pass still are exact). It
 //! goes through [`STEPS`]: each switches one setting of [`Toggles`] (shadows, anti-aliasing,
 //! shadow filtering, shadow map size, cascades), a combination of them, or the terrain level,
-//! waits for the change to settle, then records frame times and the GPU time of every render pass. At
-//! the end it prints one table and exits.
+//! waits for the change to settle, then records frame times and the GPU time of every render pass.
+//! At the end it prints one table and exits.
 //!
 //! With `--size` the camera draws into an offscreen image of that size instead of the window,
 //! so a machine can measure a screen it does not have: the GPU work is the same, only showing
@@ -98,8 +98,8 @@ const STEPS: &[Step] = &[
         level: Some(LEVELS - 1),
     },
     Step {
-        // The candidate for a low quality level (M1-23). (A depth prepass was measured too and
-        // cost more than it saved: +1.3 ms GPU at 1920×1080.)
+        // The candidate for a low quality level. (A depth prepass costs more than it saves:
+        // +1.3 ms GPU at 1920×1080.)
         name: "hard shadow edges",
         toggles: Toggles {
             soft_shadows: false,

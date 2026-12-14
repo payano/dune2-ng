@@ -46,14 +46,14 @@ impl World {
     /// 5. The next building id (`u32`), the building count (`u64`), then every building in id
     ///    order: id (`u32`), owner (`u8`), kind (`u16`), origin x and y, width and height
     ///    (`i32`), then its production: the queue length (`u64`), each item (`u8` `0` and the
-    ///    unit kind, `1` and the building kind, or `2` and the base level, as `u16`), the progress and credits spent
-    ///    (`u32`), and the rally point (`u8` `0` for none, or `1` followed by x and y); then
-    ///    its health and cooldown (`u32`) and its aim (as a unit's).
+    ///    unit kind, `1` and the building kind, or `2` and the base level, as `u16`), the progress
+    ///    and credits spent (`u32`), and the rally point (`u8` `0` for none, or `1` followed by x
+    ///    and y); then its health and cooldown (`u32`) and its aim (as a unit's).
     /// 6. The credits: the number of entries (`u64`), then each player's (`u32`) by id.
     /// 7. The path queue: its length (`u64`) and each unit id (`u32`) from the front; the
     ///    owner whose search began last (`u8` `0` for none, or `1` followed by the owner as
-    ///    `u8`); then the paused search (`u8` `0` for none, or `1` followed by its start, goal and node count
-    ///    as `u32`); then the path nodes spent in the last step (`u32`).
+    ///    `u8`); then the paused search (`u8` `0` for none, or `1` followed by its start, goal and
+    ///    node count as `u32`); then the path nodes spent in the last step (`u32`).
     /// 8. The next projectile id (`u32`), the projectile count (`u64`), then every projectile
     ///    in id order: id (`u32`), owner (`u8`), weapon (`u16`), `from`, `pos` and `prev_pos`,
     ///    `height` and `prev_height`, target, aim point and course (`u8` `0` for guided, or
@@ -402,7 +402,7 @@ fn hash_target(hash: &mut Fnv1a, target: Target) {
     }
 }
 
-/// Feeds `projectile` into `hash` (see [`World::checksum`]).
+/// Feeds wreck `w` into `hash` (see [`World::checksum`]).
 fn hash_wreck(hash: &mut Fnv1a, w: &Wreck) {
     hash.u32(w.id.0);
     hash.u8(w.owner.0);
@@ -424,6 +424,7 @@ fn hash_wreck(hash: &mut Fnv1a, w: &Wreck) {
     hash.u64(w.expires);
 }
 
+/// Feeds projectile `p` into `hash` (see [`World::checksum`]).
 fn hash_projectile(hash: &mut Fnv1a, p: &Projectile) {
     hash.u32(p.id.0);
     hash.u8(p.owner.0);

@@ -1,23 +1,23 @@
-//! Draws the simulation's buildings (M2-05): one model per [`World`] building the local player
+//! Draws the simulation's buildings: one model per [`World`] building the local player
 //! knows of, in its owner's colour, standing on the ground under its footprint. Enemy
 //! buildings show once seen and stay as last seen while out of sight (see `fog/mod.rs`).
 //! Buildings never move, so models are only spawned (new or first seen) and despawned
 //! (known to be gone, or a new world).
 //!
-//! # Construction (M2-11)
+//! # Construction
 //! A building placed during play goes up before the player's eyes: scaffold first, then the
 //! building rises out of its slab, over [`CONSTRUCT_TICKS`] of game time. This is only a
 //! view: the sim's building is complete (powered, producing) from the tick it is placed.
 //! Counting sim ticks, not seconds, makes it pause with the game and follow its speed.
 //! Buildings already standing when a world is first shown (the start) are shown finished.
 //!
-//! # Turrets (M3-16)
+//! # Turrets
 //! An armed building's model has a turret part. It turns toward what the building aims at
 //! ([`game_core::Building::aim`], seen from its muzzle) at [`TURRET_RATE`] (game time), and
 //! holds its heading when it aims at nothing. Enemy turrets turn only while the local player
 //! sees them; out of sight they stay as last seen.
 //!
-//! # Walls (M3-17)
+//! # Walls
 //! A wall segment is a post; each one that has a wall of the same owner next to it east or
 //! south also carries the stretch of wall to it ([`WallJoins`]), so a line reads as one
 //! wall. Joins follow the walls the local player knows of: a gap shot in a line opens at
@@ -45,6 +45,7 @@ pub const TURRET_RATE: f32 = 4.0;
 /// Heading of a new building's turret: facing south, toward the default camera.
 const START_YAW: f32 = std::f32::consts::PI;
 
+/// Draws the sim's buildings, under construction and finished.
 pub struct BuildingsPlugin;
 
 impl Plugin for BuildingsPlugin {
@@ -84,16 +85,13 @@ pub struct ShotConstruct {
 /// How far (0 to 1) a building that appeared at tick `start` is built at tick `now` plus
 /// `overstep` (the fraction of the next tick already passed).
 pub fn construction_progress(start: u64, now: u64, overstep: f32) -> f32 {
-    #[expect(clippy::cast_precision_loss, reason = "a few dozen ticks")]
     let elapsed = now.saturating_sub(start) as f32 + overstep;
-    #[expect(clippy::cast_precision_loss, reason = "a constant")]
     let total = CONSTRUCT_TICKS as f32;
     (elapsed / total).clamp(0.0, 1.0)
 }
 
 /// The map point (tile units) at the centre of a footprint.
 pub fn footprint_centre(origin: (i32, i32), size: (i32, i32)) -> Vec2 {
-    #[expect(clippy::cast_precision_loss, reason = "tile coordinates on a map")]
     let v = |o: i32, s: i32| o as f32 + s as f32 / 2.0;
     Vec2::new(v(origin.0, size.0), v(origin.1, size.1))
 }

@@ -251,7 +251,6 @@ mod tests {
                 100,
             )))
             .add_systems(Update, (control, apply).chain());
-        #[expect(clippy::cast_precision_loss, reason = "a small map")]
         let size = Vec2::splat(MAP as f32);
         app.world_mut().spawn((
             MapView(Rig::new(size, START)),

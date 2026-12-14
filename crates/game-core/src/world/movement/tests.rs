@@ -130,8 +130,8 @@ fn prev_pos_is_the_position_at_the_start_of_the_step() {
     }
 }
 
-/// Regression test for interpolation jitter: a unit that stopped used to keep the
-/// `prev_pos` of its last move, so the client replayed that move every frame.
+/// A unit that stopped must not keep the `prev_pos` of its last move, or the client replays
+/// that move every frame.
 #[test]
 fn prev_pos_catches_up_with_units_that_stopped() {
     let mut world = World::new(rules(), map_with_mountains(6, 6, &[(3, 4)]), 1);

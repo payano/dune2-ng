@@ -1,4 +1,4 @@
-//! Walls (M3-17): placing and paying, reach, paths, attacks and defeat.
+//! Walls: placing and paying, reach, paths, attacks and defeat.
 
 use alloc::vec::Vec;
 
@@ -71,6 +71,29 @@ fn a_wall_is_placed_at_once_and_paid_when_placed() {
     assert_eq!(walls_at(&world), [(6, 3), (6, 4)]);
     // A wall blocks its tile.
     assert!(world.map().is_blocked(6, 3) && !world.map().is_passable(6, 4));
+}
+
+#[test]
+fn a_checked_line_of_walls_is_what_the_step_builds() {
+    let mut world = world(24, 10);
+    world.spawn_building(P0, YARD, (2, 2)).expect("rock");
+    world.set_credits(P0, 8 * 20 + 5);
+    world.spawn_unit(P0, GUN, FxVec::tile_center(8, 3));
+    assert!(world.has_to_place(P0, WALL) && !world.has_to_place(P1, WALL));
+    assert!(!world.has_to_place(P0, PLANT), "none is ready");
+    // A unit in the way, the base out of reach at the end, and credits for eight.
+    let line: Vec<(i32, i32)> = (6..=16).map(|x| (x, 3)).collect();
+    let verdicts = world.check_wall_line(P0, WALL, &line);
+    assert_eq!(verdicts[2], Err(Refusal::Rule(PlaceError::Unit)));
+    assert_eq!(verdicts[8], Ok(()), "carried by the segments before it");
+    assert_eq!(verdicts[9], Err(Refusal::Credits));
+    let expected: Vec<(i32, i32)> = (line.iter().zip(&verdicts))
+        .filter(|(_, verdict)| verdict.is_ok())
+        .map(|(&tile, _)| tile)
+        .collect();
+    let commands: Vec<Command> = line.iter().map(|&tile| wall(P0, tile)).collect();
+    world.step(&commands);
+    assert_eq!(walls_at(&world), expected);
 }
 
 #[test]

@@ -1,4 +1,4 @@
-//! The editor's toolbox (M4-07, M4-09): the tools that paint the map and strokes with the
+//! The editor's toolbox: the tools that paint the map and strokes with the
 //! mouse.
 //!
 //! A stroke is [`stroke`], one call per frame with what the mouse did, so it is tested
@@ -30,7 +30,8 @@ use place::PlacedRef;
 pub enum Tool {
     /// Paints this terrain (rock and mountain take away the ore on them).
     Terrain(Terrain),
-    /// Puts [`Brush::ore`](brush::Brush::ore) ore on sand and dunes; rock and mountain are left alone.
+    /// Puts [`Brush::ore`](brush::Brush::ore) ore on sand and dunes; rock and mountain are left
+    /// alone.
     Ore,
     /// Takes the ore away.
     ClearOre,

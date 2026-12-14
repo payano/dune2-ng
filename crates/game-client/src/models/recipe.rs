@@ -1,5 +1,5 @@
 //! Model recipes: unit models described in a data file (`assets/data/models.ron`) and built
-//! with the [kit](super::kit), instead of one Rust function per model (X-01).
+//! with the [kit](super::kit), instead of one Rust function per model.
 //!
 //! A recipe lists a model's parts ([`PartName`]), each made of kit shapes in the part's frame,
 //! and the part's named mount points, where extras attach: extra shapes a model shows only
@@ -189,7 +189,7 @@ impl fmt::Display for RecipeError {
             RecipeError::Parse(e) => write!(f, "{MODELS_FILE}: {e}"),
             RecipeError::NoModels => write!(f, "{MODELS_FILE}: no models"),
             RecipeError::Invalid { model, problem } => {
-                write!(f, "{MODELS_FILE}: model '{model}': {problem}")
+                write!(f, "{MODELS_FILE}: model `{model}`: {problem}")
             }
         }
     }

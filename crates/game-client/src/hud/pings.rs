@@ -28,10 +28,12 @@ pub const GROUND_RADIUS: f32 = 3.0;
 const MAX_PINGS: usize = 8;
 const PING_KEY: KeyCode = KeyCode::KeyG;
 const JUMP_KEY: KeyCode = KeyCode::Space;
-pub const PING_COLOR: Color = Color::srgb(1.0, 0.85, 0.15);
+/// Attack warnings on the map, the minimap and the alert text.
+pub const PING_COLOUR: Color = Color::srgb(1.0, 0.85, 0.15);
 const RING_LIFT: f32 = 0.06;
 
-pub struct PingsPlugin;
+/// Warns the player where they are attacked.
+pub(super) struct PingsPlugin;
 
 impl Plugin for PingsPlugin {
     fn build(&self, app: &mut App) {
@@ -131,7 +133,7 @@ fn spawn_assets(
                 PingRing(n),
                 Mesh3d(mesh.clone()),
                 MeshMaterial3d(materials.add(StandardMaterial {
-                    base_color: PING_COLOR,
+                    base_color: PING_COLOUR,
                     unlit: true,
                     alpha_mode: AlphaMode::Blend,
                     ..default()
@@ -225,7 +227,7 @@ fn draw(
         if let Some(materials) = materials.as_mut()
             && let Some(mut m) = materials.get_mut(&material.0)
         {
-            m.base_color = PING_COLOR.with_alpha(alpha);
+            m.base_color = PING_COLOUR.with_alpha(alpha);
         }
     }
 }

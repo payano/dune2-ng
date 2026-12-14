@@ -582,15 +582,15 @@ impl Tally {
             ore_at_start - ore_at_end >= u64::from(earned),
             "{ore_at_start} -> {ore_at_end} ore, {earned} earned"
         );
-        // Harvesters meet the enemy and keep away (M3-12).
+        // Harvesters meet the enemy and keep away.
         assert!(threatened > 500, "{threatened} ticks with threats");
         assert!(fled > 5, "{fled} harvesters fled");
     }
 
-    /// Units fight: shots fly, land and hit, some caught by terrain, units and buildings are destroyed, and players'
-    /// attack, attack-move and guard orders take effect, some of them chasing. Both bases
-    /// are still in the fight at the end, and each player has explored more than it sees
-    /// now, and not the whole map.
+    /// Units fight: shots fly, land and hit, some caught by terrain, units and buildings are
+    /// destroyed, and players' attack, attack-move and guard orders take effect, some of them
+    /// chasing. Both bases are still in the fight at the end, and each player has explored more
+    /// than it sees now, and not the whole map.
     fn check_combat(&self, world: &World) {
         let Tally {
             shots,
@@ -612,15 +612,15 @@ impl Tally {
         } = *self;
         assert!(shots > 400, "{shots} shots");
         // Every shell lands but the few still flying at the end (and `shots` misses those that
-        // land in the tick they are fired); terrain catches some (M3-10).
+        // land in the tick they are fired); terrain catches some.
         assert!(
             landings + 20 > shots,
             "{landings} landings of {shots} shots"
         );
         assert!(caught > 5, "{caught} shells caught by terrain");
-        // Turrets are placed and fire (M3-16).
+        // Turrets are placed and fire.
         assert!(turret_shots > 10, "{turret_shots} turret shots");
-        // High ground lengthens the reach downhill (M3-09).
+        // High ground lengthens the reach downhill.
         assert!(downhill_shots > 5, "{downhill_shots} shots beyond range");
         assert!(hits > shots / 2, "{hits} hits");
         assert!(units_lost > 20, "{units_lost} units destroyed");
@@ -674,15 +674,15 @@ impl Tally {
             levelled_up,
             ..
         } = *self;
-        // (Fewer since M3-01: producers can be destroyed.)
+        // Producers can be destroyed, so not every tick pays.
         assert!(paid_ticks > 1000, "{paid_ticks} producer-ticks paid");
-        // (Lower since M3-12: harvesters keep away from the fighting, which here is everywhere.)
+        // Few: harvesters keep away from the fighting, which here is everywhere.
         assert!(produced > 15, "{produced} units produced");
-        // Walls are placed and paid for at once (M3-17).
+        // Walls are placed and paid for at once.
         assert!(walls_placed > 2, "{walls_placed} walls placed");
         assert!(walls_paid > 0, "{walls_paid} of {walls_placed} walls paid");
         assert!(rallied > 10, "{rallied} units sent to a rally point");
-        // (Fewer seen since M3-12: harvesters fleeing to unload hide refunds from this count.)
+        // Harvesters fleeing to unload hide some refunds from this count.
         assert!(refunds > 10, "{refunds} refunds");
         assert!(
             short_ticks > 100,

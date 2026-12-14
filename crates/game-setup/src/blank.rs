@@ -1,5 +1,6 @@
 //! New blank maps: the map editor's New, and a quick playable map for tests.
 
+use game_core::map::mapgen::{ORE_CORE_AMOUNT, ORE_RIM_AMOUNT};
 use game_core::{Map, Relief, Terrain};
 use game_data::MapData;
 
@@ -15,7 +16,7 @@ pub const NEW_MIN_SIDE: i32 = 48;
 pub const NEW_MAX_SIDE: i32 = 512;
 
 /// Radius in tiles of the rock pad around each start of a new map: room for a full base
-/// (the editor's checks, [`crate::scenario::check`]).
+/// (the editor's checks, [`crate::check`](mod@crate::check)).
 const PAD_RADIUS: i32 = 10;
 
 /// Radius in tiles of the ore field beside each start of a new map.
@@ -23,10 +24,6 @@ const ORE_RADIUS: i32 = 4;
 
 /// How far from a start toward the middle row its ore field lies, in tiles: just off its pad.
 const ORE_DISTANCE: i32 = 15;
-
-/// Ore per tile of a new map's fields: the generator's rim and core amounts.
-const ORE_RIM: u16 = 300;
-const ORE_CORE: u16 = 900;
 
 /// A new flat `width` × `height` map (each side [`NEW_MIN_SIDE`] to [`NEW_MAX_SIDE`]) that
 /// can be played at once and passes the editor's checks: sand, two starts in opposite
@@ -60,7 +57,15 @@ pub fn new_map(width: i32, height: i32) -> MapData {
             |map, x, y, d2| {
                 if map.get(x, y).is_some_and(|t| carries_ore(t.terrain)) {
                     let core = d2 * 4 <= ORE_RADIUS * ORE_RADIUS;
-                    map.set_ore(x, y, if core { ORE_CORE } else { ORE_RIM });
+                    map.set_ore(
+                        x,
+                        y,
+                        if core {
+                            ORE_CORE_AMOUNT
+                        } else {
+                            ORE_RIM_AMOUNT
+                        },
+                    );
                 }
             },
         );

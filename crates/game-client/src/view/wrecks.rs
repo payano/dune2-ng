@@ -1,4 +1,4 @@
-//! Destruction on screen (M3-03): explosions when units and buildings are destroyed, and the
+//! Destruction on screen: explosions when units and buildings are destroyed, and the
 //! wrecks and ruins they leave.
 //!
 //! - **Explosions** come from the sim's destruction events ([`SimEvents`]): a cluster of
@@ -18,14 +18,14 @@ use std::collections::BTreeMap;
 use std::f32::consts::TAU;
 
 use bevy::prelude::*;
-use game_core::{Event, TICKS_PER_SECOND, UnitId, World, Wreck, WreckId, Wrecked};
+use game_core::{Event, Footprint, TICKS_PER_SECOND, UnitId, World, Wreck, WreckId, Wrecked};
 
 use crate::fog::{self, Fog};
-use crate::models::Roster;
-use crate::models::{ModelLibrary, spawn_ruin, spawn_wreck};
-use crate::sim::{self, Sim, SimEvents};
-use crate::terrain::{self};
+use crate::models::{ModelLibrary, Roster, spawn_ruin, spawn_wreck};
+use crate::sim::{self, Sim, SimEvents, ticks_to_seconds};
+use crate::terrain::over_ground;
 use crate::view::buildings::{footprint_centre, footprint_placement};
+use crate::view::jitter;
 use crate::view::units::{UnitView, UnitsSet, placement};
 
 /// How long a fireball burns, seconds of game time.
@@ -47,6 +47,7 @@ const SINK_DEPTH: f32 = 0.8;
 /// How deep a ruin sinks, per tile of its shorter side.
 const RUIN_SINK_PER_TILE: f32 = 0.5;
 
+/// Draws explosions and what destroyed units and buildings leave behind.
 pub struct WrecksPlugin;
 
 impl Plugin for WrecksPlugin {
@@ -126,19 +127,6 @@ fn load_assets(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
     });
 }
 
-/// A repeatable pseudo-random number in `[0, 1)` from `seed` and `i` (looks only).
-pub(crate) fn jitter(seed: u32, i: u32) -> f32 {
-    let mut x = seed.wrapping_mul(0x9E37_79B9) ^ i.wrapping_mul(0x85EB_CA6B);
-    x ^= x >> 15;
-    x = x.wrapping_mul(0x2C1B_3C6D);
-    x ^= x >> 12;
-    x = x.wrapping_mul(0x297A_2D39);
-    x ^= x >> 15;
-    #[expect(clippy::cast_precision_loss, reason = "24 bits fit a float exactly")]
-    let v = (x >> 8) as f32 / (1u32 << 24) as f32;
-    v
-}
-
 /// The scale and colour of a fireball `age` seconds old: swells fast and slows while it
 /// cools from yellow through orange to dark red and fades. `None` before it starts or
 /// once it is gone.
@@ -186,17 +174,6 @@ fn smoke_look(age: f32) -> Option<(f32, f32, Color)> {
 fn sink(left: f32) -> f32 {
     let t = (1.0 - left / SINK_SECONDS).clamp(0.0, 1.0);
     t * t
-}
-
-/// Ticks as seconds of game time.
-#[expect(clippy::cast_precision_loss, reason = "game ticks stay far below 2^24")]
-pub(crate) fn ticks_to_seconds(ticks: i64) -> f32 {
-    ticks as f32 / TICKS_PER_SECOND as f32
-}
-
-/// A map point at `lift` world units over the sim's ground.
-pub(crate) fn over_ground(world: &World, p: Vec2, lift: f32) -> Vec3 {
-    Vec3::new(p.x, terrain::ground_height(world, p) + lift, p.y)
 }
 
 fn remember_poses(events: Res<SimEvents>, units: Query<&UnitView>, mut poses: ResMut<WreckPoses>) {
@@ -259,18 +236,16 @@ fn explode(
         let start = now - age;
         match *event {
             Event::UnitDestroyed { unit, pos, .. } => {
-                let p = sim::to_vec2(pos);
-                if !fog::sees_point(fog, world, p) {
-                    continue;
+                let at = sim::to_vec2(pos);
+                if fog::sees_point(fog, world, at) {
+                    let one = Blast {
+                        at,
+                        scale: 1.0,
+                        start,
+                        seed: unit.0,
+                    };
+                    blast(&mut commands, &assets, &mut materials, world, one);
                 }
-                blast(
-                    &mut commands,
-                    &assets,
-                    &mut materials,
-                    world,
-                    (p, 1.0, start),
-                    unit.0,
-                );
             }
             Event::BuildingDestroyed {
                 building,
@@ -278,30 +253,10 @@ fn explode(
                 size,
                 ..
             } => {
-                // One blast per tile, a little apart in time, biggest in the middle.
                 let seed = building.0 ^ 0x5555_0000;
-                let centre = footprint_centre(origin, size);
-                let mut i = 0;
-                for dy in 0..size.1 {
-                    for dx in 0..size.0 {
-                        if !fog::sees_tile(fog, world, origin.0 + dx, origin.1 + dy) {
-                            i += 3;
-                            continue;
-                        }
-                        #[expect(clippy::cast_precision_loss, reason = "tile coordinates")]
-                        let tile = Vec2::new((origin.0 + dx) as f32, (origin.1 + dy) as f32);
-                        let p = tile + Vec2::new(jitter(seed, i), jitter(seed, i + 1));
-                        let near = 1.0 - (p - centre).length() / size.0.max(size.1) as f32;
-                        let delay = 0.6 * jitter(seed, i + 2);
-                        blast(
-                            &mut commands,
-                            &assets,
-                            &mut materials,
-                            world,
-                            (p, 1.2 + 0.6 * near.max(0.0), start + delay),
-                            seed.wrapping_add(i),
-                        );
-                        i += 3;
+                for ((x, y), one) in building_blasts(Footprint::new(origin, size), start, seed) {
+                    if fog::sees_tile(fog, world, x, y) {
+                        blast(&mut commands, &assets, &mut materials, world, one);
                     }
                 }
             }
@@ -310,17 +265,60 @@ fn explode(
     }
 }
 
-/// One explosion at map point `p`, `scale` times a unit's, starting at game time `start`:
-/// fireballs, smoke and a flash of light, laid out by `seed`.
+/// The explosions of a building destroyed at `start`: one per tile of its `footprint`, with
+/// the tile, a little apart in time, biggest in the middle.
+fn building_blasts(
+    footprint: Footprint,
+    start: f32,
+    seed: u32,
+) -> impl Iterator<Item = ((i32, i32), Blast)> {
+    let Footprint { origin, size } = footprint;
+    let centre = footprint_centre(origin, size);
+    // Three random numbers per tile.
+    (0..)
+        .step_by(3)
+        .zip(footprint.tiles())
+        .map(move |(i, tile)| {
+            let corner = Vec2::new(tile.0 as f32, tile.1 as f32);
+            let at = corner + Vec2::new(jitter(seed, i), jitter(seed, i + 1));
+            let near = 1.0 - (at - centre).length() / size.0.max(size.1) as f32;
+            let one = Blast {
+                at,
+                scale: 1.2 + 0.6 * near.max(0.0),
+                start: start + 0.6 * jitter(seed, i + 2),
+                seed: seed.wrapping_add(i),
+            };
+            (tile, one)
+        })
+}
+
+/// Where, how big and when an explosion is.
+#[derive(Clone, Copy, Debug)]
+struct Blast {
+    /// The map point.
+    at: Vec2,
+    /// Its size, in sizes of a unit's explosion.
+    scale: f32,
+    /// The game time it starts, in seconds.
+    start: f32,
+    /// What lays out its fireballs and smoke.
+    seed: u32,
+}
+
+/// One explosion: fireballs, smoke and a flash of light.
 fn blast(
     commands: &mut Commands,
     assets: &WreckAssets,
     materials: &mut Assets<StandardMaterial>,
     world: &World,
-    (p, scale, start): (Vec2, f32, f32),
-    seed: u32,
+    Blast {
+        at,
+        scale,
+        start,
+        seed,
+    }: Blast,
 ) {
-    let base = over_ground(world, p, 0.25 * scale);
+    let base = over_ground(world, at, 0.25 * scale);
     let mut puff = |commands: &mut Commands, puff: Puff, unlit: bool| {
         let material = materials.add(StandardMaterial {
             base_color: Color::NONE,
@@ -408,9 +406,15 @@ fn rest_of(world: &World, wreck: &Wreck, pose: Option<(f32, f32)>) -> (Transform
 fn depth_of(wreck: &Wreck) -> f32 {
     match wreck.of {
         Wrecked::Unit(_) => SINK_DEPTH,
-        #[expect(clippy::cast_precision_loss, reason = "footprints are a few tiles")]
         Wrecked::Building { size, .. } => RUIN_SINK_PER_TILE * size.0.min(size.1) as f32,
     }
+}
+
+/// The sim's wreck `id`, while it lasts.
+fn wreck_at(world: &World, id: WreckId) -> Option<&Wreck> {
+    let wrecks = world.wrecks();
+    let i = wrecks.binary_search_by_key(&id, |w| w.id).ok()?;
+    Some(&wrecks[i])
 }
 
 /// Keeps one wreck or ruin model per sim wreck, sinking it in its last seconds.
@@ -434,13 +438,6 @@ fn sync_wrecks(
     };
     let world = sim.world();
     let fresh = sim.world_replaced(&mut generation);
-    let find = |id: WreckId| {
-        let wrecks = world.wrecks();
-        wrecks
-            .binary_search_by_key(&id, |w| w.id)
-            .ok()
-            .map(|i| &wrecks[i])
-    };
     let now = world.tick();
     let left = |wreck: &Wreck| {
         ticks_to_seconds(i64::try_from(wreck.expires.saturating_sub(now)).unwrap_or(i64::MAX))
@@ -448,19 +445,25 @@ fn sync_wrecks(
     };
 
     let mut shown = Vec::new();
-    let seen = |wreck: &Wreck| fog::sees_point(fog.as_deref(), world, sim::to_vec2(wreck.pos));
+    let visibility_of = |wreck: &Wreck| {
+        if fog::sees_point(fog.as_deref(), world, sim::to_vec2(wreck.pos)) {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        }
+    };
     for (entity, view, mut transform, mut visibility) in &mut views {
-        let wreck = if fresh { None } else { find(view.id) };
+        let wreck = if fresh {
+            None
+        } else {
+            wreck_at(world, view.id)
+        };
         let Some(wreck) = wreck else {
             commands.entity(entity).despawn();
             continue;
         };
         shown.push(view.id);
-        visibility.set_if_neq(if seen(wreck) {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        });
+        visibility.set_if_neq(visibility_of(wreck));
         let mut at = view.rest;
         at.translation.y -= depth_of(wreck) * sink(left(wreck));
         if *transform != at {
@@ -479,24 +482,15 @@ fn sync_wrecks(
         let pose = poses.0.remove(&wreck.id);
         let (rest, turret) = rest_of(world, wreck, pose);
         let entity = match wreck.of {
-            Wrecked::Unit(kind) => Some(spawn_wreck(
-                &mut commands,
-                &library,
-                roster.model(kind),
-                rest,
-                turret,
-            )),
+            Wrecked::Unit(kind) => {
+                let model = roster.model(kind);
+                Some(spawn_wreck(&mut commands, &library, model, rest, turret))
+            }
             Wrecked::Building { kind, .. } => spawn_ruin(&mut commands, &library, kind, rest),
         };
         if let Some(entity) = entity {
-            let visibility = if seen(wreck) {
-                Visibility::Inherited
-            } else {
-                Visibility::Hidden
-            };
-            commands
-                .entity(entity)
-                .insert((WreckView { id: wreck.id, rest }, visibility));
+            let view = WreckView { id: wreck.id, rest };
+            commands.entity(entity).insert((view, visibility_of(wreck)));
         }
     }
     // Poses of wrecks that never showed up (cleared at once, or none left).
@@ -528,14 +522,12 @@ fn smoulder(
     let now = time.elapsed_secs();
     let mut live = Vec::new();
     for view in &views {
-        let Ok(i) = world.wrecks().binary_search_by_key(&view.id, |w| w.id) else {
+        let Some(wreck) = wreck_at(world, view.id) else {
             continue;
         };
-        let wreck = &world.wrecks()[i];
         let (lifetime, size) = match wreck.of {
             Wrecked::Unit(_) => (rules.wreck_ticks, 0.55),
             Wrecked::Building { size, .. } => {
-                #[expect(clippy::cast_precision_loss, reason = "footprints are a few tiles")]
                 let s = size.0.min(size.1) as f32;
                 (rules.ruin_ticks, 0.5 + 0.35 * s)
             }
@@ -643,16 +635,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn jitter_is_repeatable_and_spread() {
-        assert_eq!(jitter(7, 3), jitter(7, 3));
-        let values: Vec<f32> = (0..1000).map(|i| jitter(42, i)).collect();
-        assert!(values.iter().all(|v| (0.0..1.0).contains(v)));
-        let mean = values.iter().sum::<f32>() / 1000.0;
-        assert!((mean - 0.5).abs() < 0.05, "{mean}");
-        assert_ne!(jitter(1, 0), jitter(2, 0));
-    }
-
-    #[test]
     fn fire_swells_cools_and_fades() {
         assert!(fire_look(-0.01).is_none());
         assert!(fire_look(FIRE_SECONDS).is_none());
@@ -685,5 +667,19 @@ mod tests {
         assert!(sink(SINK_SECONDS / 2.0) > 0.0 && sink(SINK_SECONDS / 2.0) < 1.0);
         assert_eq!(sink(0.0), 1.0);
         assert_eq!(sink(-1.0), 1.0);
+    }
+
+    #[test]
+    fn a_building_explodes_once_per_tile_after_it_is_destroyed() {
+        let footprint = Footprint::new((4, 7), (3, 2));
+        let blasts: Vec<_> = building_blasts(footprint, 10.0, 99).collect();
+        let tiles: Vec<_> = blasts.iter().map(|(tile, _)| *tile).collect();
+        assert_eq!(tiles, footprint.tiles().collect::<Vec<_>>());
+        for ((x, y), blast) in blasts {
+            let on_tile = blast.at - Vec2::new(x as f32, y as f32);
+            assert!(on_tile.min_element() >= 0.0 && on_tile.max_element() <= 1.0);
+            assert!((10.0..=10.6).contains(&blast.start), "{blast:?}");
+            assert!((1.2..=1.8).contains(&blast.scale), "{blast:?}");
+        }
     }
 }

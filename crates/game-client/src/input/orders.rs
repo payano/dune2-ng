@@ -1,4 +1,4 @@
-//! Orders (M2-12): smart right-click, Shift-queued orders and waypoint markers.
+//! Orders: smart right-click, Shift-queued orders and waypoint markers.
 //!
 //! - **Right click** orders the selected units by what is under the cursor ([`smart_orders`]):
 //!   - an enemy unit or building: armed units attack it ([`Order::Attack`]), the rest move
@@ -44,13 +44,13 @@ const LIFT: f32 = 0.08;
 /// Ore tiles further than this (tiles, along x or y) from a harvest click are not used.
 const ORE_REACH: i32 = 4;
 
-pub struct OrdersPlugin;
+/// Gives the selected units orders, and draws their routes and the order's marker.
+pub(super) struct OrdersPlugin;
 
 impl Plugin for OrdersPlugin {
     fn build(&self, app: &mut App) {
         app.init_gizmo_group::<OrderGizmos>()
             .init_resource::<Flash>()
-            .init_resource::<CursorMode>()
             .add_systems(Startup, configure_gizmos)
             .add_systems(
                 Update,
@@ -345,9 +345,9 @@ pub fn route_end(world: &World, id: UnitId) -> Option<Vec2> {
 #[derive(Resource, Default)]
 struct Flash(Option<(Vec2, Intent, f32)>);
 
-/// F arms an attack-move ([`CursorMode::AttackMove`], only from [`CursorMode::Select`]) for selected armed units; the next left click on the ground gives
-/// it (and does not select); right click or Esc disarms. Consumes the buttons it uses, like
-/// placement.
+/// F arms an attack-move ([`CursorMode::AttackMove`], only from [`CursorMode::Select`]) for
+/// selected armed units; the next left click on the ground gives it (and does not select); right
+/// click or Esc disarms. Consumes the buttons it uses, like placement.
 #[expect(
     clippy::too_many_arguments,
     reason = "a Bevy system: one parameter per resource it reads"

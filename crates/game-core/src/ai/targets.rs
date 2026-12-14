@@ -5,9 +5,11 @@ use alloc::vec::Vec;
 
 use super::Ai;
 use super::strength::turret_strength;
-use super::tiles::{centre, dist2, is_open, ring};
+use super::tiles::is_open;
 use super::wave::Aim;
 use crate::Target;
+use crate::base::building::Footprint;
+use crate::map::tile_distance_sq;
 use crate::map::vision::Remembered;
 use crate::rules::{BuildingKind, Rules};
 use crate::units::path::Distances;
@@ -51,10 +53,12 @@ impl Ai {
             .filter(|r| rules.building_weapon(r.kind).is_some())
             .collect();
         let buildings = known.iter().filter_map(|r| {
-            let ring = ring(r.origin, r.size).filter(|&(x, y)| is_open(world, x, y));
+            let ring = Footprint::new(r.origin, r.size)
+                .ring()
+                .filter(|&(x, y)| is_open(world, x, y));
             Some(Candidate {
                 aim: Aim::Building(r.id),
-                tile: ring.min_by_key(|&t| (dist2(t, lead), t.1, t.0))?,
+                tile: ring.min_by_key(|&t| (tile_distance_sq(t, lead), t.1, t.0))?,
                 worth: self.building_worth(rules, r.kind),
             })
         });
@@ -121,7 +125,8 @@ fn covering(rules: &Rules, turrets: &[&Remembered], tile: (i32, i32)) -> i64 {
             let range = rules
                 .building_weapon(r.kind)
                 .map_or(0, |w| w.range.to_int_floor());
-            dist2(centre(r.origin, r.size), tile) <= (range + COVER_MARGIN).pow(2)
+            tile_distance_sq(Footprint::new(r.origin, r.size).middle_tile(), tile)
+                <= (range + COVER_MARGIN).pow(2)
         })
         .map(|r| turret_strength(rules, r))
         .sum();

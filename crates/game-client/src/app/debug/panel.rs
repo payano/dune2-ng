@@ -1,8 +1,8 @@
-//! Debug and tweak panel (M4-01), the first egui window and the base the editor builds on.
+//! Debug and tweak panel, the first egui window and the base the editor builds on.
 //!
 //! F1 shows and hides it (`--debug-panel` starts it open). It switches what the debug keys
-//! switch (fog F2, rendering F5–F10, see [`diag`](crate::app::debug::diag)), plus the settings that only `--bench`
-//! reached so far, and shows the simulation's tick, speed, seed and checksum.
+//! switch (fog F2, rendering F5–F10, see [`diag`](crate::app::debug::diag)), plus the settings that
+//! only `--bench` reached so far, and shows the simulation's tick, speed, seed and checksum.
 //!
 //! egui takes the mouse and keyboard while it wants them (pointer over a window, a text field
 //! focused): bevy_egui's input absorbing clears Bevy's button state and input messages for
@@ -71,7 +71,7 @@ fn level_choices() -> impl Iterator<Item = (Option<usize>, String)> {
 }
 
 /// The rendering settings as (label, field) pairs, in the order the panel lists them.
-fn toggle_rows(toggles: &mut Toggles) -> [(&'static str, &mut bool); 8] {
+fn toggle_rows(toggles: &mut Toggles) -> [(&'static str, &mut bool); 7] {
     [
         ("Sun shadows (F5)", &mut toggles.shadows),
         ("Soft shadow edges (F9)", &mut toggles.soft_shadows),
@@ -80,7 +80,6 @@ fn toggle_rows(toggles: &mut Toggles) -> [(&'static str, &mut bool); 8] {
         ("Ore crystals (F6)", &mut toggles.ore),
         ("Anti-aliasing (F7)", &mut toggles.smaa),
         ("Terrain shader detail (F10)", &mut toggles.terrain_detail),
-        ("Depth prepass", &mut toggles.depth_prepass),
     ]
 }
 
@@ -191,7 +190,6 @@ mod tests {
             terrain_detail: false,
             large_shadow_map: false,
             fitted_cascades: false,
-            depth_prepass: false,
             render_scale: RenderScale::Auto,
         };
         for (_, value) in toggle_rows(&mut toggles) {
@@ -208,7 +206,6 @@ mod tests {
                 terrain_detail: true,
                 large_shadow_map: true,
                 fitted_cascades: true,
-                depth_prepass: true,
                 render_scale: RenderScale::Auto,
             }
         );

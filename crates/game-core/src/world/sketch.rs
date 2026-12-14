@@ -17,7 +17,8 @@ use crate::rules::{BuildingKind, PlayerId};
 /// player vision stay as they were when it was made. Refreshing both after every building
 /// costs a pass over the whole map, which made trying layouts on large maps slow. Anything
 /// that reads regions or vision ([`World::vision`], the AI's gathering points) must therefore
-/// not be asked of [`Sketch::world`]; tile and building queries, and [`Ai::find_site`](crate::Ai::find_site), may.
+/// not be asked of [`Sketch::world`]; tile and building queries, and
+/// [`Ai::find_site`](crate::Ai::find_site), may.
 ///
 /// A sketch can go back to an earlier state ([`Sketch::mark`], [`Sketch::rewind`]), so one
 /// sketch serves many trials: copying a 512 × 512 world for each took longer than the trial.

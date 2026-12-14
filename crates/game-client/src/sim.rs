@@ -5,7 +5,7 @@
 //! changes it is [`World::step`], fed from [`PendingCommands`].
 
 use bevy::prelude::*;
-use game_core::{Command, Event, Fx, FxVec, PlayerId, TICKS_PER_SECOND, World};
+use game_core::{Building, Command, Event, Fx, FxVec, PlayerId, TICKS_PER_SECOND, World};
 
 /// The player at this computer: the only one whose units can be selected and ordered.
 pub const LOCAL_PLAYER: PlayerId = PlayerId(0);
@@ -34,6 +34,7 @@ impl Sim {
         }
     }
 
+    /// The simulated world, to read; only its own tick changes it.
     pub fn world(&self) -> &World {
         &self.world
     }
@@ -122,8 +123,8 @@ pub struct PendingCommands(pub Vec<Command>);
 /// Steps the [`Sim`] in `FixedUpdate` at [`TICKS_PER_SECOND`].
 ///
 /// Bevy's fixed timestep is the accumulator: it collects virtual time (scaled by the game
-/// speed, see [`speed`](crate::input::speed)) and runs one tick per 1/20 s of it. What is left over,
-/// [`Time::<Fixed>::overstep_fraction`], is how far rendering is between the last two ticks
+/// speed, see [`speed`](crate::input::speed)) and runs one tick per 1/20 s of it. What is left
+/// over, [`Time::<Fixed>::overstep_fraction`], is how far rendering is between the last two ticks
 /// (see [`units`](crate::view::units)).
 pub struct SimPlugin;
 
@@ -167,27 +168,45 @@ pub fn to_vec2(p: FxVec) -> Vec2 {
 
 /// The map point (tile units) at the centre of tile (`x`, `y`), for rendering.
 pub fn tile_centre(x: i32, y: i32) -> Vec2 {
-    #[expect(clippy::cast_precision_loss, reason = "tile coordinates on a map")]
     Vec2::new(x as f32 + 0.5, y as f32 + 0.5)
 }
 
 /// Rounds to the nearest fixed-point value; saturates far outside any map.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "saturating float-to-int cast is the intent"
-)]
 fn to_fx(v: f32) -> Fx {
     Fx::from_raw((v * ONE).round() as i32)
 }
 
 /// A fixed-point length or coordinate (tile units) as a float, for rendering.
-#[expect(clippy::cast_precision_loss, reason = "for rendering only")]
 pub fn from_fx(v: Fx) -> f32 {
     v.raw() as f32 / ONE
 }
 
 /// `Fx::ONE` as a float.
 const ONE: f32 = (1u32 << Fx::FRAC_BITS) as f32;
+
+/// `player`'s armed buildings, in id order.
+pub fn armed_buildings(world: &World, player: PlayerId) -> impl Iterator<Item = &Building> {
+    let rules = world.rules();
+    world.buildings().iter().filter(move |b| {
+        b.owner == player && rules.building(b.kind).is_some_and(|t| t.weapon.is_some())
+    })
+}
+
+/// Game time at `tick` as `m:ss`, or `h:mm:ss` past the hour.
+pub fn clock(tick: u64) -> String {
+    let seconds = tick / u64::from(TICKS_PER_SECOND);
+    let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
+/// Ticks as seconds of game time.
+pub fn ticks_to_seconds(ticks: i64) -> f32 {
+    ticks as f32 / TICKS_PER_SECOND as f32
+}
 
 #[cfg(test)]
 mod tests {
@@ -205,6 +224,14 @@ mod tests {
         assert_eq!(ground_steps(&world, Vec2::new(2.5, 2.0)), 2.0);
         // Off the map: the nearest map point.
         assert_eq!(ground_steps(&world, Vec2::new(-100.0, 1e9)), 0.0);
+    }
+
+    #[test]
+    fn the_clock_counts_game_seconds() {
+        assert_eq!(clock(0), "0:00");
+        assert_eq!(clock(19), "0:00");
+        assert_eq!(clock(20 * 75), "1:15");
+        assert_eq!(clock(20 * 3725), "1:02:05");
     }
 
     #[test]

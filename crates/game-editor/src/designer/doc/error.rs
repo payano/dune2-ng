@@ -1,14 +1,13 @@
 //! Why the designer's data files ([`DataDoc`](super::DataDoc)) cannot be read, would not
 //! load in the game, cannot be saved, or refuse an edit. Their messages go to the designer's
-//! status line; entries are named in backticks, which
-//! [`DataDoc::entry_in`](super::DataDoc::entry_in) looks for to select the entry a
-//! check is about.
+//! status line; [`CheckError::is_about`] says which entry a check is about, for
+//! [`DataDoc::entry_in`](super::DataDoc::entry_in) to select.
 
 use std::fmt;
 
-use game_client::models::recipe::{MODELS_FILE, RecipeError};
-use game_data::DataError;
+use game_client::models::recipe::RecipeError;
 use game_data::ron_edit::PatchError;
+use game_data::{DataEntry, DataError};
 
 use super::Table;
 
@@ -65,10 +64,6 @@ impl fmt::Display for CheckError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             CheckError::Rules(error) | CheckError::Ai(error) => error.fmt(f),
-            // In backticks, as the other checks name entries.
-            CheckError::Models(RecipeError::Invalid { model, problem }) => {
-                write!(f, "{MODELS_FILE}: model `{model}`: {problem}")
-            }
             CheckError::Models(error) => error.fmt(f),
         }
     }
@@ -79,6 +74,28 @@ impl std::error::Error for CheckError {
         match self {
             CheckError::Rules(error) | CheckError::Ai(error) => Some(error),
             CheckError::Models(error) => Some(error),
+        }
+    }
+}
+
+impl CheckError {
+    /// Whether it is about the entry `name` of `table`. A unit's model counts as the unit. A
+    /// rule of the simulation names its type without the table, so it matches in each.
+    pub fn is_about(&self, table: Table, name: &str) -> bool {
+        match self {
+            CheckError::Rules(DataError::Value { entry, .. }) => match entry {
+                DataEntry::Unit(unit) => table == Table::Units && unit == name,
+                DataEntry::Building(building) => table == Table::Buildings && building == name,
+                DataEntry::Weapon(weapon) => table == Table::Weapons && weapon == name,
+                DataEntry::Combat | DataEntry::Storm | DataEntry::BaseLevels | DataEntry::Ai(_) => {
+                    false
+                }
+            },
+            CheckError::Rules(DataError::Rules { error }) => error.type_name() == Some(name),
+            CheckError::Models(RecipeError::Invalid { model, .. }) => {
+                table == Table::Units && model == name
+            }
+            CheckError::Rules(_) | CheckError::Ai(_) | CheckError::Models(_) => false,
         }
     }
 }
@@ -159,18 +176,34 @@ impl std::error::Error for EditError {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use game_core::RulesError;
+    use game_data::ValueProblem;
 
     #[test]
-    fn an_invalid_model_is_named_in_backticks() {
-        let error = CheckError::Models(RecipeError::Invalid {
+    fn a_check_knows_the_entry_it_is_about() {
+        let model = CheckError::Models(RecipeError::Invalid {
             model: "tank".into(),
             problem: "no ring".into(),
         });
-        assert_eq!(
-            error.to_string(),
-            format!("{MODELS_FILE}: model `tank`: no ring")
-        );
-        assert!(std::error::Error::source(&error).is_some());
+        assert!(model.is_about(Table::Units, "tank"));
+        assert!(!model.is_about(Table::Units, "jeep"));
+        assert!(std::error::Error::source(&model).is_some());
+
+        let value = |entry| {
+            CheckError::Rules(DataError::Value {
+                entry,
+                problem: ValueProblem::UnknownArmour("tin".into()),
+            })
+        };
+        let weapon = value(DataEntry::Weapon("cannon".into()));
+        assert!(weapon.is_about(Table::Weapons, "cannon"));
+        assert!(!weapon.is_about(Table::Units, "cannon"), "another table");
+        assert!(!value(DataEntry::Storm).is_about(Table::Weapons, "cannon"));
+
+        let rule = CheckError::Rules(DataError::Rules {
+            error: RulesError::BadHealth("tank".into()),
+        });
+        assert!(rule.is_about(Table::Units, "tank"));
     }
 
     #[test]

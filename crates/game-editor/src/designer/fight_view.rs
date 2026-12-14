@@ -1,4 +1,4 @@
-//! The test fight shown live (X-20): the editor's third view. Started from the designer with
+//! The test fight shown live: the editor's third view. Started from the designer with
 //! the rules and models as the designer has them, saved or not ([`FightView::start`]): the
 //! arena world ([`fight`]) goes into the editor's [`Sim`], drawn as in a game (units, shots,
 //! wrecks), and is stepped at the game's tick rate, sped up by the speed chosen. A window
@@ -13,7 +13,7 @@ use bevy_egui::{EguiContexts, egui};
 use game_client::camera::MapView;
 use game_client::models::Roster;
 use game_client::models::{LibrarySet, ModelRecipes};
-use game_client::sim::{Sim, SimEvents};
+use game_client::sim::{Sim, SimEvents, clock};
 use game_core::{Rules, TICKS_PER_SECOND};
 
 use super::EditorView;
@@ -329,12 +329,6 @@ pub fn window(
         view.again(seed);
     }
     Ok(())
-}
-
-/// Game time `tick` as minutes and seconds.
-fn clock(tick: u64) -> String {
-    let seconds = tick / u64::from(TICKS_PER_SECOND);
-    format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
 const SIDE_NAMES: [&str; 2] = ["blue", "red"];

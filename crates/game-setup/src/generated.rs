@@ -15,8 +15,8 @@ const PAVE_ROUNDS: usize = 3;
 
 /// Builds the starting world from `seed` (map and simulation alike) with `rules`. Where a base
 /// lacks room for a proper base, rock is grown around it (`pave_cramped_bases`) and the
-/// bases are placed again on that map. A player without a site for its yard is a [`Note`](crate::Note),
-/// not an error: the game still plays.
+/// bases are placed again on that map. A player without a site for its yard is a
+/// [`Note`](crate::Note), not an error: the game still plays.
 pub fn start(seed: u64, rules: &Rules) -> Started {
     start_with(&default_params(seed), rules).expect("the default settings are valid")
 }
@@ -61,7 +61,8 @@ pub fn start_with(params: &MapGenParams, rules: &Rules) -> Result<Started, Start
 
 /// The map [`start`] sets up on for `seed` (paved where bases were cramped), without its
 /// buildings, with every player's start: the tile its yard is centred on. What `--save-map`
-/// writes, so a generated map can be kept, edited and played again with [`start_on_map`](crate::start_on_map).
+/// writes, so a generated map can be kept, edited and played again with
+/// [`start_on_map`](crate::start_on_map).
 ///
 /// Unlike [`start`], a player without a yard is an error here: a map file needs a start for
 /// every player.
@@ -166,8 +167,7 @@ mod tests {
     #[test]
     fn the_starting_harvesters_earn_credits() {
         // The first map (seed 0, what the game opens with) and the next eleven R gives: every
-        // player's harvesters bring in ore within three minutes of game time. (Checked on the
-        // first 100 seeds when M2-14 landed.) Without weapons: this is about the economy, and
+        // player's harvesters bring in ore within three minutes of game time. Without weapons: this is about the economy, and
         // on some maps the nearest ore lies by the enemy base, whose tanks shoot harvesters.
         let mut unarmed = rules();
         for unit in &mut unarmed.units {
@@ -198,10 +198,8 @@ mod tests {
 
     #[test]
     fn every_base_has_room_to_grow() {
-        // M3-14: seeds 1 and 2 used to put a base on a rock patch with room for nothing past
-        // the yard and refinery, and its AI sat on its credits all game.
-        // M3-21: room for one of each was too little to play with; 5 of 40 starts had room
-        // for no more than 2 to 4 of a kind, seed 0 (the map the game opens with) for 4.
+        // Room for everything `bases_room` counts: room for one building of each kind is too
+        // little to play with, and an AI without room sits on its credits all game.
         let mut seeds: Vec<u64> = (0..24).collect();
         seeds.extend(std::iter::successors(Some(next_seed(0)), |&s| Some(next_seed(s))).take(24));
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
@@ -233,11 +231,9 @@ mod tests {
 
     #[test]
     fn every_players_nearest_ore_is_its_own() {
-        // M3-15: on seed 3 both bases stood on one plateau whose ways out all lie on player
-        // 1's side; player 0's nearest fields by path lay 29 and 43 steps from the enemy's
-        // refinery but 59 and 72 from its own, and its harvesters drove into the enemy's guns.
-        // M3-18: on seeds 15, 22 and 78 no pair of sites fixed it: the plateau both starts
-        // share had a single ramp, on one player's side, until large plateaus got more.
+        // Otherwise harvesters drive into the enemy's guns. The hard seeds are those where both
+        // bases share a plateau: 3 (its ways out all lie on player 1's side), and 15, 22 and 78
+        // (no pair of sites helps if such a plateau has a single ramp).
         let seeds: Vec<u64> = (0..100).collect();
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
         let rules = rules();

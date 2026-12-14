@@ -20,6 +20,7 @@ use bevy::shader::ShaderRef;
 use super::noise;
 use super::surface::smoothstep;
 
+/// The ground's material: the standard one with ground types blended in the shader.
 pub type TerrainMaterial = ExtendedMaterial<StandardMaterial, TerrainExtension>;
 
 /// Side of each texture layer in pixels.

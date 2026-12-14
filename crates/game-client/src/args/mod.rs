@@ -123,6 +123,8 @@ pub struct Game {
     pub no_storms: bool,
 }
 
+/// Why a command line was refused. The `Invalid…` variants hold the text given, the others the
+/// argument's name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArgError {
     Unknown(String),
@@ -439,103 +441,123 @@ The map editor and unit designer are a program of their own: game-editor --help.
 /// Parses the arguments that follow the program name.
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgError> {
     let mut args = args.into_iter();
-    let mut windowed = false;
-    let mut bench = false;
-    let mut size: Option<(u32, u32)> = None;
-    let mut screenshot: Option<PathBuf> = None;
-    let mut frames: Option<u32> = None;
-    let mut save_map: Option<PathBuf> = None;
-    let mut view = View::default();
-    let mut game = Game::default();
-    let mut staging = Staging::default();
-    // The first option given that only applies to --screenshot.
-    let mut screenshot_only: Option<&'static str> = None;
-
+    let mut options = Options::default();
     while let Some(arg) = args.next() {
         let Some(flag) = known_flag(&arg, &FLAGS) else {
             return Err(ArgError::Unknown(arg.to_string_lossy().into_owned()));
         };
-        if screenshot_only.is_none() && (flag == "--frames" || STAGING_FLAGS.contains(&flag)) {
-            screenshot_only = Some(flag);
+        if matches!(flag, "-h" | "--help") {
+            return Ok(Command::Help);
         }
+        options.take(flag, &mut args)?;
+    }
+    options.command()
+}
+
+/// The options given, before they are checked against each other.
+#[derive(Default)]
+struct Options {
+    windowed: bool,
+    bench: bool,
+    size: Option<(u32, u32)>,
+    screenshot: Option<PathBuf>,
+    frames: Option<u32>,
+    save_map: Option<PathBuf>,
+    view: View,
+    game: Game,
+    staging: Staging,
+    /// The first option given that only applies to `--screenshot`.
+    screenshot_only: Option<&'static str>,
+}
+
+impl Options {
+    /// Takes the option `flag`, with its value from `args` if it has one.
+    fn take(
+        &mut self,
+        flag: &'static str,
+        args: &mut impl Iterator<Item = OsString>,
+    ) -> Result<(), ArgError> {
+        if flag == "--frames" || STAGING_FLAGS.contains(&flag) {
+            self.screenshot_only.get_or_insert(flag);
+        }
+        let (view, game) = (&mut self.view, &mut self.game);
         match flag {
-            "-h" | "--help" => return Ok(Command::Help),
-            "--windowed" => windowed = true,
-            "--bench" => bench = true,
-            "--size" => set_once(&mut size, parse_size(value(&mut args, flag)?)?, flag)?,
+            "--windowed" => self.windowed = true,
+            "--bench" => self.bench = true,
             "--no-fog" => game.no_fog = true,
-            "--debug-panel" => view.debug_panel = true,
             "--no-ai" => game.no_ai = true,
+            "--no-storms" => game.no_storms = true,
+            "--debug-panel" => view.debug_panel = true,
+            "--size" => set_once(&mut self.size, parse_size(value(args, flag)?)?, flag)?,
+            "--screenshot" => set_once(&mut self.screenshot, path(args, flag)?, flag)?,
+            "--frames" => set_once(&mut self.frames, parse_frames(value(args, flag)?)?, flag)?,
+            "--save-map" => set_once(&mut self.save_map, path(args, flag)?, flag)?,
+            "--map" => set_once(&mut game.map, path(args, flag)?, flag)?,
+            "--seed" => set_once(&mut game.seed, parse_seed(value(args, flag)?)?, flag)?,
             "--difficulty" => {
-                let difficulty = parse_difficulty(value(&mut args, flag)?)?;
+                let difficulty = parse_difficulty(value(args, flag)?)?;
                 set_once(&mut game.difficulty, difficulty, flag)?;
             }
-            "--no-storms" => game.no_storms = true,
-            "--screenshot" => set_once(&mut screenshot, path(&mut args, flag)?, flag)?,
-            "--frames" => set_once(&mut frames, parse_frames(value(&mut args, flag)?)?, flag)?,
-            "--map" => set_once(&mut game.map, path(&mut args, flag)?, flag)?,
-            "--save-map" => set_once(&mut save_map, path(&mut args, flag)?, flag)?,
-            "--seed" => set_once(&mut game.seed, parse_seed(value(&mut args, flag)?)?, flag)?,
-            "--zoom" => set_once(
-                &mut view.distance,
-                parse_zoom(value(&mut args, flag)?)?,
-                flag,
-            )?,
-            "--center" => set_once(&mut view.centre, tile(&mut args, flag)?, flag)?,
-            "--yaw" => set_once(&mut view.yaw, parse_yaw(value(&mut args, flag)?)?, flag)?,
+            "--zoom" => set_once(&mut view.distance, parse_zoom(value(args, flag)?)?, flag)?,
+            "--center" => set_once(&mut view.centre, tile(args, flag)?, flag)?,
+            "--yaw" => set_once(&mut view.yaw, parse_yaw(value(args, flag)?)?, flag)?,
             "--render-scale" => {
-                let scale = parse_render_scale(value(&mut args, flag)?)?;
+                let scale = parse_render_scale(value(args, flag)?)?;
                 set_once(&mut view.render_scale, scale, flag)?;
             }
             "--terrain-lod" => {
-                let level = parse_terrain_level(value(&mut args, flag)?)?;
+                let level = parse_terrain_level(value(args, flag)?)?;
                 set_once(&mut view.terrain_level, level, flag)?;
             }
-            _ if STAGING_FLAGS.contains(&flag) => staging.take(flag, &mut args)?,
+            _ if STAGING_FLAGS.contains(&flag) => self.staging.take(flag, args)?,
             _ => unreachable!("{flag} is in FLAGS but not handled"),
         }
+        Ok(())
     }
 
-    if bench && screenshot.is_some() {
-        return Err(ArgError::BenchWithScreenshot);
-    }
-    if size.is_some() && !bench {
-        return Err(ArgError::Needs("--size", "--bench"));
-    }
-    if let Some(path) = save_map {
-        if bench || screenshot.is_some() {
-            return Err(ArgError::SaveMapWithMode);
+    /// What the options ask for together, or why they do not go together.
+    fn command(self) -> Result<Command, ArgError> {
+        if self.bench && self.screenshot.is_some() {
+            return Err(ArgError::BenchWithScreenshot);
         }
-        return Ok(Command::SaveMap {
-            path,
-            map: game.map,
-            seed: game.seed,
-        });
-    }
-    let Some(path) = screenshot else {
-        if let Some(flag) = screenshot_only {
+        if self.size.is_some() && !self.bench {
+            return Err(ArgError::Needs("--size", "--bench"));
+        }
+        if let Some(path) = self.save_map {
+            if self.bench || self.screenshot.is_some() {
+                return Err(ArgError::SaveMapWithMode);
+            }
+            return Ok(Command::SaveMap {
+                path,
+                map: self.game.map,
+                seed: self.game.seed,
+            });
+        }
+        let (view, fullscreen) = (self.view, !self.windowed);
+        let mode = if let Some(path) = self.screenshot {
+            self.staging.check()?;
+            Mode::Screenshot {
+                path,
+                frames: self.frames.unwrap_or(DEFAULT_SCREENSHOT_FRAMES),
+                view,
+                staging: Box::new(self.staging),
+            }
+        } else if let Some(flag) = self.screenshot_only {
             return Err(ArgError::NeedsScreenshot(flag));
-        }
-        let fullscreen = !windowed;
-        let mode = if bench {
+        } else if self.bench {
             Mode::Bench {
                 fullscreen,
                 view,
-                size,
+                size: self.size,
             }
         } else {
             Mode::Play { fullscreen, view }
         };
-        return Ok(Command::Run { mode, game });
-    };
-    staging.check()?;
-    let mode = Mode::Screenshot {
-        path,
-        frames: frames.unwrap_or(DEFAULT_SCREENSHOT_FRAMES),
-        view,
-        staging: Box::new(staging),
-    };
-    Ok(Command::Run { mode, game })
+        Ok(Command::Run {
+            mode,
+            game: self.game,
+        })
+    }
 }
 
 #[cfg(test)]

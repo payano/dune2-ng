@@ -9,14 +9,13 @@
 //! - F10: the terrain shader's fine detail (bump, dune ripples, ramp ruts)
 //! - F12: render scale: auto (full resolution up to 1920×1200 pixels), 100 %, 85 %, 70 %
 //!
-//! `--bench` also measures settings without a key: shadow map size, the earlier fixed shadow
-//! cascades and a depth prepass.
+//! `--bench` also measures settings without a key: shadow map size and fixed shadow
+//! cascades.
 //!
-//! Everything starts on, the render scale on auto; these keys only exist to measure. `--bench` (see [`bench`](crate::app::debug::bench)) goes
-//! through the same settings on its own.
+//! Everything starts on, the render scale on auto; these keys only exist to measure. `--bench`
+//! (see [`bench`](crate::app::debug::bench)) goes through the same settings on its own.
 
 use bevy::anti_alias::smaa::Smaa;
-use bevy::core_pipeline::prepass::DepthPrepass;
 use bevy::light::{DirectionalLightShadowMap, ShadowFilteringMethod};
 use bevy::prelude::*;
 
@@ -52,10 +51,8 @@ pub struct Toggles {
     /// Sun shadow map size 2048; off is 1024.
     pub large_shadow_map: bool,
     /// Two shadow cascades whose range follows the camera's distance (see
-    /// [`crate::app::sun_cascades`]); off is the old four fixed cascades out to 250 tiles.
+    /// [`crate::app::sun_cascades`]); off is four fixed cascades out to 250 tiles.
     pub fitted_cascades: bool,
-    /// A depth-only pass before the main pass, so each pixel is shaded once.
-    pub depth_prepass: bool,
     /// How many pixels the 3D scene is drawn with, compared with the screen.
     pub render_scale: RenderScale,
 }
@@ -73,7 +70,6 @@ impl Toggles {
         terrain_detail: true,
         large_shadow_map: false,
         fitted_cascades: true,
-        depth_prepass: false,
         render_scale: RenderScale::Auto,
     };
 }
@@ -148,7 +144,7 @@ fn apply(
     mut commands: Commands,
     mut lights: Query<&mut DirectionalLight>,
     mut ore: Query<&mut Visibility, With<OreCrystals>>,
-    cameras: Query<(Entity, Has<Smaa>, Has<DepthPrepass>), With<Camera3d>>,
+    cameras: Query<(Entity, Has<Smaa>), With<Camera3d>>,
     mut materials: ResMut<Assets<TerrainMaterial>>,
     mut shadow_map: ResMut<DirectionalLightShadowMap>,
 ) {
@@ -163,12 +159,7 @@ fn apply(
     for mut visibility in &mut ore {
         *visibility = ore_visibility(toggles.ore);
     }
-    for (camera, has_smaa, has_prepass) in &cameras {
-        if toggles.depth_prepass && !has_prepass {
-            commands.entity(camera).insert(DepthPrepass);
-        } else if !toggles.depth_prepass && has_prepass {
-            commands.entity(camera).remove::<DepthPrepass>();
-        }
+    for (camera, has_smaa) in &cameras {
         commands.entity(camera).insert(if toggles.soft_shadows {
             ShadowFilteringMethod::Gaussian
         } else {

@@ -4,14 +4,14 @@
 use std::collections::BTreeMap;
 
 use game_core::{
-    ArmourKind, BaseLevel, BuildingKind, BuildingType, Flight, HarvesterStats, Recipe, StormType,
-    TICKS_PER_SECOND, UnitType, WeaponKind, WeaponType,
+    ArmourKind, BaseLevel, BuildingKind, BuildingType, Flight, Fx, HarvesterStats, Recipe,
+    StormType, TICKS_PER_SECOND, UnitType, WeaponKind, WeaponType,
 };
 
 use crate::ticks::seconds_to_ticks;
 use crate::{
-    BUILDINGS_FILE, BuildDef, BuildingsFile, DataError, Decimal, UNITS_FILE, UnitsFile,
-    WEAPONS_FILE, WeaponsFile,
+    BuildDef, BuildingDef, BuildingsFile, DataEntry, DataError, Decimal, StormDef, UnitDef,
+    UnitsFile, ValueProblem, WeaponDef, WeaponsFile,
 };
 
 /// [`TICKS_PER_SECOND`] as the divisor [`Decimal::to_fx_per`] takes.
@@ -26,36 +26,27 @@ pub(super) struct Names<'a> {
 }
 
 impl Names<'_> {
-    /// The armour type `armour`, named by type `name` in `file`.
-    fn armour(&self, file: &str, name: &str, armour: &str) -> Result<ArmourKind, DataError> {
+    /// The armour type named `armour`.
+    fn armour(&self, armour: &str) -> Result<ArmourKind, ValueProblem> {
         (self.weapons.armours.iter())
             .position(|a| a == armour)
             .and_then(|i| u16::try_from(i).ok())
             .map(ArmourKind)
-            .ok_or_else(|| DataError::Value {
-                file: file.into(),
-                message: format!("`{name}`: unknown armour `{armour}`"),
-            })
+            .ok_or_else(|| ValueProblem::UnknownArmour(armour.into()))
     }
 
-    /// The percentages of `versus` (by armour name, given by `owner` in `weapons.ron`) per
-    /// armour type, 100 for those left out.
-    fn versus(&self, owner: &str, versus: &BTreeMap<String, u32>) -> Result<Vec<u32>, DataError> {
+    /// The percentages of `versus` (by armour name) per armour type, 100 for those left out.
+    fn versus(&self, versus: &BTreeMap<String, u32>) -> Result<Vec<u32>, ValueProblem> {
         let mut table = vec![100; self.weapons.armours.len()];
         for (name, &pct) in versus {
-            let ArmourKind(i) = self.armour(WEAPONS_FILE, owner, name)?;
+            let ArmourKind(i) = self.armour(name)?;
             table[usize::from(i)] = pct;
         }
         Ok(table)
     }
 
-    /// The weapon type `weapon`, if any, named by type `name` in `file`.
-    fn weapon(
-        &self,
-        file: &str,
-        name: &str,
-        weapon: Option<&String>,
-    ) -> Result<Option<WeaponKind>, DataError> {
+    /// The weapon type named `weapon`, if one is given.
+    fn weapon(&self, weapon: Option<&String>) -> Result<Option<WeaponKind>, ValueProblem> {
         let Some(weapon) = weapon else {
             return Ok(None);
         };
@@ -63,73 +54,79 @@ impl Names<'_> {
             .position(|w| &w.name == weapon)
             .and_then(|i| u16::try_from(i).ok())
             .map(|i| Some(WeaponKind(i)))
-            .ok_or_else(|| DataError::Value {
-                file: file.into(),
-                message: format!("`{name}`: unknown weapon `{weapon}`"),
-            })
+            .ok_or_else(|| ValueProblem::UnknownWeapon(weapon.clone()))
     }
 
-    /// How type `name` in `file` is produced, if it is.
-    fn recipe(
-        &self,
-        file: &str,
-        name: &str,
-        build: Option<&BuildDef>,
-    ) -> Result<Option<Recipe>, DataError> {
+    /// How a type is produced, if it is.
+    fn recipe(&self, build: Option<&BuildDef>) -> Result<Option<Recipe>, ValueProblem> {
         let Some(def) = build else {
             return Ok(None);
         };
-        let error = |message: String| DataError::Value {
-            file: file.into(),
-            message: format!("`{name}`: {message}"),
-        };
-        let made_at = self
-            .building(&def.at)
-            .ok_or_else(|| error(format!("built at unknown building `{}`", def.at)))?;
-        let ticks = match def.time {
-            None => 0,
-            Some(time) => seconds_to_ticks(time)
-                .ok_or_else(|| error(format!("build time {time} out of range")))?,
-        };
         Ok(Some(Recipe {
-            made_at,
+            made_at: self.building(&def.at)?,
             cost: def.cost,
-            ticks,
+            ticks: def.time.map_or(Ok(0), |time| ticks("build time", time))?,
             needs_base: BaseLevel(def.needs_base),
         }))
     }
 
-    /// The building type named `name` in `buildings.ron`, if there is one.
-    pub(super) fn building(&self, name: &str) -> Option<BuildingKind> {
+    /// The building type named `name` in `buildings.ron`.
+    pub(super) fn building(&self, name: &str) -> Result<BuildingKind, ValueProblem> {
         (self.buildings.buildings.iter())
             .position(|b| b.name == name)
             .and_then(|i| u16::try_from(i).ok())
             .map(BuildingKind)
+            .ok_or_else(|| ValueProblem::UnknownBuilding(name.into()))
     }
+}
+
+/// `tiles` as a distance, or the problem with `field`.
+pub(super) fn distance(field: &'static str, tiles: Decimal) -> Result<Fx, ValueProblem> {
+    (tiles.to_fx()).ok_or(ValueProblem::OutOfRange {
+        field,
+        value: tiles,
+    })
+}
+
+/// `seconds` as ticks, at least one, or the problem with `field`.
+pub(super) fn ticks(field: &'static str, seconds: Decimal) -> Result<u32, ValueProblem> {
+    seconds_to_ticks(seconds).ok_or(ValueProblem::OutOfRange {
+        field,
+        value: seconds,
+    })
+}
+
+/// `per_second` tiles a second as tiles per tick, or the problem with `field`.
+fn speed(field: &'static str, per_second: Decimal) -> Result<Fx, ValueProblem> {
+    (per_second.to_fx_per(ticks_per_second())).ok_or(ValueProblem::OutOfRange {
+        field,
+        value: per_second,
+    })
 }
 
 /// The unit types of `units.ron`.
 pub(super) fn unit_types(units: &UnitsFile, names: &Names<'_>) -> Result<Vec<UnitType>, DataError> {
+    let unit_type = |def: &UnitDef| {
+        Ok(UnitType {
+            name: def.name.clone(),
+            speed: speed("speed", def.speed)?,
+            harvester: def.harvester.map(|h| HarvesterStats {
+                capacity: h.capacity,
+                gather_rate: h.gather_rate,
+                unload_rate: h.unload_rate,
+            }),
+            recipe: names.recipe(def.build.as_ref())?,
+            health: def.health,
+            armour: names.armour(&def.armour)?,
+            weapon: names.weapon(def.weapon.as_ref())?,
+            sight: def.sight,
+        })
+    };
     (units.units.iter())
         .map(|def| {
-            let speed =
-                (def.speed.to_fx_per(ticks_per_second())).ok_or_else(|| DataError::Value {
-                    file: UNITS_FILE.into(),
-                    message: format!("unit `{}`: speed {} out of range", def.name, def.speed),
-                })?;
-            Ok(UnitType {
-                name: def.name.clone(),
-                speed,
-                harvester: def.harvester.map(|h| HarvesterStats {
-                    capacity: h.capacity,
-                    gather_rate: h.gather_rate,
-                    unload_rate: h.unload_rate,
-                }),
-                recipe: names.recipe(UNITS_FILE, &def.name, def.build.as_ref())?,
-                health: def.health,
-                armour: names.armour(UNITS_FILE, &def.name, &def.armour)?,
-                weapon: names.weapon(UNITS_FILE, &def.name, def.weapon.as_ref())?,
-                sight: def.sight,
+            unit_type(def).map_err(|problem| DataError::Value {
+                entry: DataEntry::Unit(def.name.clone()),
+                problem,
             })
         })
         .collect()
@@ -140,20 +137,26 @@ pub(super) fn building_types(
     buildings: &BuildingsFile,
     names: &Names<'_>,
 ) -> Result<Vec<BuildingType>, DataError> {
+    let building_type = |def: &BuildingDef| {
+        Ok(BuildingType {
+            name: def.name.clone(),
+            width: def.size.0,
+            height: def.size.1,
+            refinery: def.refinery,
+            power: def.power,
+            recipe: names.recipe(def.build.as_ref())?,
+            health: def.health,
+            armour: names.armour(&def.armour)?,
+            sight: def.sight,
+            weapon: names.weapon(def.weapon.as_ref())?,
+            wall: def.wall,
+        })
+    };
     (buildings.buildings.iter())
         .map(|def| {
-            Ok(BuildingType {
-                name: def.name.clone(),
-                width: def.size.0,
-                height: def.size.1,
-                refinery: def.refinery,
-                power: def.power,
-                recipe: names.recipe(BUILDINGS_FILE, &def.name, def.build.as_ref())?,
-                health: def.health,
-                armour: names.armour(BUILDINGS_FILE, &def.name, &def.armour)?,
-                sight: def.sight,
-                weapon: names.weapon(BUILDINGS_FILE, &def.name, def.weapon.as_ref())?,
-                wall: def.wall,
+            building_type(def).map_err(|problem| DataError::Value {
+                entry: DataEntry::Building(def.name.clone()),
+                problem,
             })
         })
         .collect()
@@ -164,65 +167,69 @@ pub(super) fn weapon_types(
     weapons: &WeaponsFile,
     names: &Names<'_>,
 ) -> Result<Vec<WeaponType>, DataError> {
+    let weapon_type = |def: &WeaponDef| {
+        Ok(WeaponType {
+            name: def.name.clone(),
+            damage: def.damage,
+            range: distance("range", def.range)?,
+            reload: ticks("reload", def.reload)?,
+            projectile_speed: speed("projectile speed", def.projectile_speed)?,
+            flight: match &def.arc {
+                None => Flight::Direct,
+                Some(arc) => Flight::Arc {
+                    rise: distance("arc rise", arc.rise)?,
+                    hit_radius: distance("arc hit radius", arc.hit_radius)?,
+                },
+            },
+            versus: names.versus(&def.versus)?,
+        })
+    };
     (weapons.weapons.iter())
         .map(|def| {
-            let error = |what: &str, value: &Decimal| DataError::Value {
-                file: WEAPONS_FILE.into(),
-                message: format!("weapon `{}`: {what} {value} out of range", def.name),
-            };
-            let versus = names.versus(&format!("weapon `{}`", def.name), &def.versus)?;
-            Ok(WeaponType {
-                name: def.name.clone(),
-                damage: def.damage,
-                range: (def.range.to_fx()).ok_or_else(|| error("range", &def.range))?,
-                reload: seconds_to_ticks(def.reload).ok_or_else(|| error("reload", &def.reload))?,
-                projectile_speed: (def.projectile_speed.to_fx_per(ticks_per_second()))
-                    .ok_or_else(|| error("projectile speed", &def.projectile_speed))?,
-                flight: match &def.arc {
-                    None => Flight::Direct,
-                    Some(arc) => Flight::Arc {
-                        rise: (arc.rise.to_fx()).ok_or_else(|| error("arc rise", &arc.rise))?,
-                        hit_radius: (arc.hit_radius.to_fx())
-                            .ok_or_else(|| error("arc hit radius", &arc.hit_radius))?,
-                    },
-                },
-                versus,
+            weapon_type(def).map_err(|problem| DataError::Value {
+                entry: DataEntry::Weapon(def.name.clone()),
+                problem,
             })
         })
         .collect()
 }
 
-/// The storm of `weapons.ron`, if it has one.
-pub(super) fn storm_type(
-    weapons: &WeaponsFile,
-    names: &Names<'_>,
-) -> Result<Option<StormType>, DataError> {
-    let Some(def) = &weapons.storm else {
-        return Ok(None);
-    };
-    let error = |what: &str, value: &Decimal| DataError::Value {
-        file: WEAPONS_FILE.into(),
-        message: format!("storm: {what} {value} out of range"),
-    };
-    let ticks =
-        |what: &str, value: Decimal| seconds_to_ticks(value).ok_or_else(|| error(what, &value));
-    Ok(Some(StormType {
-        radius: (def.radius.to_fx()).ok_or_else(|| error("radius", &def.radius))?,
-        speed: (def.speed.to_fx_per(ticks_per_second()))
-            .ok_or_else(|| error("speed", &def.speed))?,
+/// The storm `def` of `weapons.ron`.
+pub(super) fn storm_type(def: &StormDef, names: &Names<'_>) -> Result<StormType, ValueProblem> {
+    Ok(StormType {
+        radius: distance("radius", def.radius)?,
+        speed: speed("speed", def.speed)?,
         damage: def.damage,
         interval: ticks("interval", def.interval)?,
-        versus: names.versus("storm", &def.versus)?,
+        versus: names.versus(&def.versus)?,
         duration: ticks("duration", def.duration)?,
         calm: ticks("calm", def.calm)?,
-    }))
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{parse_buildings, parse_units, parse_weapons, rules_from_str};
-    use game_core::{Fx, HighGround, RulesError, UnitKind};
+    use game_core::{HighGround, Rules, RulesError, UnitKind};
+
+    /// Checks that `loaded` fails on a value of `entry` with `problem`.
+    #[track_caller]
+    fn assert_refused(loaded: Result<Rules, DataError>, entry: DataEntry, problem: ValueProblem) {
+        match loaded {
+            Err(DataError::Value {
+                entry: e,
+                problem: p,
+            }) => assert_eq!((e, p), (entry, problem)),
+            other => panic!("expected {problem:?} in {entry:?}, got {other:?}"),
+        }
+    }
+
+    /// [`ValueProblem::OutOfRange`] with `value` read as a data file gives it.
+    fn out_of_range(field: &'static str, value: &str) -> ValueProblem {
+        let value = value.parse().expect("a decimal");
+        ValueProblem::OutOfRange { field, value }
+    }
 
     #[test]
     fn names_are_looked_up_in_their_tables() {
@@ -239,28 +246,21 @@ mod tests {
             buildings: &buildings,
             weapons: &weapons,
         };
-        assert_eq!(names.armour(UNITS_FILE, "t", "b").unwrap(), ArmourKind(1));
-        let error = names.armour(UNITS_FILE, "t", "c").unwrap_err();
-        assert!(
-            error.to_string().contains("`t`: unknown armour `c`"),
-            "{error}"
+        assert_eq!(names.armour("b"), Ok(ArmourKind(1)));
+        assert_eq!(
+            names.armour("c"),
+            Err(ValueProblem::UnknownArmour("c".into()))
         );
         let w = "w".to_owned();
-        assert_eq!(
-            names.weapon(UNITS_FILE, "t", Some(&w)).unwrap(),
-            Some(WeaponKind(0))
-        );
-        assert_eq!(names.weapon(UNITS_FILE, "t", None).unwrap(), None);
+        assert_eq!(names.weapon(Some(&w)), Ok(Some(WeaponKind(0))));
+        assert_eq!(names.weapon(None), Ok(None));
         let wall = BuildDef {
             at: "yard".into(),
             cost: 5,
             time: None,
             needs_base: 1,
         };
-        let recipe = names
-            .recipe(BUILDINGS_FILE, "wall", Some(&wall))
-            .unwrap()
-            .unwrap();
+        let recipe = names.recipe(Some(&wall)).unwrap().unwrap();
         assert_eq!((recipe.made_at, recipe.ticks), (BuildingKind(0), 0));
     }
 
@@ -298,15 +298,15 @@ mod tests {
             rules_from_str(units, buildings, WEAPONS).unwrap().storm,
             None
         );
-        let error = storm(&good.replace(r#""a": 40"#, r#""z": 40"#)).unwrap_err();
-        assert!(
-            error.to_string().contains("`storm`: unknown armour `z`"),
-            "{error}"
+        assert_refused(
+            storm(&good.replace(r#""a": 40"#, r#""z": 40"#)),
+            DataEntry::Storm,
+            ValueProblem::UnknownArmour("z".into()),
         );
-        let error = storm(&good.replace(r#"calm: "60""#, r#"calm: "0""#)).unwrap_err();
-        assert!(
-            error.to_string().contains("storm: calm 0 out of range"),
-            "{error}"
+        assert_refused(
+            storm(&good.replace(r#"calm: "60""#, r#"calm: "0""#)),
+            DataEntry::Storm,
+            out_of_range("calm", "0"),
         );
         assert!(matches!(
             storm(&good.replace("damage: 7", "damage: 0")),
@@ -361,10 +361,16 @@ mod tests {
                     build: (at: "{at}", cost: 5, time: "{time}"))])"#
             )
         };
-        let error = rules_from_str(&made("nowhere", "1"), buildings, WEAPONS).unwrap_err();
-        assert!(error.to_string().contains("nowhere"), "{error}");
-        let error = rules_from_str(&made("a", "0.04"), buildings, WEAPONS).unwrap_err();
-        assert!(error.to_string().contains("build time"), "{error}");
+        assert_refused(
+            rules_from_str(&made("nowhere", "1"), buildings, WEAPONS),
+            DataEntry::Unit("t".into()),
+            ValueProblem::UnknownBuilding("nowhere".into()),
+        );
+        assert_refused(
+            rules_from_str(&made("a", "0.04"), buildings, WEAPONS),
+            DataEntry::Unit("t".into()),
+            out_of_range("build time", "0.04"),
+        );
         let rules = rules_from_str(&made("a", "0.05"), buildings, WEAPONS).unwrap();
         assert_eq!(rules.units[0].recipe.unwrap().ticks, 1);
         let rules = rules_from_str(&made("a", "2.57"), buildings, WEAPONS).unwrap();
@@ -419,8 +425,10 @@ mod tests {
             }
         );
         let steep = lob.replace(r#"rise: "0.5""#, r#"rise: "5""#);
-        let error = rules_from_str(&ok, buildings, &steep).unwrap_err();
-        assert!(error.to_string().contains("weapon `w`"), "{error}");
+        assert!(matches!(
+            rules_from_str(&ok, buildings, &steep),
+            Err(DataError::Rules { error: RulesError::BadWeapon(name) }) if name == "w"
+        ));
         assert_eq!(rules.chase_range, Fx::from_int(2));
         assert_eq!(
             rules.high_ground,
@@ -430,33 +438,54 @@ mod tests {
             }
         );
         let wide = WEAPONS.replace(r#"high_ground_range: "0.5""#, r#"high_ground_range: "3""#);
-        let error = rules_from_str(&ok, buildings, &wide).unwrap_err();
-        assert!(error.to_string().contains("high ground"), "{error}");
+        assert!(matches!(
+            rules_from_str(&ok, buildings, &wide),
+            Err(DataError::Rules {
+                error: RulesError::BadHighGround
+            })
+        ));
         assert_eq!((rules.wreck_ticks, rules.ruin_ticks), (30, 0));
         assert_eq!(
             (rules.threat_margin, rules.threat_ticks),
             (Fx::from_ratio(3, 2), 40)
         );
         let negative = WEAPONS.replace(r#"ruin_time: "0""#, r#"ruin_time: "-1""#);
-        let error = rules_from_str(&ok, buildings, &negative).unwrap_err();
-        assert!(error.to_string().contains("ruin_time"), "{error}");
+        assert_refused(
+            rules_from_str(&ok, buildings, &negative),
+            DataEntry::Combat,
+            out_of_range("ruin_time", "-1"),
+        );
         // Unknown names.
-        let error = rules_from_str(&unit(r#"armour: "z""#), buildings, WEAPONS).unwrap_err();
-        assert!(error.to_string().contains("unknown armour `z`"), "{error}");
-        let error =
-            rules_from_str(&unit(r#"armour: "a", weapon: "v""#), buildings, WEAPONS).unwrap_err();
-        assert!(error.to_string().contains("unknown weapon `v`"), "{error}");
+        assert_refused(
+            rules_from_str(&unit(r#"armour: "z""#), buildings, WEAPONS),
+            DataEntry::Unit("t".into()),
+            ValueProblem::UnknownArmour("z".into()),
+        );
+        assert_refused(
+            rules_from_str(&unit(r#"armour: "a", weapon: "v""#), buildings, WEAPONS),
+            DataEntry::Unit("t".into()),
+            ValueProblem::UnknownWeapon("v".into()),
+        );
         let bad_building = buildings.replace(r#"armour: "a""#, r#"armour: "q""#);
-        let error = rules_from_str(&ok, &bad_building, WEAPONS).unwrap_err();
-        assert!(error.to_string().contains("unknown armour `q`"), "{error}");
+        assert_refused(
+            rules_from_str(&ok, &bad_building, WEAPONS),
+            DataEntry::Building("b".into()),
+            ValueProblem::UnknownArmour("q".into()),
+        );
         let weapons = |change: (&str, &str)| WEAPONS.replace(change.0, change.1);
         let versus = weapons((r#"reload: "1""#, r#"reload: "1", versus: {"x": 50}"#));
-        let error = rules_from_str(&ok, buildings, &versus).unwrap_err();
-        assert!(error.to_string().contains("unknown armour `x`"), "{error}");
+        assert_refused(
+            rules_from_str(&ok, buildings, &versus),
+            DataEntry::Weapon("w".into()),
+            ValueProblem::UnknownArmour("x".into()),
+        );
         // Out of range.
         let quick = weapons((r#"reload: "1""#, r#"reload: "0.04""#));
-        let error = rules_from_str(&ok, buildings, &quick).unwrap_err();
-        assert!(error.to_string().contains("reload"), "{error}");
+        assert_refused(
+            rules_from_str(&ok, buildings, &quick),
+            DataEntry::Weapon("w".into()),
+            out_of_range("reload", "0.04"),
+        );
         let far = weapons((r#"range: "3""#, r#"range: "17""#));
         assert!(matches!(
             rules_from_str(&ok, buildings, &far),

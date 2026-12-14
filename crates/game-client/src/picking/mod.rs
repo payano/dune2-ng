@@ -1,6 +1,7 @@
-//! 3D picking: mouse ray → terrain point and → unit, screen-space box select (M1-25).
+//! 3D picking: mouse ray → terrain point and → unit, screen-space box select.
 //!
-//! The maths lives in `ray` (pure and tested). This module holds the Bevy side:
+//! The maths lives in `camera/ray.rs` (rays) and `bounds` (boxes), pure and tested. This module
+//! holds the Bevy side:
 //! - [`Picker`], a system parameter that turns a cursor position into a ray, a terrain hit and
 //!   a hovered unit, and selects the units inside a screen rectangle ([`Picker::box_select`]).
 //! - [`Pointer`], the cursor's picks, updated every frame after the camera has moved.
@@ -338,4 +339,141 @@ fn log_pick(
         },
     );
     info!("pick at pixel {}: {terrain}; {unit}", at.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+    use game_core::{Map, World as SimWorld};
+
+    use super::*;
+    use crate::models::{ModelKind, TeamColour};
+
+    const SCREEN: Vec2 = Vec2::new(1600.0, 900.0);
+    /// Half the size of a test unit's only mesh: a box standing on the ground.
+    const HALF: Vec3 = Vec3::new(0.4, 0.3, 0.5);
+
+    /// An app with the camera 12 world units from the middle of a 32 × 32 map whose middle
+    /// column stands `hill` height steps high.
+    fn app(hill: u8) -> App {
+        let mut map = Map::new(32, 32);
+        for y in 0..=32 {
+            for x in 18..=20 {
+                map.set_corner_height(x, y, hill);
+            }
+        }
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, TransformPlugin))
+            .insert_resource(Sim::new(
+                SimWorld::new(game_core::Rules::default(), map, 0),
+                0,
+            ))
+            .insert_resource(Screen { size: SCREEN });
+        app
+    }
+
+    /// Puts the camera at `eye`, looking at `target`.
+    fn look(app: &mut App, eye: Vec3, target: Vec3) {
+        app.world_mut().spawn((
+            MapView::new(Vec2::splat(32.0), Vec2::splat(16.0), 12.0, 0.0),
+            Projection::Perspective(PerspectiveProjection {
+                aspect_ratio: SCREEN.x / SCREEN.y,
+                ..default()
+            }),
+            Transform::from_translation(eye).looking_at(target, Vec3::Y),
+        ));
+    }
+
+    /// A unit at map point `(x, z)`, its mesh on a part of its own as models have them.
+    fn unit(app: &mut App, x: f32, z: f32, visibility: Visibility) -> Entity {
+        let model = Model {
+            kind: ModelKind(0),
+            team: TeamColour::Blue,
+            ring: 0.5,
+        };
+        let at = Transform::from_xyz(x, 0.0, z);
+        let root = app.world_mut().spawn((model, at, visibility)).id();
+        let part = (app.world_mut())
+            .spawn((Transform::default(), Visibility::default(), ChildOf(root)))
+            .id();
+        app.world_mut().spawn((
+            Aabb::from_min_max(
+                Vec3::new(-HALF.x, 0.0, -HALF.z),
+                Vec3::new(HALF.x, 2.0 * HALF.y, HALF.z),
+            ),
+            Transform::default(),
+            ChildOf(part),
+        ));
+        root
+    }
+
+    fn bounds(app: &mut App) -> Vec<(Entity, Bounds)> {
+        app.update();
+        app.world_mut()
+            .run_system_once(|picker: Picker| picker.unit_bounds().collect::<Vec<_>>())
+            .expect("the picker's resources are there")
+    }
+
+    /// What lies under the middle of the screen.
+    fn pick(app: &mut App) -> Pick {
+        app.update();
+        app.world_mut()
+            .run_system_once(|picker: Picker| picker.pick(SCREEN / 2.0))
+            .expect("the picker's resources are there")
+    }
+
+    #[test]
+    fn only_shown_units_with_meshes_have_bounds() {
+        let mut app = app(0);
+        let shown = unit(&mut app, 10.0, 16.0, Visibility::Inherited);
+        unit(&mut app, 12.0, 16.0, Visibility::Hidden);
+        let bare = Model {
+            kind: ModelKind(0),
+            team: TeamColour::Red,
+            ring: 0.5,
+        };
+        app.world_mut().spawn((bare, Transform::default()));
+        let found = bounds(&mut app);
+        assert_eq!(found.len(), 1);
+        let (entity, bounds) = found[0];
+        assert_eq!(entity, shown);
+        let centre = bounds.centre();
+        assert!(
+            centre.distance(Vec3::new(10.0, HALF.y, 16.0)) < 1e-4,
+            "{centre}"
+        );
+        assert!((bounds.max - bounds.min).distance(2.0 * HALF) < 1e-4);
+    }
+
+    #[test]
+    fn a_pick_hits_the_unit_under_the_cursor_unless_it_is_hidden() {
+        for visibility in [Visibility::Inherited, Visibility::Hidden] {
+            let mut app = app(0);
+            let target = unit(&mut app, 10.0, 16.0, visibility);
+            look(
+                &mut app,
+                Vec3::new(10.0, 8.0, 24.0),
+                Vec3::new(10.0, HALF.y, 16.0),
+            );
+            let pick = pick(&mut app);
+            let want = (visibility == Visibility::Inherited).then_some(target);
+            assert_eq!(pick.unit.map(|hit| hit.entity), want);
+            assert!(pick.terrain.is_some());
+        }
+    }
+
+    #[test]
+    fn a_hill_in_the_way_hides_a_unit() {
+        // Low over the ground from the east, across the hill, to a unit west of it.
+        for (hill, seen) in [(0, true), (4 * Map::STEPS_PER_LEVEL, false)] {
+            let mut app = app(hill);
+            unit(&mut app, 10.0, 16.0, Visibility::Inherited);
+            look(
+                &mut app,
+                Vec3::new(28.0, 1.5, 16.0),
+                Vec3::new(10.0, HALF.y, 16.0),
+            );
+            assert_eq!(pick(&mut app).unit.is_some(), seen, "hill {hill}");
+        }
+    }
 }

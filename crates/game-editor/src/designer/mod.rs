@@ -1,13 +1,13 @@
-//! The unit designer (X-17): the game's unit, building and weapon types as lists with a form
+//! The unit designer: the game's unit, building and weapon types as lists with a form
 //! per entry, checked live the way the game loads them, and saved into the data files with
-//! their comments kept ([`doc`]). A running game picks saved changes up by itself (hot reload,
-//! M4-02); new, renamed or removed types need a new game. A name typed into a form renames
+//! their comments kept ([`doc`]). A running game picks saved changes up by itself (hot
+//! reload); new, renamed or removed types need a new game. A name typed into a form renames
 //! the entry when the field is left (Enter, or a click elsewhere), and with it everything that
-//! names it (X-18). The Buildings tab also has the base levels (#30, [`levels_form`]). The
+//! names it. The Buildings tab also has the base levels ([`levels_form`]). The
 //! Units tab also shows the selected unit's model on a turntable, with a form for its recipe
-//! in `models.ron` (X-19, [`model_form`], [`preview`]), and the test fight:
+//! in `models.ron` ([`model_form`], [`preview`]), and the test fight:
 //! N of the selected unit against N of another, run by the sim and shown live in a view of its
-//! own (X-20, [`fight`], [`fight_view`]).
+//! own ([`fight`], [`fight_view`]).
 //!
 //! It is a view of `game-editor` beside the map editor ([`EditorView`]): its panels cover the
 //! window while it is shown.

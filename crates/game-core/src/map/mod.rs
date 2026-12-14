@@ -36,6 +36,13 @@ pub mod mapgen;
 pub mod relief;
 pub mod vision;
 
+/// The squared distance between two tiles, in tiles squared.
+#[must_use]
+pub const fn tile_distance_sq(a: (i32, i32), b: (i32, i32)) -> i32 {
+    let (dx, dy) = (a.0 - b.0, a.1 - b.1);
+    dx * dx + dy * dy
+}
+
 /// The kind of ground on a tile.
 ///
 /// The discriminants are part of the checksum and save formats: never reorder or reuse them.

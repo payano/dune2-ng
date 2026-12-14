@@ -4,14 +4,15 @@
 use std::cmp::Reverse;
 
 use game_core::units::path;
-use game_core::{BuildingId, BuildingKind, PlaceError, PlayerId, Sketch, World};
+use game_core::{
+    BuildingId, BuildingKind, Footprint, PlaceError, PlayerId, Sketch, World, tile_distance_sq,
+};
 
 use super::ore::{Survey, base_rings, drive_to_ore, own_ore_tiles, to_ore};
 use super::reach::OreRegions;
 use super::room::{ROOM_COPIES, full_room, room_on};
 use super::tiles::{
-    Footprint, distance_sq, footprint, footprint_tiles, ring, sites_by_distance, sites_near_base,
-    tile_index,
+    footprint, footprint_tiles, ring, sites_by_distance, sites_near_base, tile_index,
 };
 
 /// The path cost of one straight step on sand ([`path`]): a base moved one tile further from
@@ -166,7 +167,7 @@ impl Plan {
     /// [`STEP_COST`] per tile `site` lies from the nearest site.
     fn away_cost(&self, site: (i32, i32)) -> u32 {
         STEP_COST
-            * distance_sq(self.centre_of(site), self.centre_of(self.nearest))
+            * tile_distance_sq(self.centre_of(site), self.centre_of(self.nearest))
                 .isqrt()
                 .unsigned_abs()
     }

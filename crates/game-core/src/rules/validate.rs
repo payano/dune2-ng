@@ -149,6 +149,36 @@ impl fmt::Display for RulesError {
 
 impl core::error::Error for RulesError {}
 
+impl RulesError {
+    /// The name of the unit, building or weapon type it is about, if it is about one.
+    #[must_use]
+    pub fn type_name(&self) -> Option<&str> {
+        match self {
+            RulesError::DuplicateName(name)
+            | RulesError::NegativeSpeed(name)
+            | RulesError::BadFootprint(name)
+            | RulesError::BadHarvester(name)
+            | RulesError::BadRecipe(name)
+            | RulesError::BadPower(name)
+            | RulesError::BadHealth(name)
+            | RulesError::BadArmour(name)
+            | RulesError::BadArmament(name)
+            | RulesError::BadWeapon(name)
+            | RulesError::BadSight(name)
+            | RulesError::BadWall(name) => Some(name),
+            RulesError::TooManyTypes
+            | RulesError::EmptyName
+            | RulesError::BadBuildDistance(_)
+            | RulesError::BadLowPowerSpeed(_)
+            | RulesError::BadChaseRange
+            | RulesError::BadThreatMargin
+            | RulesError::BadHighGround
+            | RulesError::BadStorm
+            | RulesError::BadBaseLevels => None,
+        }
+    }
+}
+
 impl Rules {
     /// Checks the tables for values the simulation cannot work with.
     ///
@@ -326,7 +356,6 @@ impl Rules {
     }
 }
 
-/// Whether the names of one table are all non-empty and different from each other.
 /// Whether `flight`'s numbers are within their bounds (see [`Flight`]).
 fn flight_fits(flight: Flight) -> bool {
     match flight {
@@ -340,6 +369,7 @@ fn flight_fits(flight: Flight) -> bool {
     }
 }
 
+/// Checks that the names of one table are all non-empty and different from each other.
 fn check_names<'a>(names: impl Iterator<Item = &'a str>) -> Result<(), RulesError> {
     let mut seen: Vec<&str> = Vec::new();
     for name in names {

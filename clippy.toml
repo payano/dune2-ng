@@ -1,0 +1,2 @@
+# Tests may unwrap (CLAUDE.md: "No unwrap() outside tests"). game-core has a file of its own.
+allow-unwrap-in-tests = true

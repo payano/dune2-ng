@@ -1,4 +1,4 @@
-//! The designer's test fight (X-20): N units of one type against N of another on a small flat
+//! The designer's test fight: N units of one type against N of another on a small flat
 //! arena, run by the simulation itself with the rules as the designer has them (saved or
 //! not). No Bevy here: [`Fight::new`] sets the arena up, [`orders`] gives each step's
 //! commands, [`Fight::score`] and [`Fight::end`] read the world after a step. The live view

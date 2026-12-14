@@ -7,13 +7,13 @@
 //!
 //! # Free on cliffs and mountains
 //! The other vertices (inside cliff tiles, which nobody can enter) are reshaped so cliffs
-//! don't follow the tile grid in steps (a lesson of the look prototype):
+//! don't follow the tile grid in steps:
 //! 1. **Rounded outlines:** they take the height of the Gaussian-blurred ground, so a
 //!    staircase of cliff tiles becomes a smooth band.
 //! 2. **Steep faces:** within each plateau level that height is pushed through a smoothstep
 //!    (terracing), so the cliff gets a flat top, a flat foot and a steep face between, along
-//!    the blurred half-level contour moved a little by noise. Next to ramps, whose edges lie between levels, terracing fades out so
-//!    the ramp's side walls fall smoothly.
+//!    the blurred half-level contour moved a little by noise. Next to ramps, whose edges lie
+//!    between levels, terracing fades out so the ramp's side walls fall smoothly.
 //! 3. **Peaks:** vertices deep inside mountain terrain are raised by fractal noise.
 //!
 //! Each step only looks a few tiles around a vertex, so a region can be recomputed alone
@@ -33,7 +33,7 @@ pub const SUB: i32 = 4;
 /// Tiles drawn beyond the map edge on every side.
 pub const MARGIN: i32 = 32;
 /// World units per height step. One plateau level ([`Map::STEPS_PER_LEVEL`] steps) is 0.9
-/// tiles high, as confirmed with the look prototype (M1-18).
+/// tiles high.
 pub const STEP_HEIGHT: f32 = 0.9 / Map::STEPS_PER_LEVEL as f32;
 
 /// Gaussian blur that rounds cliff outlines: its reach and width in vertices.
@@ -216,13 +216,12 @@ impl Ground<'_> {
 
     /// Steepness of tile `(x, y)` in steps, like [`Map::slope`].
     fn slope(&self, x: i32, y: i32) -> u8 {
-        let c = [
-            self.corner(x, y),
-            self.corner(x + 1, y),
-            self.corner(x, y + 1),
-            self.corner(x + 1, y + 1),
-        ];
-        c.iter().max().unwrap() - c.iter().min().unwrap()
+        let first = self.corner(x, y);
+        let (low, high) = [(x + 1, y), (x, y + 1), (x + 1, y + 1)]
+            .map(|(cx, cy)| self.corner(cx, cy))
+            .into_iter()
+            .fold((first, first), |(low, high), c| (low.min(c), high.max(c)));
+        high - low
     }
 
     /// The simulation's ground height in steps at vertex `(gx, gz)`.

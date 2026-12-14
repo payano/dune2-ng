@@ -9,8 +9,8 @@
 //!
 //! # Corners and ramps
 //! The corners follow from the levels and the ramps by the rule all maps share
-//! ([`crate::map::relief`]): a corner takes the lowest level of the tiles touching it, and each ramp
-//! writes its wedge over the cliff and the low ground in front of it. The pass reports its
+//! ([`crate::map::relief`]): a corner takes the lowest level of the tiles touching it, and each
+//! ramp writes its wedge over the cliff and the low ground in front of it. The pass reports its
 //! final levels and ramps ([`ElevationReport::relief`]), which write its corners exactly.
 //!
 //! A ramp needs (see [`Site`](site::Site)) a flat walkable approach on top and flat walkable low
@@ -236,7 +236,7 @@ mod tests {
 
     #[test]
     fn a_long_plateau_gets_ways_down_along_it() {
-        // M3-18: a plateau 90 tiles long. One ramp joins it; with only that one, its far end
+        // A plateau 90 tiles long. One ramp joins it; with only that one, its far end
         // lay up to 80 steps from the way down.
         let (mut map, _) = plateau_of((96, 20), (90, 9));
         let before = Regions::of(&map);

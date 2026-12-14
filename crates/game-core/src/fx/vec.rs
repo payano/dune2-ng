@@ -58,6 +58,16 @@ impl FxVec {
         Fx(narrow((x * x + y * y).isqrt().cast_signed()))
     }
 
+    /// The squared distance to `other`, in raw units squared: exact, for comparing distances.
+    /// Cannot overflow for two positions on a map.
+    #[must_use]
+    #[inline]
+    pub fn distance_sq(self, other: FxVec) -> i64 {
+        let dx = i64::from(other.x.0) - i64::from(self.x.0);
+        let dy = i64::from(other.y.0) - i64::from(self.y.0);
+        dx * dx + dy * dy
+    }
+
     /// Moves from `self` toward `target` by at most `max_step` (Euclidean distance).
     ///
     /// - If `self` is within `max_step` of `target` (compared exactly, on squared raw values),

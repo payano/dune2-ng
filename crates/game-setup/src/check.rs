@@ -1,4 +1,4 @@
-//! The map editor's live checks on a map's start positions (M4-10), made with the start setup's
+//! The map editor's live checks on a map's start positions, made with the start setup's
 //! own code, so a map that passes them plays as the checks promise.
 //!
 //! On the map as it is: the file would load; there are enough starts for a game; every
@@ -15,13 +15,13 @@
 
 use std::collections::BTreeMap;
 
-use crate::bases::placed_bases;
+use crate::bases::{WithBases, placed_bases};
 use crate::pieces::spawn_placed_building;
 use crate::siting::{field_drives, full_room, room, without_own_ore};
 use crate::{BaseProblem, PLAYERS, PieceProblem, START_BUILDING, check_placed_unit};
 use game_core::units::path::Pathfinder;
-use game_core::{PlayerId, Rules, World};
-use game_data::MapData;
+use game_core::{BuildingKind, Map, PlayerId, Rules, World};
+use game_data::{MapData, MapError};
 
 /// Something the checks found.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,7 +29,7 @@ pub enum Problem {
     /// Fewer starts than a game has players.
     TooFewStarts { have: usize, need: usize },
     /// The map file would be refused on loading, for this reason.
-    File(String),
+    File(MapError),
     /// This many walkable regions are cut off from the main ground.
     Closed(usize),
     /// The start's standard base is not whole.
@@ -137,118 +137,212 @@ impl MapCheck {
 
 /// Checks `data`'s starts (see the module docs) with `rules`, on a world seeded with `seed`.
 pub fn check(data: &MapData, seed: u64, rules: &Rules) -> MapCheck {
-    let mut out = MapCheck::default();
+    let ground = Ground::of(&data.map);
+    let mut problems = file_problems(data);
+    if !ground.closed.is_empty() {
+        problems.push(Problem::Closed(ground.closed.len()));
+    }
+    let starts =
+        StartChecks::new(data, seed, rules, &ground).map_or_else(Vec::new, |checks| checks.all());
+    MapCheck {
+        problems,
+        starts,
+        closed: ground.closed,
+    }
+}
+
+/// What is wrong with `data` before anything is put on its map: too few starts, or a file that
+/// would not load.
+fn file_problems(data: &MapData) -> Vec<Problem> {
+    let mut problems = Vec::new();
     let need = usize::from(PLAYERS);
     if data.starts.len() < need {
-        out.problems.push(Problem::TooFewStarts {
+        problems.push(Problem::TooFewStarts {
             have: data.starts.len(),
             need,
         });
     }
     if let Err(error) = data.to_file().and_then(|file| file.to_data()) {
-        out.problems.push(Problem::File(error.to_string()));
+        problems.push(Problem::File(error));
     }
+    problems
+}
 
-    let map = &data.map;
-    let pathfinder = Pathfinder::new(map);
-    let mut regions = BTreeMap::<u32, Vec<(i32, i32)>>::new();
-    for y in 0..map.height() {
-        for x in 0..map.width() {
-            if let Some(region) = pathfinder.region(x, y) {
-                regions.entry(region).or_default().push((x, y));
+/// A map's walkable regions.
+struct Ground {
+    pathfinder: Pathfinder,
+    /// The largest region; `None` if nothing is walkable.
+    main: Option<u32>,
+    /// The tiles of the others, as in [`MapCheck::closed`].
+    closed: Vec<Vec<(i32, i32)>>,
+}
+
+impl Ground {
+    fn of(map: &Map) -> Ground {
+        let pathfinder = Pathfinder::new(map);
+        let mut regions = BTreeMap::<u32, Vec<(i32, i32)>>::new();
+        for y in 0..map.height() {
+            for x in 0..map.width() {
+                if let Some(region) = pathfinder.region(x, y) {
+                    regions.entry(region).or_default().push((x, y));
+                }
             }
         }
-    }
-    // The largest; on a tie, the one whose first tile comes first.
-    let main = (regions.iter())
-        .max_by_key(|(_, tiles)| (tiles.len(), std::cmp::Reverse((tiles[0].1, tiles[0].0))))
-        .map(|(&region, _)| region);
-    out.closed = (regions.into_iter())
-        .filter(|&(region, _)| Some(region) != main)
-        .map(|(_, tiles)| tiles)
-        .collect();
-    out.closed.sort_by_key(|tiles| (tiles[0].1, tiles[0].0));
-    if !out.closed.is_empty() {
-        out.problems.push(Problem::Closed(out.closed.len()));
-    }
-
-    let Some(yard) = rules.building_kind(START_BUILDING) else {
-        return out;
-    };
-    let Ok(with) = placed_bases(data, seed, rules) else {
-        return out;
-    };
-    let placed = &with.data;
-    let mut world = World::new(rules.clone(), map.clone(), seed);
-    let mut left_out = Vec::new();
-    for building in &placed.buildings {
-        if usize::from(building.player) < placed.starts.len()
-            && let Err(why) = spawn_placed_building(&mut world, building)
-        {
-            left_out.push((building, why));
+        // The largest; on a tie, the one whose first tile comes first.
+        let main = (regions.iter())
+            .max_by_key(|(_, tiles)| (tiles.len(), std::cmp::Reverse((tiles[0].1, tiles[0].0))))
+            .map(|(&region, _)| region);
+        let mut closed: Vec<_> = (regions.into_iter())
+            .filter(|&(region, _)| Some(region) != main)
+            .map(|(_, tiles)| tiles)
+            .collect();
+        closed.sort_by_key(|tiles| (tiles[0].1, tiles[0].0));
+        Ground {
+            pathfinder,
+            main,
+            closed,
         }
     }
-    let full = full_room(&world, yard);
-    let short = without_own_ore(&world);
-    let drives = field_drives(&world);
-    for (player, &(x, y)) in (0..).zip(&placed.starts) {
-        let owner = PlayerId(player);
-        let mut problems: Vec<Problem> = (with.problems.iter())
+
+    /// Whether `tile` is walkable, but not on the main ground.
+    fn cuts_off(&self, (x, y): (i32, i32)) -> bool {
+        let region = self.pathfinder.region(x, y);
+        region.is_some() && region != self.main
+    }
+}
+
+/// The map's pieces put up on every start, and what the checks of each start read from them.
+struct StartChecks<'a> {
+    ground: &'a Ground,
+    /// The map's pieces with the standard bases', and what is wrong with those.
+    placed: WithBases,
+    /// With every building that fits.
+    world: World,
+    /// The buildings that do not, by index in the map's list.
+    left_out: Vec<(usize, PieceProblem)>,
+    yard: BuildingKind,
+    /// How many buildings a full base has room for.
+    full: usize,
+    without_own_ore: Vec<PlayerId>,
+    /// Every player's drive to each ore field; `u32::MAX` for one they do not reach.
+    drives: Vec<(PlayerId, Vec<u32>)>,
+}
+
+impl<'a> StartChecks<'a> {
+    /// `None` if the rules have no yard, or the standard bases cannot be sought.
+    fn new(
+        data: &MapData,
+        seed: u64,
+        rules: &Rules,
+        ground: &'a Ground,
+    ) -> Option<StartChecks<'a>> {
+        let yard = rules.building_kind(START_BUILDING)?;
+        let placed = placed_bases(data, seed, rules).ok()?;
+        let mut world = World::new(rules.clone(), data.map.clone(), seed);
+        let mut left_out = Vec::new();
+        for (i, building) in placed.data.buildings.iter().enumerate() {
+            if usize::from(building.player) < placed.data.starts.len()
+                && let Err(why) = spawn_placed_building(&mut world, building)
+            {
+                left_out.push((i, why));
+            }
+        }
+        Some(StartChecks {
+            ground,
+            full: full_room(&world, yard),
+            without_own_ore: without_own_ore(&world),
+            drives: field_drives(&world),
+            yard,
+            placed,
+            world,
+            left_out,
+        })
+    }
+
+    /// Every start's check, in order.
+    fn all(&self) -> Vec<StartCheck> {
+        (0..)
+            .zip(&self.placed.data.starts)
+            .map(|(player, &start)| self.start(player, start))
+            .collect()
+    }
+
+    /// The check of `player`'s `start`.
+    fn start(&self, player: u8, start: (i32, i32)) -> StartCheck {
+        let mut problems: Vec<Problem> = (self.placed.problems.iter())
             .filter(|(i, _)| *i == usize::from(player))
             .map(|&(_, problem)| Problem::Base(problem))
             .collect();
+        let owner = PlayerId(player);
+        let has_buildings = self.world.buildings().iter().any(|b| b.owner == owner);
         let mut space = None;
-        let has_buildings = world.buildings().iter().any(|b| b.owner == owner);
         // A broken standard base says enough: room and ore follow from a whole one.
         if has_buildings && problems.is_empty() {
-            let n = room(&world, owner, yard, (x, y));
-            space = Some((n, full));
-            if n < full {
-                problems.push(Problem::Cramped { room: n, full });
+            let room = room(&self.world, owner, self.yard, start);
+            space = Some((room, self.full));
+            if room < self.full {
+                problems.push(Problem::Cramped {
+                    room,
+                    full: self.full,
+                });
             }
-            let reaches = (drives.iter())
-                .find(|(p, _)| *p == owner)
-                .is_some_and(|(_, d)| d.iter().any(|&d| d != u32::MAX));
-            if !reaches {
-                problems.push(Problem::NoOre);
-            } else if short.contains(&owner) {
-                problems.push(Problem::OreNotOwn);
-            }
+            problems.extend(self.ore_problem(owner));
         } else if problems.is_empty() {
             problems.push(Problem::NoBuildings);
         }
-        let region = pathfinder.region(x, y);
-        if region.is_some() && region != main {
+        if self.ground.cuts_off(start) {
             problems.push(Problem::CutOff);
         }
-        for (b, why) in left_out.iter().filter(|(b, _)| b.player == player) {
-            problems.push(Problem::Building {
-                kind: b.kind.clone(),
-                at: b.at,
+        problems.extend(self.piece_problems(player));
+        StartCheck {
+            room: space,
+            problems,
+        }
+    }
+
+    /// What is wrong with the ore `owner`'s harvesters reach, if anything.
+    fn ore_problem(&self, owner: PlayerId) -> Option<Problem> {
+        let reaches = (self.drives.iter())
+            .find(|(player, _)| *player == owner)
+            .is_some_and(|(_, drives)| drives.iter().any(|&drive| drive != u32::MAX));
+        if !reaches {
+            Some(Problem::NoOre)
+        } else if self.without_own_ore.contains(&owner) {
+            Some(Problem::OreNotOwn)
+        } else {
+            None
+        }
+    }
+
+    /// The buildings and units the map places for `player` that a game leaves out.
+    fn piece_problems(&self, player: u8) -> Vec<Problem> {
+        let data = &self.placed.data;
+        let buildings = (self.left_out.iter())
+            .map(|(i, why)| (&data.buildings[*i], why))
+            .filter(|(building, _)| building.player == player)
+            .map(|(building, why)| Problem::Building {
+                kind: building.kind.clone(),
+                at: building.at,
                 why: why.clone(),
             });
-        }
-        for unit in placed.units.iter().filter(|u| u.player == player) {
-            if let Err(why) = check_placed_unit(&world, unit) {
-                problems.push(Problem::Unit {
+        let units = (data.units.iter())
+            .filter(|unit| unit.player == player)
+            .filter_map(|unit| {
+                let why = check_placed_unit(&self.world, unit).err()?;
+                Some(Problem::Unit {
                     kind: unit.kind.clone(),
                     at: unit.at,
                     why,
-                });
-            }
-        }
-        out.starts.push(StartCheck {
-            room: space,
-            problems,
-        });
+                })
+            });
+        buildings.chain(units).collect()
     }
-    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use game_core::{Map, Relief, Terrain};
+    use game_core::{Relief, Terrain};
 
     fn rules() -> Rules {
         game_data::load_shipped_rules().expect("rules")

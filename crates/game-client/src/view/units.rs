@@ -1,11 +1,12 @@
-//! Draws the simulation's units (M1-12): one model per [`World`] unit, placed between ticks.
+//! Draws the simulation's units: one model per [`World`] unit, placed between ticks.
 //!
 //! # Interpolation
 //! The sim moves units in 20 steps per second of game time; drawing them only where the last
 //! tick left them would make motion judder at any refresh rate. Each frame a unit is drawn at
-//! `prev_pos + (pos - prev_pos) × overstep`, where `overstep` ([`Time::<Fixed>::overstep_fraction`])
-//! is how much of the next tick's time has already passed. So the drawn position is a
-//! continuous, linear function of time (one tick behind the sim), whatever the frame rate.
+//! `prev_pos + (pos - prev_pos) × overstep`, where `overstep`
+//! ([`Time::<Fixed>::overstep_fraction`]) is how much of the next tick's time has already passed.
+//! So the drawn position is a continuous, linear function of time (one tick behind the sim),
+//! whatever the frame rate.
 //!
 //! # Height and facing
 //! Height is the sim's ground under the drawn position ([`crate::terrain::ground_height`]); the
@@ -20,11 +21,12 @@
 //! The model comes from the unit's kind and its colour from its owner, through the
 //! [`Roster`].
 
+use bevy::camera::visibility::VisibilitySystems;
 use bevy::prelude::*;
-use game_core::{UnitId, World};
+use game_core::{Target, UnitId, World};
 
-use crate::models::Roster;
-use crate::models::{ModelLibrary, TurretYaw, spawn_model};
+use crate::fog::{self, Fog};
+use crate::models::{LibrarySet, ModelLibrary, Roster, TurretYaw, spawn_model};
 use crate::sim::{self, PiecesSeen, Sim};
 use crate::terrain::{self};
 
@@ -44,7 +46,12 @@ pub struct UnitsPlugin;
 
 impl Plugin for UnitsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, sync_units.in_set(UnitsSet));
+        app.configure_sets(Update, UnitsSet.after(LibrarySet))
+            .add_systems(Update, sync_units.in_set(UnitsSet))
+            .add_systems(
+                PostUpdate,
+                hide_units.before(VisibilitySystems::VisibilityPropagate),
+            );
     }
 }
 
@@ -170,6 +177,24 @@ fn sync_units(
     }
 }
 
+/// Hides enemy units the local player does not see (also from picking, which skips hidden
+/// units). Runs after the frame's spawns, so a new unit never shows for a frame.
+fn hide_units(
+    sim: Res<Sim>,
+    fog: Option<Res<Fog>>,
+    mut units: Query<(&UnitView, &mut Visibility)>,
+) {
+    let world = sim.world();
+    for (view, mut visibility) in &mut units {
+        let seen = fog::sees(fog.as_deref(), world, Target::Unit(view.id));
+        visibility.set_if_neq(if seen {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::f32::consts::{FRAC_PI_2, PI};
@@ -287,7 +312,7 @@ mod tests {
             .add_plugins(AssetPlugin::default())
             .init_asset::<Mesh>()
             .init_asset::<StandardMaterial>()
-            .init_asset::<crate::fog::FoggedMaterial>()
+            .init_asset::<fog::FoggedMaterial>()
             .insert_resource(recipes)
             .add_plugins((ModelsPlugin, UnitsPlugin))
             .insert_resource(Sim::new(world, 0))
@@ -310,7 +335,7 @@ mod tests {
 
     #[test]
     fn a_unit_type_added_in_data_shows_with_its_own_model() {
-        // X-01: a new unit needs an entry in units.ron and a recipe in models.ron, no code.
+        // A new unit needs an entry in units.ron and a recipe in models.ron, no code.
         use crate::models::recipe::{self, MODELS_FILE};
 
         let dir = game_data::find_data_dir().unwrap();
@@ -385,5 +410,30 @@ mod tests {
         let shown = views(&mut app);
         assert_eq!(shown.len(), 1);
         assert!(close(shown[0].2.translation.x, 7.5));
+    }
+
+    #[test]
+    fn enemies_out_of_sight_are_hidden_while_the_fog_is_on() {
+        let rules = game_data::load_shipped_rules().expect("shipped data");
+        let roster = Roster::new(&rules, &ModelRecipes::load_shipped().unwrap());
+        let tank = rules.unit_kind("tank").unwrap();
+        let mut world = World::new(rules, Map::new(48, 48), 0);
+        let own = world.spawn_unit(PlayerId(0), tank, FxVec::tile_center(4, 4));
+        let near = world.spawn_unit(PlayerId(1), tank, FxVec::tile_center(6, 4));
+        let far = world.spawn_unit(PlayerId(1), tank, FxVec::tile_center(40, 40));
+        let mut app = app(world, roster);
+        for (enabled, hidden) in [(true, vec![far]), (false, vec![])] {
+            app.insert_resource(Fog { enabled });
+            app.update();
+            let mut views = app.world_mut().query::<(&UnitView, &Visibility)>();
+            let mut found = Vec::new();
+            for (view, visibility) in views.iter(app.world()) {
+                assert!([own, near, far].contains(&view.id));
+                if *visibility == Visibility::Hidden {
+                    found.push(view.id);
+                }
+            }
+            assert_eq!(found, hidden, "fog {enabled}");
+        }
     }
 }

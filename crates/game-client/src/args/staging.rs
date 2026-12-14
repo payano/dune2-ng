@@ -2,12 +2,14 @@
 
 use std::ffi::OsString;
 
+use game_data::map_file::Placed;
+
 use super::ArgError;
 use super::values::{lossy, parse_pick, parse_tile, set_once, tile, value};
 
 /// What a screenshot sets up before its first frame: changes to the starting world, scripted
-/// input and markers to show. Only [`Mode::Screenshot`](super::Mode::Screenshot) has one; the flags are refused
-/// without `--screenshot` ([`ArgError::NeedsScreenshot`]).
+/// input and markers to show. Only [`Mode::Screenshot`](super::Mode::Screenshot) has one; the flags
+/// are refused without `--screenshot` ([`ArgError::NeedsScreenshot`]).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Staging {
     /// Pick at this pixel (x, y from the top left) as if the cursor were there, mark the pick
@@ -34,9 +36,9 @@ pub struct Staging {
     /// Buildings (type name, north-west tile) to give player 0 at the start, before `produce`
     /// and `ticks`. Placed without the distance rule.
     pub place: Vec<(String, (i32, i32))>,
-    /// Units (type name, owner, tile) to add at the start, after `place` and before `produce`
+    /// Units to add at the start, after `place` and before `produce`
     /// and `ticks`.
-    pub spawn: Vec<(String, u8, (i32, i32))>,
+    pub spawn: Vec<Placed>,
     /// Show the `place`d buildings under construction, this percent done.
     pub construct: Option<u8>,
     /// Tiles to right-click in turn once the `select` box is selected, all but the first
@@ -180,7 +182,6 @@ fn parse_construct(value: OsString) -> Result<u8, ArgError> {
 }
 
 /// Parses an `X0,Y0,X1,Y1` box of pixels inside the screenshot.
-#[expect(clippy::cast_precision_loss, reason = "screenshot sizes are small")]
 fn parse_select(value: OsString) -> Result<[f32; 4], ArgError> {
     let size = [
         crate::screenshot::WIDTH as f32,
@@ -230,13 +231,13 @@ fn parse_ghost(value: OsString) -> Result<GhostSpec, ArgError> {
 }
 
 /// Parses `NAME,PLAYER,X,Y`.
-fn parse_spawn(value: &OsString) -> Option<(String, u8, (i32, i32))> {
+fn parse_spawn(value: &OsString) -> Option<Placed> {
     let (name, rest) = value.to_str()?.split_once(',')?;
     let (player, tile) = rest.split_once(',')?;
     (!name.is_empty()).then_some(())?;
-    Some((
-        name.to_string(),
+    Some(Placed::new(
         player.parse().ok()?,
+        name,
         parse_tile(&tile.into())?,
     ))
 }
@@ -374,8 +375,8 @@ mod tests {
         assert_eq!(
             staged(&["--spawn", "tank,1,4,5", "--spawn", "harvester,0,-1,2"]).spawn,
             [
-                ("tank".to_string(), 1, (4, 5)),
-                ("harvester".to_string(), 0, (-1, 2))
+                Placed::new(1, "tank", (4, 5)),
+                Placed::new(0, "harvester", (-1, 2))
             ]
         );
         for bad in ["tank,1,4", "tank,256,4,5", ",1,4,5", "tank,1,4,5,6"] {

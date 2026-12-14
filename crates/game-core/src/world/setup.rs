@@ -3,7 +3,7 @@
 use alloc::vec::Vec;
 
 use super::{Unit, UnitId, World};
-use crate::base::building::{self, BuildingId, PlaceError};
+use crate::base::building::{BuildingId, PlaceError};
 use crate::base::economy::Harvest;
 use crate::fx::{Fx, FxVec};
 use crate::rules::{BuildingKind, PlayerId, UnitKind};
@@ -113,31 +113,6 @@ impl World {
         }
         self.update_vision();
         placed
-    }
-
-    /// Whether `owner` may place a `kind` building with its north-west tile at `origin` now,
-    /// or which rule forbids it (see [`building`]). A [`Command::PlaceBuilding`](crate::Command::PlaceBuilding) runs the
-    /// same check when it executes, against the state of that moment.
-    ///
-    /// # Errors
-    /// The first placement rule that fails.
-    pub fn can_place(
-        &self,
-        owner: PlayerId,
-        kind: BuildingKind,
-        origin: (i32, i32),
-    ) -> Result<(), PlaceError> {
-        building::check_placement(
-            &self.rules,
-            &self.map,
-            &self.units,
-            &self.buildings,
-            owner,
-            kind,
-            origin,
-            true,
-        )
-        .map(|_| ())
     }
 
     /// Spawns a unit of kind 0 for player 0 with `speed` instead of its type's: for tests of

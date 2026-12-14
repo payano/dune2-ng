@@ -3,11 +3,12 @@
 use bevy::prelude::*;
 use game_core::{Building, PlayerId, Target, World};
 
-use super::{BarBackGizmos, BarGizmos, over_ground};
+use super::{BarBackGizmos, BarGizmos};
 use crate::camera::MapView;
 use crate::fog::{self, Fog};
 use crate::input::selection::Selection;
-use crate::sim::{self, LOCAL_PLAYER, Sim};
+use crate::sim::{self, LOCAL_PLAYER, Sim, armed_buildings};
+use crate::terrain::over_ground;
 use crate::view::buildings::footprint_centre;
 use crate::view::units::interpolate;
 
@@ -29,7 +30,7 @@ const BOLT_SHAPE: [(f32, f32); 7] = [
     (0.25, 1.0),
 ];
 /// The bolt's colour (amber, like a tight power meter).
-const BOLT_COLOR: Color = Color::srgb(1.0, 0.72, 0.1);
+const BOLT_COLOUR: Color = Color::srgb(1.0, 0.72, 0.1);
 /// Blinks of the bolt per second.
 const BOLT_BLINKS: f32 = 1.2;
 
@@ -55,7 +56,6 @@ pub fn bar_colour(fraction: f32) -> Color {
 }
 
 /// How full a bar is for `health` of `max`, from 0 to 1.
-#[expect(clippy::cast_precision_loss, reason = "hit points are far below 2^24")]
 fn fraction(health: u32, max: u32) -> f32 {
     if max == 0 {
         0.0
@@ -113,28 +113,14 @@ fn draw_health_bars(
         {
             continue;
         }
-        #[expect(clippy::cast_precision_loss, reason = "map coordinates are small")]
-        let (x, y, w, h) = (
-            building.origin.0 as f32,
-            building.origin.1 as f32,
-            building.size.0 as f32,
-            building.size.1 as f32,
-        );
-        let centre = Vec2::new(x + w / 2.0, y + h / 2.0);
+        let centre = footprint_centre(building.origin, building.size);
+        let width = building.size.0 as f32;
         bar(
             over_ground(world, centre, BUILDING_BAR.0),
-            BUILDING_BAR.1 * w,
+            BUILDING_BAR.1 * width,
             fraction(building.health, max),
         );
     }
-}
-
-/// `player`'s armed buildings, in id order.
-pub fn armed_buildings(world: &World, player: PlayerId) -> impl Iterator<Item = &Building> {
-    let rules = world.rules();
-    world.buildings().iter().filter(move |b| {
-        b.owner == player && rules.building(b.kind).is_some_and(|t| t.weapon.is_some())
-    })
 }
 
 /// `player`'s armed buildings reloading slowly because the player is short of power: all of
@@ -173,7 +159,7 @@ fn draw_slowed_guns(
         let middle = over_ground(world, centre, BOLT.0);
         let points = BOLT_SHAPE.map(|(x, y)| middle + (right * x + up * y) * BOLT.1);
         back.linestrip(points, Color::srgba(0.05, 0.05, 0.05, 0.85 * alpha));
-        fill.linestrip(points, BOLT_COLOR.with_alpha(alpha));
+        fill.linestrip(points, BOLT_COLOUR.with_alpha(alpha));
     }
 }
 

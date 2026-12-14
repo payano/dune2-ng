@@ -9,12 +9,12 @@ use game_client::hud::HudHover;
 use game_client::picking::Pointer;
 use game_client::sim::Sim;
 use game_client::terrain::{self};
-use game_core::World;
-use game_data::map_file::{MAX_STARTS, Placed};
+use game_core::{Footprint, World};
+use game_data::map_file::MAX_STARTS;
 
 use super::Tool;
 use super::input::hovered;
-use super::place::{Piece, PlacedRef, building_size, fits_on, piece_at, placed_under};
+use super::place::{fits_on, piece_at, placed_under};
 use super::ramp::{ramp_at, ramp_under};
 use super::start::{start_spot, start_under, yard_at};
 use crate::editor::Editor;
@@ -111,13 +111,9 @@ pub fn on_ground(world: &World, p: Vec2) -> Vec3 {
     Vec3::new(p.x, terrain::ground_height(world, p) + OUTLINE_LIFT, p.y)
 }
 
-/// The tiles of the footprint `(origin, size)` that lie on `world`'s map.
-pub fn footprint_tiles(
-    world: &World,
-    ((x, y), (w, h)): ((i32, i32), (i32, i32)),
-) -> BTreeSet<(i32, i32)> {
-    (y..y + h)
-        .flat_map(|ty| (x..x + w).map(move |tx| (tx, ty)))
+/// The tiles of `footprint` that lie on `world`'s map.
+pub fn footprint_tiles(world: &World, footprint: Footprint) -> BTreeSet<(i32, i32)> {
+    (footprint.tiles())
         .filter(|&(tx, ty)| world.map().in_bounds(tx, ty))
         .collect()
 }
@@ -203,16 +199,6 @@ pub fn draw_brush(
     }
 }
 
-/// The tiles a placed piece covers on `world`'s map: a building's footprint, a unit's tile.
-fn piece_tiles(world: &World, piece: &Placed, building: bool) -> BTreeSet<(i32, i32)> {
-    let size = if building {
-        building_size(world.rules(), &piece.kind).unwrap_or((1, 1))
-    } else {
-        (1, 1)
-    };
-    footprint_tiles(world, (piece.at, size))
-}
-
 /// The Place tool's ghost: the placed piece under the cursor (or being moved), which a drag
 /// would move or a right click take away; else the piece a click would place, green where it
 /// fits, red where not.
@@ -225,29 +211,22 @@ fn draw_place_ghost(
     let data = editor.data();
     let moving = editor.stroke.as_ref().and_then(|s| s.piece);
     if let Some(which) = moving.or_else(|| placed_under(data, &editor.rules, at)) {
-        let piece = match which {
-            PlacedRef::Building(i) => data.buildings.get(i).map(|p| (p, true)),
-            PlacedRef::Unit(i) => data.units.get(i).map(|p| (p, false)),
-        };
-        if let Some((piece, building)) = piece {
-            draw_outline(
-                gizmos,
-                world,
-                &piece_tiles(world, piece, building),
-                START_PICKED,
-            );
+        if let Some(piece) = which.piece(data) {
+            let tiles = footprint_tiles(world, which.list.footprint(world.rules(), piece));
+            draw_outline(gizmos, world, &tiles, START_PICKED);
         }
         return;
     }
     let Some(piece) = piece_at(&editor.brush, &editor.rules, at) else {
         return;
     };
-    let building = matches!(editor.brush.piece, Piece::Building(_));
+    let list = editor.brush.piece.list();
     // The shown world holds everything placed, so it answers for a new piece.
     let fits =
-        usize::from(piece.player) < data.starts.len() && fits_on(world, &piece, building).is_ok();
+        usize::from(piece.player) < data.starts.len() && fits_on(world, &piece, list).is_ok();
     let colour = if fits { START_FITS } else { START_REFUSED };
-    draw_outline(gizmos, world, &piece_tiles(world, &piece, building), colour);
+    let tiles = footprint_tiles(world, list.footprint(world.rules(), &piece));
+    draw_outline(gizmos, world, &tiles, colour);
 }
 
 #[cfg(test)]

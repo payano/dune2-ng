@@ -5,7 +5,10 @@ use std::path::Path;
 use game_core::{AiConfig, BaseLevel, BuildStep, Rules, TargetWorth};
 
 use crate::ticks::seconds_to_ticks;
-use crate::{AI_FILE, AiDef, AiFile, ByDifficulty, DataError, Difficulty, find_data_dir, parse_ai};
+use crate::{
+    AI_FILE, AiDef, AiFile, ByDifficulty, DataEntry, DataError, Difficulty, ValueProblem,
+    find_data_dir, parse_ai,
+};
 
 /// How computer players of each level play, checked against the rules.
 pub type AiLevels = ByDifficulty<AiConfig>;
@@ -16,12 +19,9 @@ pub type AiLevels = ByDifficulty<AiConfig>;
 /// What is wrong with a level ([`to_ai_config`]), naming it.
 pub fn to_ai(file: &AiFile, rules: &Rules) -> Result<AiLevels, DataError> {
     let level = |difficulty: Difficulty| {
-        to_ai_config(file.get(difficulty), rules).map_err(|error| match error {
-            DataError::Value { file, message } => DataError::Value {
-                file,
-                message: format!("{difficulty}: {message}"),
-            },
-            other => other,
+        to_ai_config(file.get(difficulty), rules).map_err(|problem| DataError::Value {
+            entry: DataEntry::Ai(difficulty),
+            problem,
         })
     };
     Ok(AiLevels {
@@ -38,38 +38,31 @@ pub fn to_ai(file: &AiFile, rules: &Rules) -> Result<AiLevels, DataError> {
 /// # Errors
 /// An interval under one tick, a negative distance or target cost, an unknown or unproducible
 /// building name, or a base level the rules do not raise a base to.
-pub fn to_ai_config(def: &AiDef, rules: &Rules) -> Result<AiConfig, DataError> {
-    let value = |message: String| DataError::Value {
-        file: AI_FILE.into(),
-        message,
-    };
-    let think_interval = seconds_to_ticks(def.think_interval).ok_or_else(|| {
-        value(format!(
-            "think_interval {} is under one tick",
-            def.think_interval
-        ))
+pub fn to_ai_config(def: &AiDef, rules: &Rules) -> Result<AiConfig, ValueProblem> {
+    let think_interval = seconds_to_ticks(def.think_interval).ok_or(ValueProblem::OutOfRange {
+        field: "think_interval",
+        value: def.think_interval,
     })?;
-    let kind = |field: &str, name: &String| {
-        (rules.building_kind(name))
+    let step = |field: &'static str, name: &String| match level_step(name) {
+        Some(level) if (BaseLevel(2)..=rules.top_base_level()).contains(&level) => {
+            Ok(BuildStep::BaseLevel(level))
+        }
+        Some(_) => Err(ValueProblem::NoSuchLevel {
+            field,
+            name: name.clone(),
+            top: rules.top_base_level(),
+        }),
+        None => (rules.building_kind(name))
             .filter(|&k| rules.building(k).is_some_and(|t| t.recipe.is_some()))
-            .ok_or_else(|| {
-                value(format!(
-                    "{field}: '{name}' is no building type with a recipe"
-                ))
-            })
+            .map(BuildStep::Building)
+            .ok_or_else(|| ValueProblem::NotBuildable {
+                field,
+                name: name.clone(),
+            }),
     };
-    let steps = |field: &str, names: &[String]| {
+    let steps = |field, names: &[String]| {
         (names.iter())
-            .map(|name| match level_step(name) {
-                Some(level) if (BaseLevel(2)..=rules.top_base_level()).contains(&level) => {
-                    Ok(BuildStep::BaseLevel(level))
-                }
-                Some(_) => Err(value(format!(
-                    "{field}: '{name}' is no level the rules raise a base to (2 to {})",
-                    rules.top_base_level().0
-                ))),
-                None => kind(field, name).map(BuildStep::Building),
-            })
+            .map(|name| step(field, name))
             .collect::<Result<Vec<_>, _>>()
     };
     let build_order = steps("build_order", &def.build_order)?;
@@ -85,11 +78,11 @@ pub fn to_ai_config(def: &AiDef, rules: &Rules) -> Result<AiConfig, DataError> {
         def.high_ground_search,
     ];
     if distances.iter().any(|&d| d < 0) {
-        return Err(value("distances must not be negative".into()));
+        return Err(ValueProblem::Negative("distances"));
     }
     if t.per_tile < 0 || t.defence_percent < 0 {
-        return Err(value(
-            "targets: per_tile and defence_percent must not be negative".into(),
+        return Err(ValueProblem::Negative(
+            "targets: per_tile and defence_percent",
         ));
     }
     Ok(AiConfig {
@@ -170,10 +163,13 @@ mod tests {
         assert!(ai.easy.think_interval > ai.hard.think_interval);
     }
 
-    /// The message of the error `file` gives.
-    fn problem(file: &AiFile, rules: &Rules) -> String {
+    /// The level and the problem `file` is refused for.
+    fn problem(file: &AiFile, rules: &Rules) -> (Difficulty, ValueProblem) {
         match to_ai(file, rules) {
-            Err(DataError::Value { message, .. }) => message,
+            Err(DataError::Value {
+                entry: DataEntry::Ai(level),
+                problem,
+            }) => (level, problem),
             other => panic!("expected a value error, got {other:?}"),
         }
     }
@@ -188,12 +184,24 @@ mod tests {
                 .find_map(|(def, d)| (d == level).then_some(def))
                 .expect("every level has settings");
             def.build_order.push("no_such_building".into());
-            let message = problem(&file, &rules);
-            assert!(message.starts_with(level.name()), "{message}");
+            let expected = ValueProblem::NotBuildable {
+                field: "build_order",
+                name: "no_such_building".into(),
+            };
+            assert_eq!(problem(&file, &rules), (level, expected));
         }
         let mut file = shipped;
         file.easy.think_interval = "0.01".parse().expect("decimal");
-        assert!(problem(&file, &rules).starts_with("easy: think_interval"));
+        assert!(matches!(
+            problem(&file, &rules),
+            (
+                Difficulty::Easy,
+                ValueProblem::OutOfRange {
+                    field: "think_interval",
+                    ..
+                }
+            )
+        ));
     }
 
     #[test]
@@ -210,15 +218,16 @@ mod tests {
                 BuildStep::BaseLevel(BaseLevel(3))
             ]
         );
-        for wrong in ["base_level_1", "base_level_4", "base_level_x"] {
+        for wrong in ["base_level_1", "base_level_4"] {
             def.build_order = vec![wrong.into()];
-            let file = AiFile {
-                easy: def.clone(),
-                medium: def.clone(),
-                hard: def.clone(),
-            };
-            assert!(problem(&file, &rules).contains(wrong), "{wrong}");
+            let problem = to_ai_config(&def, &rules).expect_err(wrong);
+            assert!(matches!(problem, ValueProblem::NoSuchLevel { name, .. } if name == wrong));
         }
+        def.build_order = vec!["base_level_x".into()];
+        assert!(matches!(
+            to_ai_config(&def, &rules),
+            Err(ValueProblem::NotBuildable { .. })
+        ));
     }
 
     #[test]

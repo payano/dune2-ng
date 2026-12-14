@@ -10,6 +10,7 @@ use bevy::prelude::*;
 use game_core::{
     AiConfig, BuildingKind, Command, FxVec, PlaceError, PlayerId, Rules, UnitKind, World,
 };
+use game_data::map_file::Placed;
 use game_setup::{PieceProblem, ProduceError};
 
 use crate::args::Staging;
@@ -172,18 +173,17 @@ fn place(
 }
 
 /// `--spawn`: adds each unit, on open ground only.
-fn spawn(world: &mut World, units: &[(String, u8, (i32, i32))]) -> Result<(), StagingError> {
-    for (name, player, at) in units {
-        unit_kind(world.rules(), "--spawn", name)?;
-        let piece = game_data::map_file::Placed::new(*player, name.as_str(), *at);
-        let kind = game_setup::check_placed_unit(world, &piece).map_err(|problem| {
-            StagingError::Spawn {
-                name: name.clone(),
-                at: *at,
+fn spawn(world: &mut World, units: &[Placed]) -> Result<(), StagingError> {
+    for unit in units {
+        unit_kind(world.rules(), "--spawn", &unit.kind)?;
+        let kind =
+            game_setup::check_placed_unit(world, unit).map_err(|problem| StagingError::Spawn {
+                name: unit.kind.clone(),
+                at: unit.at,
                 problem,
-            }
-        })?;
-        world.spawn_unit(PlayerId(*player), kind, FxVec::tile_center(at.0, at.1));
+            })?;
+        let (x, y) = unit.at;
+        world.spawn_unit(PlayerId(unit.player), kind, FxVec::tile_center(x, y));
     }
     Ok(())
 }
@@ -318,7 +318,7 @@ mod tests {
             "{message}"
         );
         let spawn = Staging {
-            spawn: vec![("dragon".into(), 0, (1, 1))],
+            spawn: vec![Placed::new(0, "dragon", (1, 1))],
             ..Staging::default()
         };
         let error = stage_on(&spawn, &mut world).map(drop).expect_err("refused");
@@ -335,7 +335,7 @@ mod tests {
         // Under the yard: passable terrain, but blocked.
         let yard = world.buildings()[0].origin;
         let blocked = Staging {
-            spawn: vec![(unit.clone(), 0, yard)],
+            spawn: vec![Placed::new(0, unit.clone(), yard)],
             ..Staging::default()
         };
         let error = stage_on(&blocked, &mut world)
@@ -353,7 +353,7 @@ mod tests {
         );
         let units = world.units().len();
         let open = Staging {
-            spawn: vec![(unit, 1, open_tile(&world))],
+            spawn: vec![Placed::new(1, unit, open_tile(&world))],
             ..Staging::default()
         };
         let _staged = stage_on(&open, &mut world).expect("staged");
