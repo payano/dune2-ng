@@ -8,7 +8,6 @@ use super::strength::turret_strength;
 use super::tiles::{centre, dist2, is_open, ring};
 use super::wave::Aim;
 use crate::Target;
-use crate::base::production::Item;
 use crate::map::vision::Remembered;
 use crate::rules::{BuildingKind, Rules};
 use crate::units::path::Distances;
@@ -100,14 +99,13 @@ impl Ai {
         let Some(ty) = rules.building(kind) else {
             return worth.other;
         };
-        let made = rules.made_at(kind);
         if ty.weapon.is_some() {
             worth.turret
         } else if ty.refinery {
             worth.refinery
-        } else if made.iter().any(|i| matches!(i, Item::Building(_))) {
+        } else if rules.is_builder(kind) {
             worth.builder
-        } else if !made.is_empty() {
+        } else if rules.is_producer(kind) {
             worth.factory
         } else {
             worth.other

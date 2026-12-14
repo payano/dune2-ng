@@ -321,13 +321,8 @@ mod tests {
                     let player = PlayerId(p);
                     let done = has_build_order(&world, player, &config.build_order);
                     finished[usize::from(p)] |= done;
-                    let can_build = world.buildings().iter().any(|b| {
-                        b.owner == player
-                            && rules
-                                .made_at(b.kind)
-                                .iter()
-                                .any(|item| matches!(item, game_core::Item::Building(_)))
-                    });
+                    let can_build = (world.buildings().iter())
+                        .any(|b| b.owner == player && rules.is_builder(b.kind));
                     let idle = &mut waiting[usize::from(p)];
                     *idle = if !done && can_build && world.credits(player) >= costliest {
                         *idle + 1

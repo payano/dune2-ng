@@ -21,6 +21,8 @@
 //!   [`AiConfig::build_order`] it lacks (lost ones are rebuilt); once that is complete and it
 //!   has [`AiConfig::expand_credits`] to spare, the next of [`AiConfig::expand_order`], over
 //!   and over. A power plant comes first when the building would leave it short of power.
+//!   A player that lost its builder ([`Rules::is_builder`](crate::Rules::is_builder)) makes a new one first, at the
+//!   building that makes it (the factory), before units there.
 //! - **Produce**: each idle unit producer queues a harvester while the player has fewer than
 //!   [`AiConfig::harvesters_per_refinery`] per refinery (counting those in production), then a
 //!   scout if one is due, else the armed unit type it has fewest of. A producer that could make a harvester the player

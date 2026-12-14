@@ -10,8 +10,9 @@
 //                    the levels apart most: a factory is only given its next unit at a
 //                    decision, so near the time a unit takes to make (6 to 16 s) it stands idle.
 //   build_order:     buildings to have, in the order they are built, by name; a name listed
-//                    twice is built twice. Lost buildings are rebuilt. A power plant comes
-//                    first whenever the next building would leave the player short of power.
+//                    twice is built twice. Lost buildings are rebuilt; a lost yard first of all,
+//                    at the factory. A power plant comes first whenever the next building
+//                    would leave the player short of power.
 //                    Armed buildings (gun turrets) go by the refinery or yard with the fewest.
 //   expand_order:    buildings to add once the build order is complete, one after another and
 //                    over again, while it has expand_credits to spare; [] for none.

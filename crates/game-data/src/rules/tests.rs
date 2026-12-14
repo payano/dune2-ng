@@ -166,7 +166,7 @@ fn production_comes_from_the_files() {
         rules.building_kind("construction_yard").unwrap()
     );
     assert!(recipe.cost < 100 && wall.power == 0);
-    // Units at the factory, buildings at the yard, which is not produced.
+    // Units at the factory, buildings at the yard, and a new yard at the factory (#92).
     let factory = rules.building_kind("factory").unwrap();
     let tank = rules.unit(rules.unit_kind("tank").unwrap()).unwrap();
     let tank_recipe = tank.recipe.expect("tanks are produced");
@@ -175,7 +175,13 @@ fn production_comes_from_the_files() {
     assert_eq!(tank_recipe.cost, def.cost);
     let (time, scale) = def.time.expect("tanks take time").parts();
     assert_eq!(i64::from(tank_recipe.ticks), time * 20 / 10i64.pow(scale));
-    assert_eq!(rules.building(BuildingKind(0)).unwrap().recipe, None);
+    let yard = rules
+        .building(BuildingKind(0))
+        .unwrap()
+        .recipe
+        .expect("rebuilt");
+    assert_eq!(yard.made_at, factory);
+    assert!(rules.is_builder(BuildingKind(0)) && !rules.is_builder(factory));
     let refinery = rules.building_kind("refinery").unwrap();
     for kind in [refinery, factory] {
         let recipe = rules.building(kind).unwrap().recipe.expect("produced");
