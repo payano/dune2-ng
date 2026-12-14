@@ -223,9 +223,13 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   behind it. Every panel is a `HudBlock`; `HudHover` says the cursor is over one. Panel input runs in
   `HudInputSet`/`HudPanelsSet` (after picking, before placement and selection); then `consume_clicks` clears the
   mouse presses while over the interface, and the camera ignores the wheel there. Shared colours in `style.rs`.
-- `hud/build_panel.rs`: `BuildPanelPlugin` (M2-07), the HUD's build and production panel, bottom right: one
-  section per producer (rebuilt when the producers change) with a button per item: name, cost, queued
-  count, progress (text and bar), "no credits", "low power", READY; an idle building shows its power. Left
+- `hud/build_panel/`: `BuildPanelPlugin` (M2-07), the HUD's build and production panel, bottom right: one
+  section per producer (rebuilt when the producers or the base level change) with a button per item
+  (`items.rs`: what is listed, names, notes, clicks; `status.rs`: queue state; `rally.rs`: rally points and
+  flags): name, cost, queued count, progress (text and bar), "no credits", "low power", READY; an idle
+  building shows its power. The yard lists only the upgrade to the next base level (#30). A locked item
+  (`World::lock`) is greyed out with its reason ("needs base level 2", "needs a Refinery") and a left click
+  on it does nothing. The top bar shows the base level. Left
   click queues (`Command::Queue`) or, on a ready building, starts placing; right click cancels
   (`Command::Cancel`); Rally, then a ground click, sets the rally point (`Command::SetRally`, right click on
   Rally clears it); flags mark rally points. Hover comes from Bevy's UI picking (`Hovered`). `--produce`
