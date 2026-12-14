@@ -158,6 +158,33 @@ impl Form<'_> {
         self.ui.end_row();
     }
 
+    /// A tick box per option: `values` gets the ones ticked, in the order they were ticked.
+    /// Values that are no option are shown too, so they can be unticked.
+    pub(super) fn multi_choice(
+        &mut self,
+        label: &str,
+        hint: &str,
+        values: &mut Vec<String>,
+        options: &[String],
+    ) {
+        self.label(label, hint);
+        let strays = values.iter().filter(|v| !options.contains(v)).cloned();
+        let shown: Vec<String> = options.iter().cloned().chain(strays).collect();
+        self.ui.horizontal_wrapped(|ui| {
+            for option in shown {
+                let was = values.contains(&option);
+                let mut ticked = was;
+                ui.checkbox(&mut ticked, option.as_str());
+                if ticked && !was {
+                    values.push(option);
+                } else if was && !ticked {
+                    values.retain(|v| *v != option);
+                }
+            }
+        });
+        self.ui.end_row();
+    }
+
     pub(super) fn heading(&mut self, text: &str) {
         self.ui.add_space(6.0);
         self.ui.strong(text);

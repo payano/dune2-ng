@@ -41,6 +41,9 @@ impl DataDoc {
                 uses.push(format!("{who} ({field})"));
             }
         }
+        if table == Table::Buildings {
+            uses.extend(self.level_uses(name));
+        }
         if table == Table::Buildings
             && (self.ai.iter())
                 .flat_map(|ai| ai.build_order.iter().chain(&ai.expand_order))
@@ -51,9 +54,22 @@ impl DataDoc {
         uses
     }
 
+    /// Where the base levels name the building `name`: where they are made, and the upgrades
+    /// that need it.
+    fn level_uses(&self, name: &str) -> Vec<String> {
+        let Some(levels) = &self.buildings.base_levels else {
+            return Vec::new();
+        };
+        let at = (levels.at == name).then(|| "the base levels (made at)".to_owned());
+        let needs = (levels.upgrades.iter().zip(2..))
+            .filter(|(u, _)| u.needs.iter().any(|n| n == name))
+            .map(|(_, level)| format!("the upgrade to base level {level} (needs)"));
+        at.into_iter().chain(needs).collect()
+    }
+
     /// Renames entry `i` of `table` to `to`, and everything that names it: units' and
-    /// buildings' armour, weapon and made-at, weapons' and the storm's `versus`, the AI's build order, and a
-    /// unit's model (unless another model already has the new name: the unit is then drawn
+    /// buildings' armour, weapon and made-at, weapons' and the storm's `versus`, the base
+    /// levels' made-at and needs, the AI's build order, and a unit's model (unless another model already has the new name: the unit is then drawn
     /// with that one).
     ///
     /// # Errors
@@ -107,6 +123,12 @@ impl DataDoc {
                 let ats = (self.units.units.iter_mut().filter_map(|u| u.build.as_mut()))
                     .chain((self.buildings.buildings.iter_mut()).filter_map(|b| b.build.as_mut()));
                 ats.for_each(|b| carry(&mut b.at));
+                if let Some(levels) = &mut self.buildings.base_levels {
+                    carry(&mut levels.at);
+                    (levels.upgrades.iter_mut())
+                        .flat_map(|u| &mut u.needs)
+                        .for_each(carry);
+                }
                 (self.ai.iter_mut())
                     .flat_map(|ai| ai.build_order.iter_mut().chain(&mut ai.expand_order))
                     .for_each(carry);
@@ -165,6 +187,12 @@ mod tests {
             .expect_err("tanks are made there");
         assert!(used_by(&why, "unit `tank` (made at)"), "{why}");
         assert!(used_by(&why, "build order"), "{why}");
+        assert!(used_by(&why, "upgrade to base level 3 (needs)"), "{why}");
+        let yard = index(&doc, Table::Buildings, "construction_yard");
+        let why = doc
+            .remove(Table::Buildings, yard)
+            .expect_err("it makes the upgrades");
+        assert!(used_by(&why, "the base levels (made at)"), "{why}");
 
         // Unused once nothing names it: a new weapon, and an armour (with its versus entries).
         let spare = doc.add(Table::Weapons, Some(cannon));
@@ -218,6 +246,9 @@ mod tests {
         doc.rename(Table::Armours, a, " plate ").expect("free name");
         let b = index(&doc, Table::Buildings, &at);
         doc.rename(Table::Buildings, b, "works").expect("free name");
+        let yard = index(&doc, Table::Buildings, "construction_yard");
+        doc.rename(Table::Buildings, yard, "yard")
+            .expect("free name");
         doc.rename(Table::Units, tank, "battle_tank")
             .expect("free name");
 
@@ -231,6 +262,10 @@ mod tests {
             assert!(!ai.expand_order.contains(&at));
         }
         assert!(doc.ai.hard.expand_order.contains(&"works".to_owned()));
+        let levels = doc.buildings.base_levels.as_ref().expect("shipped");
+        assert_eq!(levels.at, "yard");
+        assert!((levels.upgrades.iter()).all(|u| u.needs.contains(&"works".to_owned())));
+        assert!((levels.upgrades.iter()).all(|u| !u.needs.contains(&at)));
         let versus = doc.weapons.weapons.iter().flat_map(|w| w.versus.keys());
         assert!(versus.clone().any(|k| k == "plate"));
         assert!(versus.clone().all(|k| *k != armour));
@@ -257,6 +292,7 @@ mod tests {
         let again = DataDoc::load(&dir).expect("loads again");
         assert_eq!(again.units, doc.units);
         assert_eq!(again.ai, doc.ai);
+        assert_eq!(again.buildings, doc.buildings);
         again.check().expect("valid on disk");
         // ai.ron keeps its comments; the unit's model follows its new name.
         let ai = std::fs::read_to_string(dir.join(AI_FILE)).expect("readable");

@@ -3,8 +3,9 @@
 //! their comments kept ([`doc`]). A running game picks saved changes up by itself (hot reload,
 //! M4-02); new, renamed or removed types need a new game. A name typed into a form renames
 //! the entry when the field is left (Enter, or a click elsewhere), and with it everything that
-//! names it (X-18). The Units tab also shows the selected unit's model on a turntable, with a
-//! form for its recipe in `models.ron` (X-19, [`model_form`], [`preview`]), and the test fight:
+//! names it (X-18). The Buildings tab also has the base levels (#30, [`levels_form`]). The
+//! Units tab also shows the selected unit's model on a turntable, with a form for its recipe
+//! in `models.ron` (X-19, [`model_form`], [`preview`]), and the test fight:
 //! N of the selected unit against N of another, run by the sim and shown live in a view of its
 //! own (X-20, [`fight`], [`fight_view`]).
 //!
@@ -16,6 +17,7 @@ mod entry_forms;
 mod fight;
 mod fight_view;
 mod form;
+mod levels_form;
 mod model_form;
 mod panel;
 mod preview;
