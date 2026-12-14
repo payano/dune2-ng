@@ -1,4 +1,4 @@
-//! Walls (M3-17): placing and paying, reach, paths, attacks and defeat.
+//! Walls: placing and paying, reach, paths, attacks and defeat.
 
 use alloc::vec::Vec;
 

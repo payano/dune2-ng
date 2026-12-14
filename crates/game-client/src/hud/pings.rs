@@ -28,10 +28,12 @@ pub const GROUND_RADIUS: f32 = 3.0;
 const MAX_PINGS: usize = 8;
 const PING_KEY: KeyCode = KeyCode::KeyG;
 const JUMP_KEY: KeyCode = KeyCode::Space;
+/// Attack warnings on the map, the minimap and the alert text.
 pub const PING_COLOUR: Color = Color::srgb(1.0, 0.85, 0.15);
 const RING_LIFT: f32 = 0.06;
 
-pub struct PingsPlugin;
+/// Warns the player where they are attacked.
+pub(super) struct PingsPlugin;
 
 impl Plugin for PingsPlugin {
     fn build(&self, app: &mut App) {

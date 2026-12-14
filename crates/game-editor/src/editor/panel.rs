@@ -52,8 +52,7 @@ pub(super) fn panel(
     Ok(())
 }
 
-fn panel_contents(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<Action>) {
-    let ed = &mut *editor;
+fn panel_contents(ui: &mut egui::Ui, ed: &mut Editor, actions: &mut Vec<Action>) {
     ui.heading("Map editor");
     let (w, h) = (ed.data().map.width(), ed.data().map.height());
     let dirty = if ed.doc.is_dirty() { "  (unsaved)" } else { "" };
@@ -69,6 +68,20 @@ fn panel_contents(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<Acti
     }
     ui.separator();
 
+    file_ui(ui, ed, actions);
+    ui.separator();
+    history_ui(ui, ed, actions);
+    ui.separator();
+    new_map_ui(ui, ed, actions);
+    ui.separator();
+    checks::checks_ui(ui, ed);
+    ui.separator();
+    play_ui(ui, ed, actions);
+    status_ui(ui, ed);
+}
+
+/// The map's file: its name, saving and opening, and the maps there are.
+fn file_ui(ui: &mut egui::Ui, ed: &mut Editor, actions: &mut Vec<Action>) {
     ui.label("File");
     ui.add(egui::TextEdit::singleline(&mut ed.file).desired_width(f32::INFINITY));
     ui.horizontal(|ui| {
@@ -95,8 +108,10 @@ fn panel_contents(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<Acti
                 }
             });
     }
-    ui.separator();
+}
 
+/// Undo and redo.
+fn history_ui(ui: &mut egui::Ui, ed: &Editor, actions: &mut Vec<Action>) {
     ui.horizontal(|ui| {
         ui.add_enabled_ui(ed.doc.undo_count() > 0, |ui| {
             if ui
@@ -115,8 +130,10 @@ fn panel_contents(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<Acti
             }
         });
     });
-    ui.separator();
+}
 
+/// A new map: empty at a size, or from the generator.
+fn new_map_ui(ui: &mut egui::Ui, ed: &mut Editor, actions: &mut Vec<Action>) {
     ui.horizontal(|ui| {
         let side = NEW_MIN_SIDE..=NEW_MAX_SIDE;
         ui.add(egui::DragValue::new(&mut ed.new_size.0).range(side.clone()));
@@ -131,11 +148,10 @@ fn panel_contents(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<Acti
         .show(ui, |ui| {
             generator::generator_ui(ui, &mut ed.generator, actions);
         });
-    ui.separator();
+}
 
-    checks::checks_ui(ui, ed);
-    ui.separator();
-
+/// Playing the map, and leaving.
+fn play_ui(ui: &mut egui::Ui, ed: &Editor, actions: &mut Vec<Action>) {
     let playing = ed.game.is_some();
     ui.add_enabled_ui(!playing, |ui| {
         let label = if playing {
@@ -150,6 +166,10 @@ fn panel_contents(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<Acti
     if ui.button("Quit").clicked() {
         actions.push(Action::Quit);
     }
+}
+
+/// What the last action came to.
+fn status_ui(ui: &mut egui::Ui, ed: &Editor) {
     if !ed.status.text.is_empty() {
         ui.separator();
         let color = if ed.status.error {

@@ -1,4 +1,5 @@
-//! Storms on screen (M3-08): the sim's storm ([`World::storm`](game_core::World::storm)) as a swirling cloud of dust.
+//! Storms on screen: the sim's storm ([`World::storm`](game_core::World::storm)) as a swirling
+//! cloud of dust.
 //!
 //! One cloud of `PUFFS` dust puffs stands ready, hidden while there is no storm. While there
 //! is one, the cloud follows its centre (drawn between ticks like a unit) and fills its reach:
@@ -40,6 +41,7 @@ const PUFF_HEIGHT: f32 = 0.6;
 /// Seeds the puffs' layout (looks only).
 const LAYOUT_SEED: u32 = 0x5701_2a3b;
 
+/// Draws the sandstorm crossing the map.
 pub struct StormPlugin;
 
 impl Plugin for StormPlugin {
@@ -74,7 +76,6 @@ fn swirl(i: u32) -> Swirl {
     let reach = jitter(LAYOUT_SEED, 3 * i).sqrt();
     let height = 0.3 + (1.0 - reach) * PEAK * jitter(LAYOUT_SEED, 3 * i + 1);
     let size = PUFF_SIZE.0 + (PUFF_SIZE.1 - PUFF_SIZE.0) * jitter(LAYOUT_SEED, 3 * i + 2);
-    #[expect(clippy::cast_precision_loss, reason = "a few dozen puffs")]
     let phase = i as f32 * TAU * 0.618_034;
     Swirl {
         reach,

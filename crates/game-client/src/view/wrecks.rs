@@ -1,4 +1,4 @@
-//! Destruction on screen (M3-03): explosions when units and buildings are destroyed, and the
+//! Destruction on screen: explosions when units and buildings are destroyed, and the
 //! wrecks and ruins they leave.
 //!
 //! - **Explosions** come from the sim's destruction events ([`SimEvents`]): a cluster of
@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use std::f32::consts::TAU;
 
 use bevy::prelude::*;
-use game_core::{Event, TICKS_PER_SECOND, UnitId, World, Wreck, WreckId, Wrecked};
+use game_core::{Event, Footprint, TICKS_PER_SECOND, UnitId, World, Wreck, WreckId, Wrecked};
 
 use crate::fog::{self, Fog};
 use crate::models::{ModelLibrary, Roster, spawn_ruin, spawn_wreck};
@@ -47,6 +47,7 @@ const SINK_DEPTH: f32 = 0.8;
 /// How deep a ruin sinks, per tile of its shorter side.
 const RUIN_SINK_PER_TILE: f32 = 0.5;
 
+/// Draws explosions and what destroyed units and buildings leave behind.
 pub struct WrecksPlugin;
 
 impl Plugin for WrecksPlugin {
@@ -235,22 +236,16 @@ fn explode(
         let start = now - age;
         match *event {
             Event::UnitDestroyed { unit, pos, .. } => {
-                let p = sim::to_vec2(pos);
-                if !fog::sees_point(fog, world, p) {
-                    continue;
-                }
-                blast(
-                    &mut commands,
-                    &assets,
-                    &mut materials,
-                    world,
-                    Blast {
-                        at: p,
+                let at = sim::to_vec2(pos);
+                if fog::sees_point(fog, world, at) {
+                    let one = Blast {
+                        at,
                         scale: 1.0,
                         start,
                         seed: unit.0,
-                    },
-                );
+                    };
+                    blast(&mut commands, &assets, &mut materials, world, one);
+                }
             }
             Event::BuildingDestroyed {
                 building,
@@ -258,34 +253,10 @@ fn explode(
                 size,
                 ..
             } => {
-                // One blast per tile, a little apart in time, biggest in the middle.
                 let seed = building.0 ^ 0x5555_0000;
-                let centre = footprint_centre(origin, size);
-                let mut i = 0;
-                for dy in 0..size.1 {
-                    for dx in 0..size.0 {
-                        if !fog::sees_tile(fog, world, origin.0 + dx, origin.1 + dy) {
-                            i += 3;
-                            continue;
-                        }
-                        #[expect(clippy::cast_precision_loss, reason = "tile coordinates")]
-                        let tile = Vec2::new((origin.0 + dx) as f32, (origin.1 + dy) as f32);
-                        let p = tile + Vec2::new(jitter(seed, i), jitter(seed, i + 1));
-                        let near = 1.0 - (p - centre).length() / size.0.max(size.1) as f32;
-                        let delay = 0.6 * jitter(seed, i + 2);
-                        blast(
-                            &mut commands,
-                            &assets,
-                            &mut materials,
-                            world,
-                            Blast {
-                                at: p,
-                                scale: 1.2 + 0.6 * near.max(0.0),
-                                start: start + delay,
-                                seed: seed.wrapping_add(i),
-                            },
-                        );
-                        i += 3;
+                for ((x, y), one) in building_blasts(Footprint::new(origin, size), start, seed) {
+                    if fog::sees_tile(fog, world, x, y) {
+                        blast(&mut commands, &assets, &mut materials, world, one);
                     }
                 }
             }
@@ -294,7 +265,35 @@ fn explode(
     }
 }
 
+/// The explosions of a building destroyed at `start`: one per tile of its `footprint`, with
+/// the tile, a little apart in time, biggest in the middle.
+fn building_blasts(
+    footprint: Footprint,
+    start: f32,
+    seed: u32,
+) -> impl Iterator<Item = ((i32, i32), Blast)> {
+    let Footprint { origin, size } = footprint;
+    let centre = footprint_centre(origin, size);
+    // Three random numbers per tile.
+    (0..)
+        .step_by(3)
+        .zip(footprint.tiles())
+        .map(move |(i, tile)| {
+            let corner = Vec2::new(tile.0 as f32, tile.1 as f32);
+            let at = corner + Vec2::new(jitter(seed, i), jitter(seed, i + 1));
+            let near = 1.0 - (at - centre).length() / size.0.max(size.1) as f32;
+            let one = Blast {
+                at,
+                scale: 1.2 + 0.6 * near.max(0.0),
+                start: start + 0.6 * jitter(seed, i + 2),
+                seed: seed.wrapping_add(i),
+            };
+            (tile, one)
+        })
+}
+
 /// Where, how big and when an explosion is.
+#[derive(Clone, Copy, Debug)]
 struct Blast {
     /// The map point.
     at: Vec2,
@@ -407,9 +406,15 @@ fn rest_of(world: &World, wreck: &Wreck, pose: Option<(f32, f32)>) -> (Transform
 fn depth_of(wreck: &Wreck) -> f32 {
     match wreck.of {
         Wrecked::Unit(_) => SINK_DEPTH,
-        #[expect(clippy::cast_precision_loss, reason = "footprints are a few tiles")]
         Wrecked::Building { size, .. } => RUIN_SINK_PER_TILE * size.0.min(size.1) as f32,
     }
+}
+
+/// The sim's wreck `id`, while it lasts.
+fn wreck_at(world: &World, id: WreckId) -> Option<&Wreck> {
+    let wrecks = world.wrecks();
+    let i = wrecks.binary_search_by_key(&id, |w| w.id).ok()?;
+    Some(&wrecks[i])
 }
 
 /// Keeps one wreck or ruin model per sim wreck, sinking it in its last seconds.
@@ -433,13 +438,6 @@ fn sync_wrecks(
     };
     let world = sim.world();
     let fresh = sim.world_replaced(&mut generation);
-    let find = |id: WreckId| {
-        let wrecks = world.wrecks();
-        wrecks
-            .binary_search_by_key(&id, |w| w.id)
-            .ok()
-            .map(|i| &wrecks[i])
-    };
     let now = world.tick();
     let left = |wreck: &Wreck| {
         ticks_to_seconds(i64::try_from(wreck.expires.saturating_sub(now)).unwrap_or(i64::MAX))
@@ -447,19 +445,25 @@ fn sync_wrecks(
     };
 
     let mut shown = Vec::new();
-    let seen = |wreck: &Wreck| fog::sees_point(fog.as_deref(), world, sim::to_vec2(wreck.pos));
+    let visibility_of = |wreck: &Wreck| {
+        if fog::sees_point(fog.as_deref(), world, sim::to_vec2(wreck.pos)) {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        }
+    };
     for (entity, view, mut transform, mut visibility) in &mut views {
-        let wreck = if fresh { None } else { find(view.id) };
+        let wreck = if fresh {
+            None
+        } else {
+            wreck_at(world, view.id)
+        };
         let Some(wreck) = wreck else {
             commands.entity(entity).despawn();
             continue;
         };
         shown.push(view.id);
-        visibility.set_if_neq(if seen(wreck) {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        });
+        visibility.set_if_neq(visibility_of(wreck));
         let mut at = view.rest;
         at.translation.y -= depth_of(wreck) * sink(left(wreck));
         if *transform != at {
@@ -478,24 +482,15 @@ fn sync_wrecks(
         let pose = poses.0.remove(&wreck.id);
         let (rest, turret) = rest_of(world, wreck, pose);
         let entity = match wreck.of {
-            Wrecked::Unit(kind) => Some(spawn_wreck(
-                &mut commands,
-                &library,
-                roster.model(kind),
-                rest,
-                turret,
-            )),
+            Wrecked::Unit(kind) => {
+                let model = roster.model(kind);
+                Some(spawn_wreck(&mut commands, &library, model, rest, turret))
+            }
             Wrecked::Building { kind, .. } => spawn_ruin(&mut commands, &library, kind, rest),
         };
         if let Some(entity) = entity {
-            let visibility = if seen(wreck) {
-                Visibility::Inherited
-            } else {
-                Visibility::Hidden
-            };
-            commands
-                .entity(entity)
-                .insert((WreckView { id: wreck.id, rest }, visibility));
+            let view = WreckView { id: wreck.id, rest };
+            commands.entity(entity).insert((view, visibility_of(wreck)));
         }
     }
     // Poses of wrecks that never showed up (cleared at once, or none left).
@@ -527,14 +522,12 @@ fn smoulder(
     let now = time.elapsed_secs();
     let mut live = Vec::new();
     for view in &views {
-        let Ok(i) = world.wrecks().binary_search_by_key(&view.id, |w| w.id) else {
+        let Some(wreck) = wreck_at(world, view.id) else {
             continue;
         };
-        let wreck = &world.wrecks()[i];
         let (lifetime, size) = match wreck.of {
             Wrecked::Unit(_) => (rules.wreck_ticks, 0.55),
             Wrecked::Building { size, .. } => {
-                #[expect(clippy::cast_precision_loss, reason = "footprints are a few tiles")]
                 let s = size.0.min(size.1) as f32;
                 (rules.ruin_ticks, 0.5 + 0.35 * s)
             }
@@ -674,5 +667,19 @@ mod tests {
         assert!(sink(SINK_SECONDS / 2.0) > 0.0 && sink(SINK_SECONDS / 2.0) < 1.0);
         assert_eq!(sink(0.0), 1.0);
         assert_eq!(sink(-1.0), 1.0);
+    }
+
+    #[test]
+    fn a_building_explodes_once_per_tile_after_it_is_destroyed() {
+        let footprint = Footprint::new((4, 7), (3, 2));
+        let blasts: Vec<_> = building_blasts(footprint, 10.0, 99).collect();
+        let tiles: Vec<_> = blasts.iter().map(|(tile, _)| *tile).collect();
+        assert_eq!(tiles, footprint.tiles().collect::<Vec<_>>());
+        for ((x, y), blast) in blasts {
+            let on_tile = blast.at - Vec2::new(x as f32, y as f32);
+            assert!(on_tile.min_element() >= 0.0 && on_tile.max_element() <= 1.0);
+            assert!((10.0..=10.6).contains(&blast.start), "{blast:?}");
+            assert!((1.2..=1.8).contains(&blast.scale), "{blast:?}");
+        }
     }
 }

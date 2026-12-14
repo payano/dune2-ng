@@ -238,8 +238,8 @@ impl World {
         Ok(id)
     }
 
-    /// Applies [`Command::PlaceBuilding`](crate::Command::PlaceBuilding). Invalid placements are ignored, like any command
-    /// that no longer applies.
+    /// Applies [`Command::PlaceBuilding`](crate::Command::PlaceBuilding). Invalid placements are
+    /// ignored, like any command that no longer applies.
     pub(crate) fn apply_placement(
         &mut self,
         owner: PlayerId,

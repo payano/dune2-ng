@@ -1,4 +1,4 @@
-//! Hot reload of the data files (M4-02): saving `units.ron`, `buildings.ron`, `weapons.ron` or
+//! Hot reload of the data files: saving `units.ron`, `buildings.ron`, `weapons.ron` or
 //! `ai.ron` while the game runs puts the new values into play within about half a second.
 //!
 //! The files' modification times are polled twice a second (four files: cheaper and simpler

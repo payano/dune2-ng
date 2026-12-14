@@ -1,4 +1,4 @@
-//! The Height tool (M4-09): heights are levels and ramps, as the map file stores them. A left
+//! The Height tool: heights are levels and ramps, as the map file stores them. A left
 //! drag raises the tiles it touches by one level and a right drag lowers them, each tile at
 //! most once per stroke; with Shift the drag flattens them to the level where it began.
 

@@ -56,6 +56,7 @@ use surface::{MARGIN, SUB, Surface};
 /// Tiles per chunk side.
 pub const CHUNK_TILES: i32 = 32;
 
+/// Draws the ground and the ore on it.
 pub struct TerrainPlugin;
 
 impl Plugin for TerrainPlugin {

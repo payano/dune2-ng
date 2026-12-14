@@ -1,4 +1,4 @@
-//! The Place tool (M4-11): places the building or unit picked in the panel for the player
+//! The Place tool: places the building or unit picked in the panel for the player
 //! picked. A click puts a building centred on the cursor, a unit on the tile, where it fits
 //! ([`piece_fits`], the game's own rules); a drag that begins on a placed piece moves it, a
 //! right click takes it away.

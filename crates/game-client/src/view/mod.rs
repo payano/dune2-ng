@@ -17,9 +17,7 @@ pub(crate) fn jitter(seed: u32, i: u32) -> f32 {
     x ^= x >> 12;
     x = x.wrapping_mul(0x297A_2D39);
     x ^= x >> 15;
-    #[expect(clippy::cast_precision_loss, reason = "24 bits fit a float exactly")]
-    let v = (x >> 8) as f32 / (1u32 << 24) as f32;
-    v
+    (x >> 8) as f32 / (1u32 << 24) as f32
 }
 
 #[cfg(test)]

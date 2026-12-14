@@ -1,12 +1,10 @@
-//! Debug overlay in the top-left corner (M1-15), F3 hides and shows it:
+//! Debug overlay in the top-left corner, F3 hides and shows it:
 //! - frames per second and frame times: the average over the last second and the worst single
 //!   frame in it (an average can look fine while single long frames make movement stutter);
 //!   terrain and ore triangles;
 //! - the simulation: tick, game speed, seed, checksum ([`game_core::World::checksum`]) and how
 //!   many units are selected, and the local player's credits;
 //! - window size and the rendering debug toggles (F5–F10).
-//!
-//! The backlog planned F1 for it; it stays on F3, where the frame-time overlay already was.
 
 use std::collections::VecDeque;
 

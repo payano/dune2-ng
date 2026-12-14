@@ -1,8 +1,8 @@
-//! Debug and tweak panel (M4-01), the first egui window and the base the editor builds on.
+//! Debug and tweak panel, the first egui window and the base the editor builds on.
 //!
 //! F1 shows and hides it (`--debug-panel` starts it open). It switches what the debug keys
-//! switch (fog F2, rendering F5–F10, see [`diag`](crate::app::debug::diag)), plus the settings that only `--bench`
-//! reached so far, and shows the simulation's tick, speed, seed and checksum.
+//! switch (fog F2, rendering F5–F10, see [`diag`](crate::app::debug::diag)), plus the settings that
+//! only `--bench` reached so far, and shows the simulation's tick, speed, seed and checksum.
 //!
 //! egui takes the mouse and keyboard while it wants them (pointer over a window, a text field
 //! focused): bevy_egui's input absorbing clears Bevy's button state and input messages for

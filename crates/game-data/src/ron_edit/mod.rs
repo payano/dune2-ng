@@ -1,4 +1,4 @@
-//! Saving data files without losing their comments or layout (X-10).
+//! Saving data files without losing their comments or layout.
 //!
 //! The RON files carry their field docs and notes as comments and are laid out by hand (a
 //! model's shapes one per line or two). Serialising a changed value afresh would erase all of

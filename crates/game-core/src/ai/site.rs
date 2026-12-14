@@ -36,7 +36,8 @@ impl Ai {
     /// to the lower row, then column) that leaves a free tile between it and every other
     /// building and cuts no ground near the base off from the rest of the map (pockets under
     /// `POCKET` tiles aside) nor splits the open ground around it (a one-tile neck); else the
-    /// nearest that cuts nothing off; else the one that cuts least off. Rock is scarce on some maps.
+    /// nearest that cuts nothing off; else the one that cuts least off. Rock is scarce on some
+    /// maps.
     #[must_use]
     pub fn find_site(
         &self,

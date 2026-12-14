@@ -8,8 +8,8 @@ use super::ArgError;
 use super::values::{lossy, parse_pick, parse_tile, set_once, tile, value};
 
 /// What a screenshot sets up before its first frame: changes to the starting world, scripted
-/// input and markers to show. Only [`Mode::Screenshot`](super::Mode::Screenshot) has one; the flags are refused
-/// without `--screenshot` ([`ArgError::NeedsScreenshot`]).
+/// input and markers to show. Only [`Mode::Screenshot`](super::Mode::Screenshot) has one; the flags
+/// are refused without `--screenshot` ([`ArgError::NeedsScreenshot`]).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Staging {
     /// Pick at this pixel (x, y from the top left) as if the cursor were there, mark the pick
@@ -182,7 +182,6 @@ fn parse_construct(value: OsString) -> Result<u8, ArgError> {
 }
 
 /// Parses an `X0,Y0,X1,Y1` box of pixels inside the screenshot.
-#[expect(clippy::cast_precision_loss, reason = "screenshot sizes are small")]
 fn parse_select(value: OsString) -> Result<[f32; 4], ArgError> {
     let size = [
         crate::screenshot::WIDTH as f32,

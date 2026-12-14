@@ -97,7 +97,8 @@ fn div_round(a: i32, b: i32) -> i32 {
 
 /// What line of sight is worked out with: the map's ground heights and a [`Shape`] per sight
 /// radius a viewer can have: each type's sight, with the high ground's extra at every level
-/// on the map. Rebuilt when the rules change ([`Command::SetRules`](crate::Command::SetRules)); heights never change.
+/// on the map. Rebuilt when the rules change ([`Command::SetRules`](crate::Command::SetRules));
+/// heights never change.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Sighting {
     width: i32,

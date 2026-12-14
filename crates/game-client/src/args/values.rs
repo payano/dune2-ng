@@ -146,7 +146,6 @@ pub(super) fn parse_size(value: OsString) -> Result<(u32, u32), ArgError> {
 }
 
 /// Parses an `X,Y` pixel inside the screenshot.
-#[expect(clippy::cast_precision_loss, reason = "screenshot sizes are small")]
 pub fn parse_pick(value: OsString) -> Result<(f32, f32), ArgError> {
     let size = (
         crate::screenshot::WIDTH as f32,

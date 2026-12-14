@@ -21,7 +21,7 @@ game-client = { path = "crates/game-client" }
 # Data files: RON through serde. Versions already in the lock file via Bevy.
 serde = { version = "1", features = ["derive"] }
 ron = "0.12"
-# Pinned exactly: Bevy changes its API every release, so upgrades are a deliberate backlog item.
+# Pinned exactly: Bevy changes its API every release, so upgrades are a deliberate piece of work.
 # Only the 3D renderer and UI: no bevy_audio (audio will use kira), no 2D sprites.
 bevy = { version = "=0.20.1", default-features = false, features = ["3d", "ui"] }
 # Editor, debug and tweak panels. Pinned with Bevy (0.43 is the release for Bevy 0.20). No clipboard,
@@ -38,6 +38,7 @@ unused_qualifications = "warn"
 
 [workspace.lints.clippy]
 dbg_macro = "warn"
+unwrap_used = "warn"
 
 # Own code stays debuggable; dependencies (Bevy, wgpu, image decoding, ...) are optimised
 # so debug builds still run at a playable frame rate. Dependencies build once and are cached.

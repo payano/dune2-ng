@@ -3,10 +3,10 @@
 //! [`World::step`] is the one entry point; each of its phases lives with the rules it runs:
 //! commands and orders in [`command`](crate::command), production in
 //! [`production`](crate::base::production), placement in [`building`](crate::base::building), the
-//! harvester loop in [`economy`](crate::base::economy), fighting in [`combat`](crate::units::combat),
-//! removal of the dead in [`destruction`](crate::destruction), defeats in
-//! [`outcome`](crate::outcome) and sight in [`vision`](crate::map::vision). Here are the state, its
-//! setup (`setup`), the path queue (`paths`), movement (`movement`) and the checksum
+//! harvester loop in [`economy`](crate::base::economy), fighting in
+//! [`combat`](crate::units::combat), removal of the dead in [`destruction`](crate::destruction),
+//! defeats in [`outcome`](crate::outcome) and sight in [`vision`](crate::map::vision). Here are the
+//! state, its setup (`setup`), the path queue (`paths`), movement (`movement`) and the checksum
 //! (`checksum`).
 
 mod checksum;
@@ -88,9 +88,11 @@ pub struct Unit {
     /// How close to its destination the unit may stop when the spot is crowded (see
     /// [`crowd`](crate::units::crowd)). Set by each order from the size of its group.
     pub(crate) arrive_radius: Fx,
-    /// Consecutive ticks without progress near the destination (see [`crowd`](crate::units::crowd)).
+    /// Consecutive ticks without progress near the destination (see
+    /// [`crowd`](crate::units::crowd)).
     pub(crate) stall: u8,
-    /// The hold and job of a harvester (see [`economy`](crate::base::economy)); `None` for other unit types.
+    /// The hold and job of a harvester (see [`economy`](crate::base::economy)); `None` for other
+    /// unit types.
     pub harvest: Option<Harvest>,
     /// The player's order being carried out, or `None` when the unit acts on its own: idle, or
     /// a harvester in its loop (which [`Order::Harvest`] sends it back to).
@@ -100,9 +102,11 @@ pub struct Unit {
     pub queue: Vec<Order>,
     /// Hit points left; positive (a unit at zero is removed in the step that took them).
     pub health: u32,
-    /// Ticks until the weapon can fire again; `0` when ready (see [`combat`](crate::units::combat)).
+    /// Ticks until the weapon can fire again; `0` when ready (see
+    /// [`combat`](crate::units::combat)).
     pub cooldown: u32,
-    /// What the unit fires at when in range (see [`combat`](crate::units::combat)); `None` for unarmed units.
+    /// What the unit fires at when in range (see [`combat`](crate::units::combat)); `None` for
+    /// unarmed units.
     pub aim: Option<Target>,
 }
 
@@ -138,8 +142,9 @@ pub struct World {
     /// The owner of the unit whose search began last: the queue is served by turns between
     /// players from the one after it (see `paths`).
     path_turn: Option<PlayerId>,
-    /// Built from `map` and refreshed when buildings change passability; holds the paused search of the front of `path_queue`, if any. Its
-    /// state is a function of the map and its [`path::SearchProgress`], which is hashed.
+    /// Built from `map` and refreshed when buildings change passability; holds the paused search of
+    /// the front of `path_queue`, if any. Its state is a function of the map and its
+    /// [`path::SearchProgress`], which is hashed.
     pub(crate) pathfinder: Pathfinder,
     /// Node pops spent on paths during the last step.
     path_nodes: u32,
@@ -153,7 +158,8 @@ pub struct World {
     /// Remains of destroyed units and buildings, sorted by id; ids increase monotonically.
     pub(crate) wrecks: Vec<Wreck>,
     pub(crate) next_wreck_id: u32,
-    /// What happened during the last step (see [`destruction`](crate::destruction)); output, not state.
+    /// What happened during the last step (see [`destruction`](crate::destruction)); output, not
+    /// state.
     pub(crate) events: Vec<Event>,
     /// What each player has explored and sees, indexed by [`PlayerId`] (see
     /// [`vision`](crate::map::vision)); grows when a player beyond it first owns something.
@@ -330,8 +336,9 @@ impl World {
     ///    Units already moving keep their waypoints: one whose next leg now crosses the
     ///    building is blocked at its edge and asks for a new path (see below), and a target on
     ///    the footprint counts as unreachable (the path ends next to it). `Queue`, `Cancel`
-    ///    and `SetRally` change a producer's queue and rally point ([`production`](crate::base::production)). Then
-    ///    orders that are done end, and queued ones start.
+    ///    and `SetRally` change a producer's queue and rally point
+    ///    ([`production`](crate::base::production)). Then orders that are done end, and queued ones
+    ///    start.
     /// 3. **Production**, in building id order: the first item of each queue advances one
     ///    tick if its owner's power allows it this tick ([`power`](crate::base::power)), they
     ///    can pay the tick's share and have the base level and buildings it needs
@@ -340,29 +347,32 @@ impl World {
     ///    ([`production`](crate::base::production)); a finished level upgrade raises its
     ///    owner's base level.
     /// 4. **Economy**, in id order: every harvester runs one tick of its loop (see
-    ///    [`economy`](crate::base::economy)): gathers or unloads, or gives itself a move order, which joins the path
-    ///    queue like a player's (or, while its owner has threats on record, comes with its
-    ///    route and leaves the queue). A player's `Move` takes a harvester out of the loop until it
-    ///    stops.
+    ///    [`economy`](crate::base::economy)): gathers or unloads, or gives itself a move order,
+    ///    which joins the path queue like a player's (or, while its owner has threats on record,
+    ///    comes with its route and leaves the queue). A player's `Move` takes a harvester out of
+    ///    the loop until it stops.
     /// 5. **Combat**, in id order: every armed unit settles its aim, chases or stops for it
     ///    or heads back to its order's point (joining the path queue), and fires if the aim
     ///    is in range and the weapon has reloaded; then every armed building, in id order,
-    ///    settles its aim and fires likewise, reloading at its owner's production speed ([`combat`](crate::units::combat)).
+    ///    settles its aim and fires likewise, reloading at its owner's production speed
+    ///    ([`combat`](crate::units::combat)).
     /// 6. **Paths**: serves the path queue with a budget of [`PATH_NODES_PER_TICK`] node
     ///    pops, by turns between players: each player's requests in the order they came, the
     ///    next search for the player after the last one served that has a request waiting, so
-    ///    the order of a tick's commands never puts one player's units ahead of another's; a search that runs out pauses and resumes next
-    ///    tick (see [`path`](crate::units::path)). A search runs from the unit's tile to its target's
-    ///    tile, or to the nearest reachable tile if the target cannot be reached, and is
-    ///    smoothed into waypoints ([`path::smooth`](crate::units::path::smooth)) when it finishes. Short paths are ready in
+    ///    the order of a tick's commands never puts one player's units ahead of another's; a search
+    ///    that runs out pauses and resumes next tick (see [`path`](crate::units::path)). A search
+    ///    runs from the unit's tile to its target's tile, or to the nearest reachable tile if the
+    ///    target cannot be reached, and is smoothed into waypoints
+    ///    ([`path::smooth`](crate::units::path::smooth)) when it finishes. Short paths are ready in
     ///    the tick they are ordered, so most units start moving at once.
     /// 7. **Movement**, in id order: a moving unit walks along its waypoints by up to `speed`,
     ///    turning at waypoints without losing distance, unless it side-steps oncoming traffic
-    ///    this tick ([`crowd`](crate::units::crowd)). Reaching the last waypoint makes it idle. A unit
-    ///    with zero speed keeps its orders without moving, unless it already stands on its
+    ///    this tick ([`crowd`](crate::units::crowd)). Reaching the last waypoint makes it idle. A
+    ///    unit with zero speed keeps its orders without moving, unless it already stands on its
     ///    destination.
     /// 8. **Crowds**: units touching an idle unit at their destination stop; overlapping units
-    ///    are pushed apart; units jammed near their destination stop ([`crowd`](crate::units::crowd)).
+    ///    are pushed apart; units jammed near their destination stop
+    ///    ([`crowd`](crate::units::crowd)).
     /// 9. Units whose move was blocked (see below) request a new path, in id order.
     /// 10. **Projectiles**, in id order: each flies toward its target and hits it on arrival
     ///     ([`combat`](crate::units::combat)).

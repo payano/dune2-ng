@@ -1,4 +1,4 @@
-//! Fog of war on screen (M3-04): what the local player has explored and sees, from the sim's
+//! Fog of war on screen: what the local player has explored and sees, from the sim's
 //! [`game_core::Vision`].
 //!
 //! - **Fog texture**: one texel per tile ([`FOG_TEXTURE`]): red is how visible the tile is,
@@ -28,7 +28,6 @@ use game_core::{Remembered, Sight, Target, World};
 
 use crate::sim::LOCAL_PLAYER;
 use crate::sim::Sim;
-use crate::view::units::UnitView;
 
 /// The fog texture, at a fixed handle so materials can point at it before the map is known.
 pub const FOG_TEXTURE: Handle<Image> = uuid_handle!("6f2b8a64-3c1e-4d7a-9b55-0e8c1f4a7d21");
@@ -42,6 +41,7 @@ const EASE_RATE: f32 = 10.0;
 /// A standard material whose lit colour is fogged like the ground under it.
 pub type FoggedMaterial = ExtendedMaterial<StandardMaterial, FogExtension>;
 
+/// What [`FoggedMaterial`] adds to the standard material: the fog's texture.
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
 pub struct FogExtension {
     #[texture(100)]
@@ -91,6 +91,7 @@ struct FogTexture {
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct FogSet;
 
+/// Draws the fog of war over the map and everything in a [`FoggedMaterial`].
 pub struct FogPlugin;
 
 impl Plugin for FogPlugin {
@@ -100,11 +101,7 @@ impl Plugin for FogPlugin {
             .init_resource::<Fog>()
             .init_resource::<FogTexture>()
             .add_systems(Startup, blank_texture)
-            .add_systems(Update, (toggle, update_texture).chain().in_set(FogSet))
-            .add_systems(
-                PostUpdate,
-                hide_units.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
-            );
+            .add_systems(Update, (toggle, update_texture).chain().in_set(FogSet));
     }
 }
 
@@ -115,7 +112,6 @@ pub fn sees_tile(fog: Option<&Fog>, world: &World, x: i32, y: i32) -> bool {
 
 /// Whether the local player sees the map point `p` (tile units).
 pub fn sees_point(fog: Option<&Fog>, world: &World, p: Vec2) -> bool {
-    #[expect(clippy::cast_possible_truncation, reason = "map points are small")]
     let (x, y) = (p.x.floor() as i32, p.y.floor() as i32);
     sees_tile(fog, world, x, y)
 }
@@ -258,11 +254,6 @@ fn update_texture(
     if !changed {
         return;
     }
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "0 to 255"
-    )]
     let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     let data = texture
         .values
@@ -270,24 +261,6 @@ fn update_texture(
         .flat_map(|v| [byte(v[0]), byte(v[1])])
         .collect();
     let _ = images.insert(&FOG_TEXTURE, fog_image(size.0, size.1, data));
-}
-
-/// Hides enemy units the local player does not see (also from picking, which skips hidden
-/// units). Runs after the frame's spawns, so a new unit never shows for a frame.
-fn hide_units(
-    sim: Res<Sim>,
-    fog: Option<Res<Fog>>,
-    mut units: Query<(&UnitView, &mut Visibility)>,
-) {
-    let world = sim.world();
-    for (view, mut visibility) in &mut units {
-        let seen = sees(fog.as_deref(), world, Target::Unit(view.id));
-        visibility.set_if_neq(if seen {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        });
-    }
 }
 
 #[cfg(test)]

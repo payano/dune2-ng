@@ -16,13 +16,13 @@ pub(crate) const WALL: BuildingKind = BuildingKind(5);
 /// all made at the factory; five building types, the 3×2 one a refinery, the 3×2, 2×2 and
 /// 1×1 made at the yard, the 1×1 a turret with the `gun` that uses no power (players here
 /// stay short of it for long stretches, when turrets reload at the production speed), and a
-/// 1×1 wall placed from the yard at once. Power: the yard supplies 30, the refinery and factory use 20 and 30, so
-/// every player starts short (production at 60%) until they place a 2×2, which supplies 40.
-/// Combat: light, heavy and structure armour; a quick light `gun` and a slow, long `cannon`;
-/// the fast unit type and the harvester are unarmed. Units chase 3 tiles beyond range.
-/// Wrecks last 15 s and ruins 25 s, well within the run, so some are cleared. Storms of 3
-/// tiles last 20 s after 15 s of calm, so several cross the map in the run. Base levels: the
-/// yard upgrades to level 2 and 3 (with a refinery standing); the racer needs level 2.
+/// 1×1 wall placed from the yard at once. Power: the yard supplies 30, the refinery and factory use
+/// 20 and 30, so every player starts short (production at 60%) until they place a 2×2, which
+/// supplies 40. Combat: light, heavy and structure armour; a quick light `gun` and a slow, long
+/// `cannon`; the fast unit type and the harvester are unarmed. Units chase 3 tiles beyond range.
+/// Wrecks last 15 s and ruins 25 s, well within the run, so some are cleared. Storms of 3 tiles
+/// last 20 s after 15 s of calm, so several cross the map in the run. Base levels: the yard
+/// upgrades to level 2 and 3 (with a refinery standing); the racer needs level 2.
 pub(crate) fn rules() -> Rules {
     let made_needing = |made_at, cost, ticks, needs_base| {
         Some(Recipe {

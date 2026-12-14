@@ -1,4 +1,4 @@
-//! The test fight shown live (X-20): the editor's third view. Started from the designer with
+//! The test fight shown live: the editor's third view. Started from the designer with
 //! the rules and models as the designer has them, saved or not ([`FightView::start`]): the
 //! arena world ([`fight`]) goes into the editor's [`Sim`], drawn as in a game (units, shots,
 //! wrecks), and is stepped at the game's tick rate, sped up by the speed chosen. A window

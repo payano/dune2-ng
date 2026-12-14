@@ -20,7 +20,8 @@ use crate::sim::Sim;
 const WIDTH: f32 = 300.0;
 const CARGO: Color = Color::srgb(0.16, 0.68, 0.64);
 
-pub struct SelectionPanelPlugin;
+/// Shows what is selected.
+pub(super) struct SelectionPanelPlugin;
 
 impl Plugin for SelectionPanelPlugin {
     fn build(&self, app: &mut App) {
@@ -91,7 +92,6 @@ pub fn cargo(world: &World, id: UnitId) -> Option<f32> {
     let unit = world.unit(id)?;
     let harvest = unit.harvest?;
     let capacity = world.rules().unit(unit.kind)?.harvester?.capacity;
-    #[expect(clippy::cast_precision_loss, reason = "a bar")]
     Some(harvest.cargo as f32 / capacity.max(1) as f32)
 }
 

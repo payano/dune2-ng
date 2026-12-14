@@ -1,4 +1,4 @@
-//! The Start tool (M4-10): a click places a start position, up to [`MAX_STARTS`], on sand too
+//! The Start tool: a click places a start position, up to [`MAX_STARTS`], on sand too
 //! (#60): it lays a rock pad under the construction yard where the ground is not bare rock
 //! ([`start_spot`]), then the rock its base needs to build on, as a generated map's cramped
 //! bases get it ([`game_setup::room_to_build`]), then its standard base as placed pieces

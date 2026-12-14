@@ -62,10 +62,8 @@ fn small_scenario() -> World {
 }
 
 // Frozen: a failure means the hashed state or its order changed. That is intended when new
-// state is added to the checksum (update the value), and a desync bug otherwise. The value
-// before combat state was cross-checked against an independent Python implementation of
-// the documented order; M3-01 updated it from this implementation, with the new state
-// pinned field by field above it; M3-08 added the weather.
+// state is added to the checksum (update the value), and a desync bug otherwise. The tests
+// above pin the documented order field by field.
 #[test]
 fn checksum_matches_frozen_value() {
     let world = small_scenario();

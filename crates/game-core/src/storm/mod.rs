@@ -1,4 +1,4 @@
-//! Storms (M3-08): a map hazard that threatens everyone.
+//! Storms: a map hazard that threatens everyone.
 //!
 //! # When
 //! A game has storms when its rules have storm stats ([`Rules::storm`]) and they are switched

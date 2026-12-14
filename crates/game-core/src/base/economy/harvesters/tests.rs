@@ -451,8 +451,8 @@ fn a_returning_harvester_turns_away_from_a_gun_in_its_way() {
 #[test]
 fn harvesters_keep_earning_when_the_nearest_ore_is_guarded() {
     // The nearest field lies beside an enemy gun (3 tiles' range; with the margin, the
-    // threat covers all four tiles), the other one far behind the refinery. Two harvesters start between the refinery and the guarded
-    // field.
+    // threat covers all four tiles), the other one far behind the refinery. Two harvesters start
+    // between the refinery and the guarded field.
     let guarded: Vec<_> = (23..27).map(|x| ((x, 4), 500)).collect();
     let safe: Vec<_> = (0..4).map(|x| ((x, 4), 500)).collect();
     let ore_tiles: Vec<_> = guarded.iter().chain(&safe).copied().collect();
@@ -493,7 +493,7 @@ fn harvesters_keep_earning_when_the_nearest_ore_is_guarded() {
 
 #[test]
 fn harvesters_keep_away_from_an_armed_building_they_see() {
-    // M3-16: as above, but an enemy turret on a rock tile guards the nearest field. Its
+    // As above, but an enemy turret on a rock tile guards the nearest field. Its
     // gun reaches 3 tiles, its threat 4, and harvesters see 4: they spot it before it
     // can fire, so none is ever hit.
     let guarded: Vec<_> = (23..27).map(|x| ((x, 4), 500)).collect();

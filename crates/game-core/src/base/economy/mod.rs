@@ -1,8 +1,8 @@
 //! The economy: credits and the harvester loop.
 //!
 //! Every player has a credit balance ([`World::credits`](crate::World::credits)). Credits come
-//! from ore: harvesters (units whose type has [`HarvesterStats`](crate::HarvesterStats)) gather it from the map's ore
-//! layer and unload it at their owner's refineries (building types with
+//! from ore: harvesters (units whose type has [`HarvesterStats`](crate::HarvesterStats)) gather it
+//! from the map's ore layer and unload it at their owner's refineries (building types with
 //! [`BuildingType::refinery`](crate::BuildingType::refinery)), one credit per ore unit.
 //!
 //! # The loop ([`Job`])

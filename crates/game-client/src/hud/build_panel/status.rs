@@ -99,7 +99,6 @@ impl Status {
     /// Progress bar fill, 0 to 1.
     pub fn fill(self) -> f32 {
         match self {
-            #[expect(clippy::cast_precision_loss, reason = "a percentage")]
             Status::Building { percent, .. } => percent as f32 / 100.0,
             Status::Ready { .. } => 1.0,
             _ => 0.0,

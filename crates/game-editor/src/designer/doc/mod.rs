@@ -1,10 +1,10 @@
-//! The data files being designed (X-17): `units.ron`, `buildings.ron`, `weapons.ron`,
+//! The data files being designed: `units.ron`, `buildings.ron`, `weapons.ron`,
 //! `ai.ron` and `models.ron` as their serde types, with add, duplicate and delete, a check
 //! through the same conversion the game loads them with, and saving that patches the files'
-//! text ([`game_data::ron_edit`]) so their comments stay. References stay whole (X-18): a
+//! text ([`game_data::ron_edit`]) so their comments stay. References stay whole: a
 //! rename carries through to everything naming the entry (a unit's model too), and an entry
 //! still named cannot be deleted. Base levels (#30) are added on top and removed from the
-//! top ([`DataDoc::add_base_level`]). A unit's model (X-19) comes and goes with the unit: a new
+//! top ([`DataDoc::add_base_level`]). A unit's model comes and goes with the unit: a new
 //! unit gets a copy of another's. No Bevy here.
 
 mod entries;

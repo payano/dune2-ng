@@ -15,6 +15,7 @@ use bevy::transform::components::Transform;
 
 /// Closest and farthest camera distance from the focus, in tiles.
 pub const MIN_DISTANCE: f32 = 5.0;
+/// The furthest the camera zooms out, in world units from its focus.
 pub const MAX_DISTANCE: f32 = 150.0;
 /// Starting distance unless `--zoom` says otherwise.
 pub const DEFAULT_DISTANCE: f32 = 40.0;
@@ -93,6 +94,7 @@ pub struct Pose {
 }
 
 impl Pose {
+    /// How steeply the camera looks down, in radians below the horizon.
     pub fn pitch(&self) -> f32 {
         pitch_at(self.distance)
     }

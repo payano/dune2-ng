@@ -1,4 +1,4 @@
-//! The shipped unit roster's roles (X-02, #25), checked by running fights with the shipped
+//! The shipped unit roster's roles, checked by running fights with the shipped
 //! rules: each armed unit beats what it should and loses to its counter.
 //!
 //! - tank: beats raiders and artillery; loses to lancers.

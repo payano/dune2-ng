@@ -140,9 +140,10 @@ impl Areas {
     }
 
     /// The shortest way from `area` through mountain tiles to a tile of another area, from that
-    /// tile back to a tile of `area`, each a side neighbour of the next. Breadth-first from all of `area`'s tiles in
-    /// row-major order, neighbours in [`Grid::sides`] order, so ties go the same way on every
-    /// machine. Empty if mountains and the map edge seal `area` off from every other area.
+    /// tile back to a tile of `area`, each a side neighbour of the next. Breadth-first from all of
+    /// `area`'s tiles in row-major order, neighbours in [`Grid::sides`] order, so ties go the same
+    /// way on every machine. Empty if mountains and the map edge seal `area` off from every other
+    /// area.
     #[expect(
         clippy::expect_used,
         reason = "a tile is queued only after its predecessor is recorded"

@@ -1,4 +1,4 @@
-//! Formations (M1-13): where each unit of a group goes. A move (or attack-move) for a group
+//! Formations: where each unit of a group goes. A move (or attack-move) for a group
 //! is one order per unit, each to its own slot of a compact grid around the target
 //! ([`formation`]), so the units arrive side by side instead of crowding one point; the orders
 //! themselves are built in [`orders`](super::orders).
@@ -27,7 +27,6 @@ pub fn formation(
     if n == 0 {
         return Vec::new();
     }
-    #[expect(clippy::cast_precision_loss, reason = "a handful of units")]
     let centroid = units.iter().map(|&(_, p)| p).sum::<Vec2>() / n as f32;
     // Forward and right in map coordinates (y south): north when there is no direction.
     let forward = (target - centroid).try_normalize().unwrap_or(Vec2::NEG_Y);
@@ -37,7 +36,6 @@ pub fn formation(
     // The grid: `cols` slots per row, the last row centred.
     let cols = n.isqrt() + usize::from(n.isqrt().pow(2) < n);
     let rows = n.div_ceil(cols);
-    #[expect(clippy::cast_precision_loss, reason = "a handful of units")]
     let half = |count: usize| (count as f32 - 1.0) / 2.0;
     let mut slots: Vec<(f32, f32)> = Vec::with_capacity(n);
     for row in 0..rows {
@@ -47,7 +45,6 @@ pub fn formation(
             cols
         };
         for col in 0..count {
-            #[expect(clippy::cast_precision_loss, reason = "a handful of units")]
             slots.push((col as f32 - half(count), half(rows) - row as f32));
         }
     }
@@ -57,12 +54,10 @@ pub fn formation(
     if blocked > 0 {
         slots.retain(|&(s, a)| open(at(s, a)));
         let (side_offset, ahead_offset) = (half(cols).fract(), half(rows).fract());
-        #[expect(clippy::cast_possible_wrap, reason = "a handful of units")]
         let reach = cols as i32 + 3;
         let mut spare: Vec<(f32, f32)> = Vec::new();
         for j in -reach..=reach {
             for i in -reach..=reach {
-                #[expect(clippy::cast_precision_loss, reason = "small grid")]
                 let p = (i as f32 + side_offset, j as f32 + ahead_offset);
                 if !slots.contains(&p) && open(at(p.0, p.1)) {
                     spare.push(p);

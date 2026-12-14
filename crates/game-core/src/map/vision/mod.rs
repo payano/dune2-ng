@@ -1,12 +1,12 @@
-//! Vision: what each player has explored and sees now (fog of war, M3-04).
+//! Vision: what each player has explored and sees now (fog of war).
 //!
 //! # Sight
 //! Every unit and building sees the tiles within its type's sight radius
-//! ([`UnitType::sight`](crate::UnitType::sight), [`BuildingType::sight`](crate::BuildingType::sight))
-//! that are in its *line of sight*: a tile at offset `(dx, dy)` is within radius `r` when
-//! `dx² + dy² ≤ r(r + 1)` (a rounder disc than `r²`). A unit looks from its tile; a building
-//! from the middle tile of its footprint (the north-west one of the middle four for even
-//! sides), and it always sees its own footprint.
+//! ([`UnitType::sight`](crate::UnitType::sight),
+//! [`BuildingType::sight`](crate::BuildingType::sight)) that are in its *line of sight*: a tile at
+//! offset `(dx, dy)` is within radius `r` when `dx² + dy² ≤ r(r + 1)` (a rounder disc than `r²`). A
+//! unit looks from its tile; a building from the middle tile of its footprint (the north-west one
+//! of the middle four for even sides), and it always sees its own footprint.
 //!
 //! # High ground
 //! A viewer standing on a plateau sees farther: its radius grows by the rules' high-ground

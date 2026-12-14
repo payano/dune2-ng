@@ -78,7 +78,8 @@ world.checksum()       // u64 over all state, for desync detection and tests
   - `units/`: `path/` (costs in `mod.rs`, `search.rs`, `regions.rs`, `smooth.rs`), `crowd/` and `combat/`
     (shared rules in `mod.rs`; `search.rs`: finding targets; `units.rs`, `buildings.rs`, `high_ground.rs`, `projectiles/`
     with the pure flight geometry in `flight.rs`); `unit_grid.rs` finds the units near a point for both.
-  - `base/`: `building/` (`footprint.rs`, `placement.rs`), `production/` (`world.rs`: the commands and the
+  - `base/`: `building/` (`footprint.rs`: `Footprint`, the one home of rectangle maths; `placement.rs`:
+    `World::check_placement`, and for callers outside `can_place`, `has_to_place` and `check_wall_line`), `production/` (`world.rs`: the commands and the
     step; `exit.rs`: where a made unit rolls out), `level/` (base levels: `World::lock` says why an item
     cannot be queued; the drop to level 1 when the last yard is lost; the tables are in
     `rules/levels.rs`), `power.rs` and `economy/`
@@ -102,18 +103,13 @@ world.checksum()       // u64 over all state, for desync detection and tests
   the folder `tests/determinism/` (`main.rs` the frozen runs, `scenario.rs` the scripted game,
   `coverage.rs` the proof that the script touches every rule).
 
-## Client (`crates/game-client`) on Bevy (target)
+## Client (`crates/game-client`) on Bevy
 Bevy's ECS is a **client-side view** of the simulation. It never holds game state:
 - The sim `World` lives in a Bevy resource. A fixed-tick system feeds it the queued `Command`s and calls `step`.
 - Sync systems mirror sim units and buildings into render entities (spawned, moved, despawned by sim id), with
   positions interpolated between the previous and current tick.
 - Input systems turn mouse and keyboard into `Command`s only.
-- Sim events (shots, deaths, construction done) trigger particles, sounds and interface messages.
-
-Planned modules (as Bevy plugins): `args` (CLI), `display` (window modes), `screenshot` (offscreen render → PNG,
-works headless), `camera` (pure RTS camera maths, tested) + `camera_control` (input), `terrain` (chunked height
-mesh and terrain material), `models` (low-poly model kit made in code), `picking` (mouse ray → terrain and units),
-`sim_sync`, `selection`, `hud`, `effects`, `audio`, `debug`.
+- Sim events (shots, deaths) trigger effects and interface messages; sounds are still to come.
 
 ## Client modules today (`crates/game-client/src`)
 - `lib.rs`: the modules below; those the game program and `game-editor` use are public; the game's own
@@ -121,8 +117,9 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   players, debug tools, display, data reload, restart and screenshot staging), `args/`, `input/` (selection,
   orders, formation, groups, placement, game speed), `view/` (units, buildings, wrecks, combat effects, storms), `hud/`,
   `camera/`, `picking/`, `terrain/`, `models/`, `fog/`.
-- `main.rs`: parses arguments and loads the data files (`game_data::load_shipped_rules`, exit 65 if they fail)
-  before Bevy starts, builds the app, maps `AppExit` to the process exit code.
+- `main.rs`: parses arguments and loads the data files before Bevy starts, builds the app, maps `AppExit` to the
+  process exit code. `program.rs` holds what both programs' `main` share: the exit codes (64 bad usage, 65 bad
+  data), loading the game data and a map file.
 - `args/`: the game's CLI, parsed into a `Command::Run { mode, game }`. `Mode` (play, `--bench`,
   `--screenshot <path> [--frames <n>]`) carries a `View` (`--zoom`, `--center`, `--yaw`, `--terrain-lod`,
   `--debug-panel`), the one part both programs share; `Game` holds the game's own options (`--map`, `--seed`,
@@ -152,6 +149,8 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   motion is linear in time at any refresh rate (one tick behind the sim); height from the sim's ground, tilted with
   its slope; heading derived from the last tick's movement and eased in game time. Pure helpers (`interpolate`,
   `facing_yaw`, `turn_towards`, `ground_normal`) are tested, including a fixed-timestep run at several refresh rates.
+- `input/mod.rs`: `InputPlugin` adds the plugins below and the `CursorMode` they share with the build panel: what a
+  left click does (select, place, rally, attack-move), one at a time.
 - `input/selection.rs`: `SelectionPlugin` (M1-13): `Selection` (unit ids, client-side) from left click
   (`Picker::pick`) and drag box (`Picker::box_select`), Shift toggles/adds, Alt is left to the camera;
   `move_orders` turns the selection into one move order per unit to its `formation` slot (a grid centred on
@@ -160,7 +159,7 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
 - `input/orders.rs`: `OrdersPlugin` (M2-12, M3-02): right click → `smart_orders` by what is under the cursor (enemy unit
   or building: armed units `Order::Attack`, the rest move there; own refinery: harvesters `Order::Unload`; ore:
   harvesters `Order::Harvest`, each on its own ore tile near the click; else move), units the order does not fit
-  move instead; Shift queues. F arms an attack-move (`AttackMoveMode`, in `PlacementInput` so its left click
+  move instead; Shift queues. F arms an attack-move (`CursorMode::AttackMove`, in `CursorInputSet` so its left click
   does not select; `attack_move_orders`: formation slots, unarmed units move along); H gives `guard_orders`.
   Waypoint markers (`route`: unit, current order's point, queued orders' points) drawn with an `OrderGizmos` gizmo
   group over everything, for selected units with a queue or all selected while Shift is held; a fading marker on
@@ -180,7 +179,8 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   per tile: visible, explored), eased toward the sim's `Vision` each frame and uploaded when it changes; the
   terrain shader and `FoggedMaterial` (`StandardMaterial` extended with the same fog code, `fogged.wesl`; used by
   model and ore materials) darken explored ground out of sight and nearly black out unexplored ground, with
-  soft edges (bilinear plus a 4-tap blur). Enemy units out of sight are hidden (so not pickable); buildings
+  soft edges (bilinear plus a 4-tap blur). Enemy units out of sight are hidden (so not pickable; `view/units.rs` does it, since the fog
+  knows nothing of the views); buildings
   shown are the player's own and the remembered enemy ones (`known_buildings`); shells, flashes, explosions,
   wrecks, smoke, health bars and the minimap only show what is in sight. F2 or `--no-fog` turns it off.
 - `view/storm.rs`: `StormPlugin` (M3-08): the sim's storm as a cloud of translucent dust puffs filling its
@@ -205,11 +205,11 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   east and south (`WallJoins`), updated as walls come and go. `ShotConstruct`
   (`--place` + `--construct`) holds placed buildings at a fixed progress for screenshots.
 - `input/placement.rs`: `PlacementPlugin` (M2-05): placing a building production made ready. The panel sets
-  `Placement`; a ghost box over the footprint under the cursor is green or red by `World::can_place`, left click
+  `CursorMode::Place`; a ghost box over the footprint under the cursor is green or red by `World::can_place`, left click
   issues `Command::PlaceBuilding`, right click or Esc stops placing (the building stays ready). Walls (M3-17):
   press and drag lays a straight line (`WallDrag`, `wall_line`), a ghost per tile judged as the sim will
-  (`wall_ghosts`: earlier segments count as base, credits run out), and the release sends one `PlaceBuilding`
-  per green segment; the mode stays on. Runs in `PlacementInput` before selection and Esc-quits and consumes the
+  (`wall_ghosts`, from `World::check_wall_line`: earlier segments count as base, credits run out), and the release sends one `PlaceBuilding`
+  per green segment; the mode stays on. Runs in `CursorInputSet` before selection and Esc-quits and consumes the
   buttons it uses. `ShotGhost` (`--ghost`, `--ghost wall,X,Y,X2,Y2` for a line) for screenshots.
 - `hud/`: `HudPlugin` (M2-09), the heads-up interface. `top_bar.rs`: credits, a power meter (use against
   supply: green, amber past 80%, red and "LOW POWER: production N%" when short), game speed and game time.
@@ -266,10 +266,11 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   resource builds the library again (in `LibrarySet`, before units are drawn: the test fight's models). `ModelRecipes` checks the file at
   load (unknown colours, pieces or mounts, bad sizes, unknown fields) and builds a `Blueprint` per recipe;
   `ModelKind` is a recipe's index; `roster.rs` the `Roster` (unit type → model, player → `TeamColour`).
-  `structures.rs` the building models, still in code, one `Design` per type picked by its rules flags (wall,
+  `structures/` the building models (a module per design), still in code, one `Design` per type picked by its rules flags (wall,
   refinery, weapon) or name (parts `Foundation`, `Body`,
   `Scaffold`, and `Turret` for the gun turret, which goes on last while it is built; `spawn_building`,
-  `construction_pose`, `set_construction`). `mod.rs` turns blueprints into a `ModelLibrary` of shared meshes and
+  `construction_pose`, `set_construction`). `parts.rs` uploads a blueprint's meshes (`assemble`) and spawns its parts
+  in a `Skin` (materials and render layers; generic, so the designer's preview uses it too). `mod.rs` turns blueprints into a `ModelLibrary` of shared meshes and
   per-faction materials; `spawn_model` (`spawn_model_with` for extras) builds the entity hierarchy, extras as extra
   meshes under their part; `aim_turrets` applies `TurretYaw`. A glTF loader can later fill the same blueprints.
 - `picking/`: `PickingPlugin`. `bounds.rs` is pure maths (glam only, tested): unit boxes (`Bounds`),
@@ -396,7 +397,7 @@ without a yard site) and the program logs them.
 ## Editor program (`crates/game-editor`)
 The game and the editor are two programs (split 2026-12-09). `game-client` is a library (`src/lib.rs`: every
 module above) plus the game program (`src/main.rs`); `game-editor` is a program on top of that library holding
-the map editor and, from X-17, the unit designer, so the game carries no editor code. `game-editor`'s
+the map editor and the unit designer, so the game carries no editor code. `game-editor`'s
 arguments are its own (`args.rs`: a map file, `--seed`, `--windowed`, `--screenshot`/`--frames`, `--zoom`,
 `--center`, `--pick`, `--designer`, `--fight`), parsed with the client's value parsers into the client's `Mode`
 and `View`. `cargo build --release` builds both into `target/release`.
@@ -762,12 +763,12 @@ Later:
 `parse_*`), `rules/` (`to_rules`: `tables.rs` converts the unit, building and weapon tables, looking names up
 through `Names`; `levels.rs` the base levels of `buildings.ron`; `mod.rs` the rest and loading), `ai.rs` (`to_ai`, `load_ai`),
 `difficulty.rs` (`Difficulty`, and `ByDifficulty`: a value per level, as `ai.ron` holds), `ticks.rs` (seconds to ticks),
-`decimal.rs`, `error.rs` (`DataError`, which keeps its cause), `data_dir.rs` (`find_data_dir`), and the two
+`decimal.rs`, `error.rs` (`DataError`, which keeps its cause; a refused value names its `DataEntry` and `ValueProblem`), `data_dir.rs` (`find_data_dir`), and the two
 folders below.
 
 ## Saving data files (`game-data`, X-10)
 `game_data::ron_edit::patch(old_text, &value)` gives the new text of a data file by editing the old text, so
-the field docs (comments) and hand layout survive a save from a tool (the designer, X-17 on). It parses the old
+the field docs (comments) and hand layout survive a save from a tool (the designer). It parses the old
 text and the serialised value into small syntax trees with byte spans and rewrites only what differs: changed
 scalars in place (`1` and `1.0` count as equal), added fields or entries in their neighbours' style, removed
 ones with the comment lines right above. Fields and map entries match by key in any order; list entries by

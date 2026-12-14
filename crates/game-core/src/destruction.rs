@@ -1,10 +1,10 @@
-//! Destruction (M3-03): what happens when a unit or building runs out of hit points, the
+//! Destruction: what happens when a unit or building runs out of hit points, the
 //! wrecks it leaves, and the events that tell the client.
 //!
 //! # Death
-//! A unit or building whose health reached zero during a step (see [`combat`](crate::units::combat))
-//! is removed at the end of that step, units first, each in id order. A building's tiles
-//! become passable again at once.
+//! A unit or building whose health reached zero during a step (see
+//! [`combat`](crate::units::combat)) is removed at the end of that step, units first, each in id
+//! order. A building's tiles become passable again at once.
 //!
 //! # Wrecks
 //! Each one removed leaves a [`Wreck`] where it stood: a burnt-out hull at the unit's

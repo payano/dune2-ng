@@ -26,12 +26,7 @@ use crate::args::{Game, Mode, Staging, View};
 use crate::camera::scale::{ScalePlugin, SceneImage};
 use crate::camera::{self, DEFAULT_DISTANCE, MAX_DISTANCE, MapView};
 use crate::hud::HudPlugin;
-use crate::input::CursorInputSet;
-use crate::input::groups::GroupsPlugin;
-use crate::input::orders::OrdersPlugin;
-use crate::input::placement::PlacementPlugin;
-use crate::input::selection::SelectionPlugin;
-use crate::input::speed::SpeedPlugin;
+use crate::input::{CursorInputSet, InputPlugin};
 use crate::models::{ModelRecipes, ModelsPlugin, Roster};
 use crate::picking::PickingPlugin;
 use crate::screenshot::{OffscreenTarget, ScreenshotPlugin};
@@ -47,7 +42,7 @@ use debug::perf::PerfOverlayPlugin;
 
 pub use staging::StagingError;
 
-/// Sky colour behind the map until M1-23 brings a real sky.
+/// Sky colour behind the map.
 const SKY: Color = Color::srgb(0.72, 0.62, 0.50);
 
 /// The app for `mode`, playing `game` from the `started` world (set up by `main`:
@@ -99,16 +94,10 @@ pub fn build(
     app.add_plugins((
         SimPlugin,
         AiPlugin,
-        SpeedPlugin,
-        UnitsPlugin,
-        SelectionPlugin,
-    ))
-    .add_plugins((
-        BuildingsPlugin,
-        PlacementPlugin,
+        InputPlugin,
         HudPlugin,
-        OrdersPlugin,
-        GroupsPlugin,
+        UnitsPlugin,
+        BuildingsPlugin,
         crate::view::combat::CombatViewPlugin,
         crate::view::wrecks::WrecksPlugin,
         crate::view::storm::StormPlugin,
@@ -240,7 +229,7 @@ fn spawn_camera(
     camera::spawn(&mut commands, view, scene.render_target());
 }
 
-/// Low-ish sun from the south-west so cliffs cast readable shadows (refined in M1-23).
+/// Low-ish sun from the south-west so cliffs cast readable shadows.
 fn spawn_sun(mut commands: Commands) {
     commands.spawn((
         DirectionalLight {

@@ -8,7 +8,7 @@
 //! cases: no research, the leader researches, the trailer researches; it tells whether an
 //! upgrade widens a lead (snowballs) or helps close one.
 //!
-//! There is no research in the simulation yet (X-06, #32), so an upgrade is emulated in data:
+//! There is no research in the simulation yet, so an upgrade is emulated in data:
 //! the upgraded side builds `factory_up` and `gun_turret_up` instead of `factory` and
 //! `gun_turret`; those copies make and are copies of the shipped units and weapons with the
 //! upgrade applied (`tank_up` firing `cannon_up`, ...). The starting group is not upgraded.

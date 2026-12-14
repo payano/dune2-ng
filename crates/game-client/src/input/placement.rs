@@ -1,4 +1,4 @@
-//! Building placement (M2-05): placing a building that production has made ready.
+//! Building placement: placing a building that production has made ready.
 //!
 //! - A left click on a ready building in the production panel
 //!   ([`build_panel`](crate::hud::build_panel)) starts placing it ([`CursorMode::Place`]); the
@@ -12,7 +12,7 @@
 //!   command executes, and takes the ready building from its queue.
 //! - Right click or Esc cancels placing; the building stays ready.
 //!
-//! # Walls (M3-17)
+//! # Walls
 //! A wall is never queued: its panel button starts placing it whenever the local player has
 //! a building that makes it. Pressing the left button starts a line on the tile under the
 //! cursor; dragging stretches it, straight along whichever axis the cursor moved most; a
@@ -47,12 +47,12 @@ const GHOST_BAD: Color = Color::srgba(1.0, 0.18, 0.12, 0.5);
 /// Ghost box height (world units) above the highest corner under it.
 const GHOST_HEIGHT: f32 = 0.5;
 
-pub struct PlacementPlugin;
+/// Places buildings, with a ghost showing where the next one goes.
+pub(super) struct PlacementPlugin;
 
 impl Plugin for PlacementPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<CursorMode>()
-            .init_resource::<Preview>()
+        app.init_resource::<Preview>()
             .init_resource::<WallDrag>()
             .add_systems(Startup, spawn_ghost)
             .add_systems(
@@ -83,6 +83,17 @@ pub struct Ghost {
     pub origin: (i32, i32),
     /// Why it is red, if it is.
     pub verdict: Result<(), Refusal>,
+}
+
+impl Ghost {
+    /// The command that places it for the local player.
+    fn command(&self) -> Command {
+        Command::PlaceBuilding {
+            owner: LOCAL_PLAYER,
+            kind: self.kind,
+            origin: self.origin,
+        }
+    }
 }
 
 /// Screenshot mode: a ghost of `kind` at `origin`, every frame; for a wall, the line
@@ -139,11 +150,6 @@ pub fn wall_ghosts(world: &World, kind: BuildingKind, tiles: &[(i32, i32)]) -> V
 /// The footprint origin that centres a `size` footprint on the map point `p` (tile units):
 /// an odd side centres on the tile under `p`, an even side on the tile corner nearest `p`.
 pub fn origin_under(p: Vec2, size: (i32, i32)) -> (i32, i32) {
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_precision_loss,
-        reason = "map coordinates are small"
-    )]
     let axis = |v: f32, s: i32| (v - s as f32 / 2.0 + 0.5).floor() as i32;
     (axis(p.x, size.0), axis(p.y, size.1))
 }
@@ -208,63 +214,75 @@ fn place(
         .map(|hit| origin_under(Vec2::new(hit.point.x, hit.point.z), (ty.width, ty.height)));
     let alt = keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
     if ty.wall {
-        if !alt && buttons.clear_just_pressed(MouseButton::Left) {
-            drag.0 = under.map(|tile| WallSpan {
-                from: tile,
-                to: tile,
-            });
-        }
-        if let (Some(span), Some(tile)) = (&mut drag.0, under) {
-            span.to = tile;
-        }
-        let tiles = match drag.0 {
-            Some(WallSpan { from, to }) => wall_line(from, to),
-            None => under.into_iter().collect(),
+        let left = LeftButton {
+            pressed: !alt && buttons.clear_just_pressed(MouseButton::Left),
+            held: buttons.pressed(MouseButton::Left),
         };
-        let ghosts = wall_ghosts(sim.world(), kind, &tiles);
-        if drag.0.is_some() && !buttons.pressed(MouseButton::Left) {
+        let ghosts = wall_ghosts(world, kind, &drag_line(&mut drag.0, under, left));
+        if drag.0.is_some() && !left.held {
             buttons.clear_just_released(MouseButton::Left);
             drag.0 = None;
-            let refused = ghosts.iter().filter(|g| g.verdict.is_err()).count();
-            if refused > 0 {
-                info!(
-                    "{refused} of {} wall segments cannot be built",
-                    ghosts.len()
-                );
-            }
-            pending
-                .0
-                .extend((ghosts.iter()).filter(|g| g.verdict.is_ok()).map(|g| {
-                    Command::PlaceBuilding {
-                        owner: LOCAL_PLAYER,
-                        kind,
-                        origin: g.origin,
-                    }
-                }));
+            order_walls(&ghosts, &mut pending);
         }
         preview.set_if_neq(Preview(ghosts));
         return;
     }
-    let current = under.map(|origin| ghost(sim.world(), kind, origin));
-    preview.set_if_neq(Preview(current.into_iter().collect()));
-    if alt || !buttons.just_pressed(MouseButton::Left) {
-        return;
-    }
-    buttons.clear_just_pressed(MouseButton::Left);
-    let Some(ghost) = current else {
-        return;
-    };
-    match ghost.verdict {
-        Ok(()) => {
-            pending.0.push(Command::PlaceBuilding {
-                owner: LOCAL_PLAYER,
-                kind,
-                origin: ghost.origin,
-            });
-            *mode = CursorMode::Select;
-            preview.set_if_neq(Preview(Vec::new()));
+    let current = under.map(|origin| ghost(world, kind, origin));
+    let click = !alt && buttons.clear_just_pressed(MouseButton::Left);
+    if click && let Some(ghost) = current {
+        match ghost.verdict {
+            Ok(()) => {
+                pending.0.push(ghost.command());
+                stop(&mut mode);
+                return;
+            }
+            Err(error) => info!("cannot build at {:?}: {error}", ghost.origin),
         }
-        Err(error) => info!("cannot build at {:?}: {error}", ghost.origin),
+    }
+    preview.set_if_neq(Preview(current.into_iter().collect()));
+}
+
+/// The left mouse button this frame, while placing walls.
+#[derive(Clone, Copy)]
+struct LeftButton {
+    /// Went down this frame (and starts a drag).
+    pressed: bool,
+    /// Is down.
+    held: bool,
+}
+
+/// Starts or stretches the `drag` to the tile `under` the cursor; gives the tiles of its line,
+/// or the one under the cursor without a drag.
+fn drag_line(
+    drag: &mut Option<WallSpan>,
+    under: Option<(i32, i32)>,
+    left: LeftButton,
+) -> Vec<(i32, i32)> {
+    if left.pressed {
+        *drag = under.map(|tile| WallSpan {
+            from: tile,
+            to: tile,
+        });
+    }
+    if let (Some(span), Some(tile)) = (&mut *drag, under) {
+        span.to = tile;
+    }
+    match *drag {
+        Some(WallSpan { from, to }) => wall_line(from, to),
+        None => under.into_iter().collect(),
+    }
+}
+
+/// Orders the walls among `ghosts` that can be built.
+fn order_walls(ghosts: &[Ghost], pending: &mut PendingCommands) {
+    let allowed = ghosts.iter().filter(|g| g.verdict.is_ok());
+    pending.0.extend(allowed.map(Ghost::command));
+    let refused = ghosts.iter().filter(|g| g.verdict.is_err()).count();
+    if refused > 0 {
+        info!(
+            "{refused} of {} wall segments cannot be built",
+            ghosts.len()
+        );
     }
 }
 
@@ -371,7 +389,6 @@ fn draw_ghost(
         let mut at = footprint_placement(world, ghost.origin, size);
         // On uneven ground the box rests on the highest corner under it.
         at.translation.y = highest_corner(world, ghost.origin, size) * STEP_HEIGHT;
-        #[expect(clippy::cast_precision_loss, reason = "footprints are a few tiles")]
         let scale = Vec3::new(size.0 as f32 - 0.06, GHOST_HEIGHT, size.1 as f32 - 0.06);
         at.translation.y += GHOST_HEIGHT / 2.0 + 0.02;
         at.scale = scale;
@@ -446,6 +463,7 @@ mod tests {
             .init_resource::<Pointer>()
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<CursorMode>()
             .add_plugins(PlacementPlugin);
         app
     }
@@ -453,7 +471,6 @@ mod tests {
     /// Points the cursor at map point `(x, y)`.
     fn aim(app: &mut App, x: f32, y: f32) {
         let mut pointer = app.world_mut().resource_mut::<Pointer>();
-        #[expect(clippy::cast_possible_truncation, reason = "small test coordinates")]
         let tile = IVec2::new(x.floor() as i32, y.floor() as i32);
         pointer.pick.terrain = Some(crate::picking::TerrainHit {
             point: Vec3::new(x, 0.0, y),

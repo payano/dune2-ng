@@ -12,7 +12,6 @@ fn hash(x: i32, y: i32, seed: u32) -> u32 {
 }
 
 /// Hash of an integer cell to `0.0..1.0`.
-#[expect(clippy::cast_precision_loss, reason = "24 bits fit an f32 exactly")]
 pub fn cell(x: i32, y: i32, seed: u32) -> f32 {
     (hash(x, y, seed) & 0x00ff_ffff) as f32 / 16_777_216.0
 }
@@ -23,7 +22,6 @@ fn smooth(t: f32) -> f32 {
 
 /// Value noise in `0.0..1.0`. With periods `> 0` it repeats every `period.0` units along x
 /// and `period.1` along y, for tileable textures; `0` means no repetition.
-#[expect(clippy::cast_possible_truncation, reason = "floored noise coordinates")]
 pub fn value(x: f32, y: f32, seed: u32, period: (i32, i32)) -> f32 {
     let (fx, fy) = (x.floor(), y.floor());
     let (ix, iy) = (fx as i32, fy as i32);

@@ -1,6 +1,6 @@
 //! The AI's units: each idle unit producer makes harvesters up to the refineries' share,
-//! then a scout if one is due, else the armed unit type the player has fewest of, and rallies them on its doorstep.
-//! Only unit types the player's base level unlocks are made.
+//! then a scout if one is due, else the armed unit type the player has fewest of, and rallies them
+//! on its doorstep. Only unit types the player's base level unlocks are made.
 
 use alloc::vec::Vec;
 
@@ -15,8 +15,8 @@ use crate::rules::{BuildingKind, PlayerId, Rules, UnitKind};
 use crate::world::World;
 
 impl Ai {
-    /// Queues a unit at each idle unit producer, cancelling an item that blocks a needed harvester (see the
-    /// module docs), and keeps each one's rally point on its doorstep ([`door`]).
+    /// Queues a unit at each idle unit producer, cancelling an item that blocks a needed harvester
+    /// (see the module docs), and keeps each one's rally point on its doorstep ([`door`]).
     pub(super) fn produce(
         &self,
         world: &World,

@@ -74,6 +74,7 @@ pub struct MeshData {
 }
 
 impl MeshData {
+    /// Whether there is nothing to draw.
     pub fn is_empty(&self) -> bool {
         self.indices.is_empty()
     }
@@ -179,10 +180,12 @@ pub struct MeshBuilder {
 }
 
 impl MeshBuilder {
+    /// A part without any primitives yet.
     pub fn new() -> MeshBuilder {
         MeshBuilder::default()
     }
 
+    /// The finished meshes.
     pub fn build(self) -> PartMeshes {
         self.meshes
     }
@@ -356,7 +359,6 @@ fn prism_faces(sides: u32, r_bottom: f32, r_top: f32, height: f32) -> Vec<Vec<Ve
     let ring = |r: f32, y: f32| -> Vec<Vec3> {
         (0..sides)
             .map(|i| {
-                #[expect(clippy::cast_precision_loss, reason = "a handful of sides")]
                 let a = i as f32 / sides as f32 * std::f32::consts::TAU;
                 Vec3::new(a.cos() * r, y, a.sin() * r)
             })

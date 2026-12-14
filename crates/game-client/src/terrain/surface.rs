@@ -7,13 +7,13 @@
 //!
 //! # Free on cliffs and mountains
 //! The other vertices (inside cliff tiles, which nobody can enter) are reshaped so cliffs
-//! don't follow the tile grid in steps (a lesson of the look prototype):
+//! don't follow the tile grid in steps:
 //! 1. **Rounded outlines:** they take the height of the Gaussian-blurred ground, so a
 //!    staircase of cliff tiles becomes a smooth band.
 //! 2. **Steep faces:** within each plateau level that height is pushed through a smoothstep
 //!    (terracing), so the cliff gets a flat top, a flat foot and a steep face between, along
-//!    the blurred half-level contour moved a little by noise. Next to ramps, whose edges lie between levels, terracing fades out so
-//!    the ramp's side walls fall smoothly.
+//!    the blurred half-level contour moved a little by noise. Next to ramps, whose edges lie
+//!    between levels, terracing fades out so the ramp's side walls fall smoothly.
 //! 3. **Peaks:** vertices deep inside mountain terrain are raised by fractal noise.
 //!
 //! Each step only looks a few tiles around a vertex, so a region can be recomputed alone
@@ -33,7 +33,7 @@ pub const SUB: i32 = 4;
 /// Tiles drawn beyond the map edge on every side.
 pub const MARGIN: i32 = 32;
 /// World units per height step. One plateau level ([`Map::STEPS_PER_LEVEL`] steps) is 0.9
-/// tiles high, as confirmed with the look prototype (M1-18).
+/// tiles high.
 pub const STEP_HEIGHT: f32 = 0.9 / Map::STEPS_PER_LEVEL as f32;
 
 /// Gaussian blur that rounds cliff outlines: its reach and width in vertices.

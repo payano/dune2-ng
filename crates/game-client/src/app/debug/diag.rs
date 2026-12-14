@@ -9,7 +9,7 @@
 //! - F10: the terrain shader's fine detail (bump, dune ripples, ramp ruts)
 //! - F12: render scale: auto (full resolution up to 1920×1200 pixels), 100 %, 85 %, 70 %
 //!
-//! `--bench` also measures settings without a key: shadow map size and the earlier fixed shadow
+//! `--bench` also measures settings without a key: shadow map size and fixed shadow
 //! cascades.
 //!
 //! Everything starts on, the render scale on auto; these keys only exist to measure. `--bench`
@@ -51,7 +51,7 @@ pub struct Toggles {
     /// Sun shadow map size 2048; off is 1024.
     pub large_shadow_map: bool,
     /// Two shadow cascades whose range follows the camera's distance (see
-    /// [`crate::app::sun_cascades`]); off is the old four fixed cascades out to 250 tiles.
+    /// [`crate::app::sun_cascades`]); off is four fixed cascades out to 250 tiles.
     pub fitted_cascades: bool,
     /// How many pixels the 3D scene is drawn with, compared with the screen.
     pub render_scale: RenderScale,

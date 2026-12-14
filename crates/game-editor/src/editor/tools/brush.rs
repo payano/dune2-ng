@@ -1,4 +1,4 @@
-//! The brush (M4-07): the tiles it covers, the tiles a drag sweeps, and the edit painting
+//! The brush: the tiles it covers, the tiles a drag sweeps, and the edit painting
 //! them makes. Plain data, tested without a window.
 
 use std::collections::BTreeSet;

@@ -7,8 +7,8 @@
 //! [`Doc::end_stroke`] around it.
 //!
 //! Heights are edited as the map file stores them: a level per tile and the ramps
-//! ([`Relief`](game_core::Relief)). After every change the corner heights the edit can reach are derived again
-//! by the shared rule, so the map's corners always match its relief.
+//! ([`Relief`](game_core::Relief)). After every change the corner heights the edit can reach are
+//! derived again by the shared rule, so the map's corners always match its relief.
 //!
 //! Edits never touch a `World` (determinism rule 4): the editor shows a world built from
 //! the document, and a game on the map starts from the map as saved.

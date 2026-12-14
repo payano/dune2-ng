@@ -202,7 +202,6 @@ pub fn ground(world: &World) -> Ground<impl Fn(Vec2) -> f32 + '_> {
     let map = world.map();
     let layer = map.height_layer();
     let step = |h: Option<&u8>| f32::from(h.copied().unwrap_or(0)) * STEP_HEIGHT;
-    #[expect(clippy::cast_precision_loss, reason = "map sizes are small")]
     let size = Vec2::new(map.width() as f32, map.height() as f32);
     Ground {
         size,

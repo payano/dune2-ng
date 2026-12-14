@@ -1,4 +1,4 @@
-//! Computer players (M3-05): an [`Ai`] reads the world as its player may see it and issues
+//! Computer players: an [`Ai`] reads the world as its player may see it and issues
 //! [`Command`]s, through the same path as a human. It never changes the world itself.
 //!
 //! # Determinism
@@ -24,9 +24,9 @@
 //!   complete and it has [`AiConfig::expand_credits`] to spare, it queues the next of
 //!   [`AiConfig::expand_order`], over and over. A power plant comes first when the building
 //!   would leave it short of power.
-//!   A player that lost its builder ([`Rules::is_builder`](crate::Rules::is_builder)) makes a new one first, at the
-//!   building that makes it (the factory), before units there; with the yard back, the build
-//!   order raises its base again.
+//!   A player that lost its builder ([`Rules::is_builder`](crate::Rules::is_builder)) makes a new
+//!   one first, at the building that makes it (the factory), before units there; with the yard
+//!   back, the build order raises its base again.
 //! - **Produce**: each idle unit producer queues a harvester while the player has fewer than
 //!   [`AiConfig::harvesters_per_refinery`] per refinery (counting those in production), then a
 //!   scout if one is due, else the armed unit type it has fewest of: of the types its base
@@ -62,7 +62,8 @@
 //! One module per concern: `build` queues and places buildings, at the sites `site` picks
 //! (`area` checks that a site walls nothing off); `produce` queues units; `army` commands the
 //! units at home, `scout` the scout and `wave` the waves, at the `targets` worth most;
-//! `strength` weighs fights; `config` holds the numbers all of it uses; `tiles` holds the tile helpers they share.
+//! `strength` weighs fights; `config` holds the numbers all of it uses; `tiles` holds the tile
+//! helpers they share.
 
 mod area;
 mod army;

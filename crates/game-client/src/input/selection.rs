@@ -1,4 +1,4 @@
-//! Selection (M1-13).
+//! Selection.
 //!
 //! - Left click selects the unit under the cursor; on empty ground it clears the selection.
 //! - Left drag draws a box and selects the units inside it ([`Picker::box_select`]).
@@ -11,7 +11,8 @@
 //! - Only the local player's units ([`LOCAL_PLAYER`]) can be selected and ordered: clicking
 //!   another player's unit counts as clicking the ground, and boxes skip them. Orders carry
 //!   the player, and the sim ignores them for units it does not own.
-//! - While a building is being placed ([`placement`](crate::input::placement)) the mouse belongs to placement.
+//! - While a building is being placed ([`placement`](crate::input::placement)) the mouse belongs to
+//!   placement.
 //!
 //! Selected units get a ring on the ground. Screenshot mode can select with `--select`, a
 //! fixed box ([`ShotSelect`]), to check the box and the rings in an image.
@@ -43,7 +44,8 @@ const RING_INNER: f32 = 0.84;
 const BOX_BORDER: Color = Color::srgb(0.45, 1.0, 0.45);
 const BOX_FILL: Color = Color::srgba(0.45, 1.0, 0.45, 0.12);
 
-pub struct SelectionPlugin;
+/// Selects units and buildings, and draws the rings under them.
+pub(super) struct SelectionPlugin;
 
 impl Plugin for SelectionPlugin {
     fn build(&self, app: &mut App) {

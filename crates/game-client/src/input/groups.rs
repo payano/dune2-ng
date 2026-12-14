@@ -1,4 +1,4 @@
-//! Control groups (M2-12): the player's saved selections, on the number keys 1 to 0.
+//! Control groups: the player's saved selections, on the number keys 1 to 0.
 //!
 //! - **Ctrl+number** saves the selection as that group (an empty selection clears it).
 //! - **Shift+number** adds the selection to that group.
@@ -34,7 +34,8 @@ const KEYS: [KeyCode; 10] = [
     KeyCode::Digit0,
 ];
 
-pub struct GroupsPlugin;
+/// Control groups: saving the selection under a number key and recalling it.
+pub(super) struct GroupsPlugin;
 
 impl Plugin for GroupsPlugin {
     fn build(&self, app: &mut App) {
@@ -155,7 +156,6 @@ fn centre(world: &game_core::World, group: &BTreeSet<UnitId>) -> Option<Vec2> {
         .iter()
         .filter_map(|&id| world.unit(id).map(|u| sim::to_vec2(u.pos)))
         .collect();
-    #[expect(clippy::cast_precision_loss, reason = "a handful of units")]
     (!points.is_empty()).then(|| points.iter().sum::<Vec2>() / points.len() as f32)
 }
 

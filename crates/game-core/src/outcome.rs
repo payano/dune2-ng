@@ -1,4 +1,4 @@
-//! Win and lose conditions (M3-06).
+//! Win and lose conditions.
 //!
 //! # Who is in the game
 //! A player is in the game once they own a unit or building at setup ([`World::spawn_unit`],
@@ -15,8 +15,8 @@
 //! [`Event::PlayerDefeated`] events follow that order.
 //!
 //! No one is defeated once the outcome is decided, so it cannot change, nor while only one
-//! player ever took part. If every remaining player loses in the same step, they are all defeated and the
-//! game is a draw.
+//! player ever took part. If every remaining player loses in the same step, they are all defeated
+//! and the game is a draw.
 //!
 //! # Outcome
 //! [`World::outcome`]: none while two or more players are still playing, or while only one

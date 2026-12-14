@@ -1,4 +1,4 @@
-//! Heads-up interface (M2-09): everything drawn over the map.
+//! Heads-up interface: everything drawn over the map.
 //!
 //! - Top bar ([`top_bar`]): credits, base level, power (a meter and the numbers), game speed
 //!   and game time.
@@ -33,6 +33,7 @@ use bevy::prelude::*;
 use crate::input::CursorInputSet;
 use crate::picking::PickingSet;
 
+/// The whole interface over the map: every panel, the minimap and the end screen.
 pub struct HudPlugin;
 
 impl Plugin for HudPlugin {

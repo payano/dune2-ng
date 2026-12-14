@@ -2,7 +2,7 @@
 //! stretches that image over the screen (the window, or the offscreen target of a screenshot or
 //! a `--bench --size` run), with the HUD and egui on top at the screen's full resolution.
 //!
-//! Drawing the scene costs per pixel: the main pass is most of the frame (M1-27, 3440×1440 on
+//! Drawing the scene costs per pixel: the main pass is most of the frame (3440×1440 on
 //! an Iris Xe). With [`RenderScale::Auto`] a screen with more than [`PIXEL_BUDGET`] pixels gets
 //! a scene of about that many, scaled up with linear filtering; smaller screens get it at full
 //! resolution.
@@ -67,11 +67,6 @@ impl RenderScale {
             RenderScale::Auto => 1.0,
             RenderScale::Percent(p) => (f64::from(p) / 100.0).min(1.0),
         };
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "a positive size no larger than the screen's"
-        )]
         let side = |s: u32| ((f64::from(s) * factor).round() as u32).max(1);
         UVec2::new(side(screen.x), side(screen.y))
     }

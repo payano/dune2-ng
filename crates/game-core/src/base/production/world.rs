@@ -151,7 +151,8 @@ impl World {
     }
 
     /// Makes `kind` a finished building at the head of `producer`'s queue, ready for a
-    /// [`Command::PlaceBuilding`](crate::Command::PlaceBuilding), whatever the producer's type: for tests of placement.
+    /// [`Command::PlaceBuilding`](crate::Command::PlaceBuilding), whatever the producer's type: for
+    /// tests of placement.
     #[cfg(test)]
     pub(crate) fn stock(&mut self, producer: BuildingId, kind: crate::rules::BuildingKind) {
         let recipe = self

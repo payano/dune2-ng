@@ -23,8 +23,9 @@
 //!   buildings it needs ([`level`](crate::base::level)).
 //! - **Finished level upgrade**: its owner's base reaches that level.
 //! - **Finished building**: it is *ready* and waits at the head of the queue, holding the
-//!   queue up, until its owner places it ([`Command::PlaceBuilding`](crate::Command::PlaceBuilding)),
-//!   which takes the ready building from the owner's producer with the lowest id holding one.
+//!   queue up, until its owner places it
+//!   ([`Command::PlaceBuilding`](crate::Command::PlaceBuilding)), which takes the ready building
+//!   from the owner's producer with the lowest id holding one.
 //! - **Cancel** ([`Command::Cancel`](crate::Command::Cancel)): removes the last queued copy of
 //!   an item; if that is the one in production (or ready), everything paid for it comes back.
 //! - **Rally point** ([`Command::SetRally`](crate::Command::SetRally)): per producer, on a

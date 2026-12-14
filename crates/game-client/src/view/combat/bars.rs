@@ -56,7 +56,6 @@ pub fn bar_colour(fraction: f32) -> Color {
 }
 
 /// How full a bar is for `health` of `max`, from 0 to 1.
-#[expect(clippy::cast_precision_loss, reason = "hit points are far below 2^24")]
 fn fraction(health: u32, max: u32) -> f32 {
     if max == 0 {
         0.0
@@ -115,7 +114,6 @@ fn draw_health_bars(
             continue;
         }
         let centre = footprint_centre(building.origin, building.size);
-        #[expect(clippy::cast_precision_loss, reason = "a few tiles")]
         let width = building.size.0 as f32;
         bar(
             over_ground(world, centre, BUILDING_BAR.0),

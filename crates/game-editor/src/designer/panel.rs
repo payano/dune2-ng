@@ -1,6 +1,7 @@
 //! The designer's panels (egui): the bar with Save, Revert and the check, the list of the
 //! table's entries with New, Duplicate and Delete, the selected entry's form with the rules
-//! for every type below it (on the Buildings tab after the base levels), and for a unit the test fight and its model on the right.
+//! for every type below it (on the Buildings tab after the base levels), and for a unit the test
+//! fight and its model on the right.
 
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};

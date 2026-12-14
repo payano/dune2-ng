@@ -12,6 +12,21 @@ pub mod speed;
 use bevy::prelude::*;
 use game_core::{BuildingId, BuildingKind};
 
+/// All of the player's input on the map, and the [`CursorMode`] it shares with the interface.
+pub struct InputPlugin;
+
+impl Plugin for InputPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<CursorMode>().add_plugins((
+            speed::SpeedPlugin,
+            selection::SelectionPlugin,
+            placement::PlacementPlugin,
+            orders::OrdersPlugin,
+            groups::GroupsPlugin,
+        ));
+    }
+}
+
 /// What a left click on the map does. One mode at a time: starting one replaces whatever
 /// mode was on, and each mode returns the cursor to [`CursorMode::Select`] when it ends.
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]

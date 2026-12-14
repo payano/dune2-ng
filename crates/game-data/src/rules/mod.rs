@@ -22,11 +22,11 @@ use tables::{Names, building_types, distance, storm_type, unit_types, weapon_typ
 /// Converts parsed files into the simulation's rule tables and validates them.
 ///
 /// Speeds (of units, projectiles and the storm) go from tiles per second to tiles per tick
-/// (÷ [`TICKS_PER_SECOND`](game_core::TICKS_PER_SECOND)), rounded toward zero to a raw fixed-point unit
-/// ([`Decimal::to_fx_per`]). Production, reload, wreck, ruin and threat times, and the storm's
+/// (÷ [`TICKS_PER_SECOND`](game_core::TICKS_PER_SECOND)), rounded toward zero to a raw fixed-point
+/// unit ([`Decimal::to_fx_per`]). Production, reload, wreck, ruin and threat times, and the storm's
 /// interval, duration and calm, and the base level upgrades' times, go from seconds to ticks,
-/// rounded down; `at`, `armour`, `weapon` and `needs` names, and the armour names in
-/// `versus`, are looked up in their tables.
+/// rounded down; `at`, `armour`, `weapon` and `needs` names, and the armour names in `versus`, are
+/// looked up in their tables.
 ///
 /// # Errors
 /// A value out of range, an unknown name, or tables [`Rules::validate`] rejects.

@@ -34,6 +34,7 @@ impl Sim {
         }
     }
 
+    /// The simulated world, to read; only its own tick changes it.
     pub fn world(&self) -> &World {
         &self.world
     }
@@ -122,8 +123,8 @@ pub struct PendingCommands(pub Vec<Command>);
 /// Steps the [`Sim`] in `FixedUpdate` at [`TICKS_PER_SECOND`].
 ///
 /// Bevy's fixed timestep is the accumulator: it collects virtual time (scaled by the game
-/// speed, see [`speed`](crate::input::speed)) and runs one tick per 1/20 s of it. What is left over,
-/// [`Time::<Fixed>::overstep_fraction`], is how far rendering is between the last two ticks
+/// speed, see [`speed`](crate::input::speed)) and runs one tick per 1/20 s of it. What is left
+/// over, [`Time::<Fixed>::overstep_fraction`], is how far rendering is between the last two ticks
 /// (see [`units`](crate::view::units)).
 pub struct SimPlugin;
 
@@ -167,21 +168,15 @@ pub fn to_vec2(p: FxVec) -> Vec2 {
 
 /// The map point (tile units) at the centre of tile (`x`, `y`), for rendering.
 pub fn tile_centre(x: i32, y: i32) -> Vec2 {
-    #[expect(clippy::cast_precision_loss, reason = "tile coordinates on a map")]
     Vec2::new(x as f32 + 0.5, y as f32 + 0.5)
 }
 
 /// Rounds to the nearest fixed-point value; saturates far outside any map.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "saturating float-to-int cast is the intent"
-)]
 fn to_fx(v: f32) -> Fx {
     Fx::from_raw((v * ONE).round() as i32)
 }
 
 /// A fixed-point length or coordinate (tile units) as a float, for rendering.
-#[expect(clippy::cast_precision_loss, reason = "for rendering only")]
 pub fn from_fx(v: Fx) -> f32 {
     v.raw() as f32 / ONE
 }
@@ -209,7 +204,6 @@ pub fn clock(tick: u64) -> String {
 }
 
 /// Ticks as seconds of game time.
-#[expect(clippy::cast_precision_loss, reason = "game ticks stay far below 2^24")]
 pub fn ticks_to_seconds(ticks: i64) -> f32 {
     ticks as f32 / TICKS_PER_SECOND as f32
 }

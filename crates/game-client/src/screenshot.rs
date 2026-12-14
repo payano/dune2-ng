@@ -18,6 +18,7 @@ use image::{ImageFormat, RgbaImage};
 
 /// Size of every screenshot in pixels.
 pub const WIDTH: u32 = 1600;
+/// Height of a screenshot, in pixels.
 pub const HEIGHT: u32 = 900;
 
 /// Give up if no frame was saved after this long (shader compilation on a software renderer
@@ -172,6 +173,7 @@ fn finish(mut job: ResMut<Job>, mut exit: MessageWriter<AppExit>) {
     }
 }
 
+/// Why a screenshot could not be taken.
 #[derive(Debug)]
 pub enum ScreenshotError {
     /// The captured image is in a format that cannot be converted to RGBA.

@@ -1,21 +1,21 @@
-//! Draws combat (M3-01): shells in flight, a flash where each lands, and health bars.
+//! Draws combat: shells in flight, a flash where each lands, and health bars.
 //!
 //! - **Shells**: one small glowing ball per sim projectile, placed between ticks like units
-//!   at the height the sim gives it (M3-10: straight shots, arcs), with a short streak behind
+//!   at the height the sim gives it (straight shots, arcs), with a short streak behind
 //!   it along its flight.
-//! - **Impacts**: where the sim says a shell came down ([`ShellLanded`](game_core::Event::ShellLanded): on its target,
-//!   where the target was, or on terrain in its way), a puff of fire bursts: it swells
-//!   quickly, turns from white hot to dark orange and fades out over `FLASH_SECONDS` of game
-//!   time.
+//! - **Impacts**: where the sim says a shell came down
+//!   ([`ShellLanded`](game_core::Event::ShellLanded): on its target, where the target was, or on
+//!   terrain in its way), a puff of fire bursts: it swells quickly, turns from white hot to dark
+//!   orange and fades out over `FLASH_SECONDS` of game time.
 //! - **Health bars**: over every damaged unit and building and every selected unit: a dark
 //!   back and a fill (green, amber below half, red below a quarter), lying along the
 //!   screen's horizontal so they read from any view angle. Drawn as gizmos over everything.
-//! - **Slowed turrets** (M3-20): while the local player is short of power, a blinking amber
+//! - **Slowed turrets**: while the local player is short of power, a blinking amber
 //!   lightning bolt over each of their armed buildings, which then reload at the production
 //!   speed ([`slowed_guns`]). Only the owner sees it.
 //!
 //! All of it only where the local player sees it (see `fog/mod.rs`). Explosions on
-//! destruction and wrecks are in [`wrecks`](crate::view::wrecks) (M3-03); sounds come later.
+//! destruction and wrecks are in [`wrecks`](crate::view::wrecks); sounds come later.
 //! Shells and flashes are in `shells.rs`, bars and bolts in `bars.rs`.
 
 mod bars;
