@@ -132,7 +132,7 @@ fn the_upgrade_unlocks_what_needs_its_level() {
         90,
         "paid tick by tick like anything else"
     );
-    assert!(queued(&world).is_empty());
+    assert_eq!(queued(&world), [], "the upgrade leaves the queue");
     assert_eq!(world.lock(P0, LEVEL_2), Some(Lock::Reached));
     assert_eq!(world.lock(P0, UNIT), None);
     assert_eq!(world.lock(P0, POST), Some(Lock::NeedsBase(BaseLevel(3))));
@@ -158,7 +158,7 @@ fn losing_the_last_yard_locks_them_again_and_leaves_what_stands() {
     destroy(&mut world, P0, YARD_KIND);
     assert_eq!(world.base_level(P0), BaseLevel::FIRST);
     assert_eq!(world.lock(P0, UNIT), Some(Lock::NeedsBase(BaseLevel(2))));
-    assert!(queued_at(&world, PLANT).is_empty(), "locked items leave");
+    assert_eq!(queued_at(&world, PLANT), [], "locked items leave");
     assert_eq!(world.credits(P0), credits + spent, "and are paid back");
     assert!(world.unit(unit).is_some(), "units stay");
     let kinds: Vec<_> = world.buildings().iter().map(|b| b.kind).collect();
