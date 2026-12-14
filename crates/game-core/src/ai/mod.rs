@@ -80,7 +80,7 @@ mod wave;
 
 use alloc::vec::Vec;
 
-use crate::base::building::Building;
+use crate::base::building::{Building, Footprint};
 use crate::command::Command;
 #[cfg(doc)]
 use crate::map::vision::Vision;
@@ -89,7 +89,7 @@ use crate::world::{Unit, UnitId, World};
 
 pub use config::{AiConfig, BuildStep, TargetWorth};
 pub use site::{GUARD_OFFSET, GUARD_RADIUS, SITE_RADIUS};
-use tiles::{centre, field_region, ground_region};
+use tiles::{field_region, ground_region};
 use wave::Wave;
 
 /// A computer player's memory between decisions.
@@ -181,7 +181,7 @@ impl Ai {
             .buildings()
             .iter()
             .find(|b| b.owner == me)
-            .map(|b| centre(b.origin, b.size))
+            .map(|b| Footprint::new(b.origin, b.size).middle_tile())
             .or_else(|| {
                 world
                     .units()

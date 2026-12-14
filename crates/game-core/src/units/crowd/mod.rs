@@ -92,11 +92,6 @@ fn raw(v: FxVec) -> (i64, i64) {
     (i64::from(v.x.raw()), i64::from(v.y.raw()))
 }
 
-fn dist_sq(a: FxVec, b: FxVec) -> i64 {
-    let (dx, dy) = raw(a - b);
-    dx * dx + dy * dy
-}
-
 fn to_fx(raw: i64) -> Fx {
     Fx::from_raw_wide(raw)
 }
@@ -173,14 +168,14 @@ pub(crate) fn arrive_on_contact(units: &mut [Unit], grid: &CrowdGrid) {
             let Some((dest, radius_sq)) = last_leg(unit) else {
                 return false;
             };
-            let own = dist_sq(unit.pos, dest);
+            let own = unit.pos.distance_sq(dest);
             own <= radius_sq
                 && grid.near(unit.pos, NEAR).any(|j| {
                     let other = &units[j];
                     j != i
                         && other.target.is_none()
-                        && dist_sq(other.pos, unit.pos) < spacing_sq
-                        && dist_sq(other.pos, dest) < own
+                        && other.pos.distance_sq(unit.pos) < spacing_sq
+                        && other.pos.distance_sq(dest) < own
                 })
         })
         .collect();
@@ -294,7 +289,7 @@ fn apply_push(map: &Map, unit: &mut Unit, push: FxVec) {
 /// in sight: a unit pushed past a corner need not go back to it.
 pub(crate) fn skip_passed_waypoint(map: &Map, unit: &mut Unit) {
     if let [next, after, ..] = unit.path[..]
-        && dist_sq(unit.pos, next) <= i64::from(SKIP_RANGE.raw()).pow(2)
+        && unit.pos.distance_sq(next) <= i64::from(SKIP_RANGE.raw()).pow(2)
         && blocked_stop(map, unit.pos, after).is_none()
     {
         unit.path.remove(0);
@@ -325,7 +320,7 @@ pub(crate) fn stop_stalled(units: &mut [Unit], before: &[Option<Fx>]) {
             continue;
         }
         unit.stall = unit.stall.saturating_add(1);
-        let near = last_leg(unit).is_some_and(|(dest, r_sq)| dist_sq(unit.pos, dest) <= r_sq);
+        let near = last_leg(unit).is_some_and(|(dest, r_sq)| unit.pos.distance_sq(dest) <= r_sq);
         if (near && unit.stall >= STALL_TICKS) || unit.stall >= GIVE_UP_TICKS {
             stop(unit);
         }

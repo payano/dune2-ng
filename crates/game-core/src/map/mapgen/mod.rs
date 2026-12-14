@@ -105,15 +105,11 @@ impl Default for MapGenParams {
 }
 
 /// Ore on a tile at the rim of an ore field, in ore units.
-///
-/// Placeholder balance value: moves to the data files with M2-04.
-const ORE_RIM_AMOUNT: u16 = 300;
+pub const ORE_RIM_AMOUNT: u16 = 300;
 
 /// Ore on a tile deep inside an ore field, in ore units. Amounts ramp linearly from
-/// [`ORE_RIM_AMOUNT`] at a field's edge to this value [`ORE_RAMP`] noise units further in.
-///
-/// Placeholder balance value: moves to the data files with M2-04.
-const ORE_CORE_AMOUNT: u16 = 900;
+/// [`ORE_RIM_AMOUNT`] at a field's edge to this value `ORE_RAMP` noise units further in.
+pub const ORE_CORE_AMOUNT: u16 = 900;
 
 /// How far above the ore cut-off, in noise units out of `0..=NOISE_MAX`, a tile's ore-field value
 /// must lie for it to carry [`ORE_CORE_AMOUNT`].

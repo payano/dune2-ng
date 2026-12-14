@@ -21,11 +21,11 @@ use bevy::prelude::*;
 use game_core::{Event, TICKS_PER_SECOND, UnitId, World, Wreck, WreckId, Wrecked};
 
 use crate::fog::{self, Fog};
-use crate::models::Roster;
-use crate::models::{ModelLibrary, spawn_ruin, spawn_wreck};
-use crate::sim::{self, Sim, SimEvents};
-use crate::terrain::{self};
+use crate::models::{ModelLibrary, Roster, spawn_ruin, spawn_wreck};
+use crate::sim::{self, Sim, SimEvents, ticks_to_seconds};
+use crate::terrain::over_ground;
 use crate::view::buildings::{footprint_centre, footprint_placement};
+use crate::view::jitter;
 use crate::view::units::{UnitView, UnitsSet, placement};
 
 /// How long a fireball burns, seconds of game time.
@@ -126,19 +126,6 @@ fn load_assets(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
     });
 }
 
-/// A repeatable pseudo-random number in `[0, 1)` from `seed` and `i` (looks only).
-pub(crate) fn jitter(seed: u32, i: u32) -> f32 {
-    let mut x = seed.wrapping_mul(0x9E37_79B9) ^ i.wrapping_mul(0x85EB_CA6B);
-    x ^= x >> 15;
-    x = x.wrapping_mul(0x2C1B_3C6D);
-    x ^= x >> 12;
-    x = x.wrapping_mul(0x297A_2D39);
-    x ^= x >> 15;
-    #[expect(clippy::cast_precision_loss, reason = "24 bits fit a float exactly")]
-    let v = (x >> 8) as f32 / (1u32 << 24) as f32;
-    v
-}
-
 /// The scale and colour of a fireball `age` seconds old: swells fast and slows while it
 /// cools from yellow through orange to dark red and fades. `None` before it starts or
 /// once it is gone.
@@ -186,17 +173,6 @@ fn smoke_look(age: f32) -> Option<(f32, f32, Color)> {
 fn sink(left: f32) -> f32 {
     let t = (1.0 - left / SINK_SECONDS).clamp(0.0, 1.0);
     t * t
-}
-
-/// Ticks as seconds of game time.
-#[expect(clippy::cast_precision_loss, reason = "game ticks stay far below 2^24")]
-pub(crate) fn ticks_to_seconds(ticks: i64) -> f32 {
-    ticks as f32 / TICKS_PER_SECOND as f32
-}
-
-/// A map point at `lift` world units over the sim's ground.
-pub(crate) fn over_ground(world: &World, p: Vec2, lift: f32) -> Vec3 {
-    Vec3::new(p.x, terrain::ground_height(world, p) + lift, p.y)
 }
 
 fn remember_poses(events: Res<SimEvents>, units: Query<&UnitView>, mut poses: ResMut<WreckPoses>) {
@@ -641,16 +617,6 @@ fn animate_lights(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn jitter_is_repeatable_and_spread() {
-        assert_eq!(jitter(7, 3), jitter(7, 3));
-        let values: Vec<f32> = (0..1000).map(|i| jitter(42, i)).collect();
-        assert!(values.iter().all(|v| (0.0..1.0).contains(v)));
-        let mean = values.iter().sum::<f32>() / 1000.0;
-        assert!((mean - 0.5).abs() < 0.05, "{mean}");
-        assert_ne!(jitter(1, 0), jitter(2, 0));
-    }
 
     #[test]
     fn fire_swells_cools_and_fades() {

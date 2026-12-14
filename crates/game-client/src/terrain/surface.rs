@@ -216,13 +216,12 @@ impl Ground<'_> {
 
     /// Steepness of tile `(x, y)` in steps, like [`Map::slope`].
     fn slope(&self, x: i32, y: i32) -> u8 {
-        let c = [
-            self.corner(x, y),
-            self.corner(x + 1, y),
-            self.corner(x, y + 1),
-            self.corner(x + 1, y + 1),
-        ];
-        c.iter().max().unwrap() - c.iter().min().unwrap()
+        let first = self.corner(x, y);
+        let (low, high) = [(x + 1, y), (x, y + 1), (x + 1, y + 1)]
+            .map(|(cx, cy)| self.corner(cx, cy))
+            .into_iter()
+            .fold((first, first), |(low, high), c| (low.min(c), high.max(c)));
+        high - low
     }
 
     /// The simulation's ground height in steps at vertex `(gx, gz)`.

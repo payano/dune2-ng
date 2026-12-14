@@ -116,15 +116,6 @@ pub enum Event {
     },
 }
 
-/// The centre of the footprint at `origin` of `size`.
-#[must_use]
-pub fn footprint_centre(origin: (i32, i32), size: (i32, i32)) -> FxVec {
-    FxVec::new(
-        Fx::from_int(origin.0) + Fx::from_ratio(size.0, 2),
-        Fx::from_int(origin.1) + Fx::from_ratio(size.1, 2),
-    )
-}
-
 impl World {
     /// Wrecks on the map, sorted by id.
     #[must_use]
@@ -205,7 +196,7 @@ impl World {
             }
             let of = Wrecked::Building { kind, origin, size };
             let ticks = self.rules.ruin_ticks;
-            let wreck = self.leave_wreck(owner, of, footprint_centre(origin, size), ticks);
+            let wreck = self.leave_wreck(owner, of, Footprint::new(origin, size).centre(), ticks);
             self.events.push(Event::BuildingDestroyed {
                 building,
                 owner,
@@ -414,14 +405,5 @@ mod tests {
         assert_eq!(order, [(0, a.0), (0, b.0), (1, post.0)]);
         let ids: Vec<_> = world.wrecks().iter().map(|w| w.id.0).collect();
         assert_eq!(ids, [0, 1, 2]);
-    }
-
-    #[test]
-    fn footprint_centres() {
-        assert_eq!(footprint_centre((5, 2), (1, 1)), at(5, 2));
-        assert_eq!(
-            footprint_centre((0, 0), (3, 2)),
-            FxVec::new(Fx::from_ratio(3, 2), Fx::ONE)
-        );
     }
 }

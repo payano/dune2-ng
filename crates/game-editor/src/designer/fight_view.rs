@@ -13,7 +13,7 @@ use bevy_egui::{EguiContexts, egui};
 use game_client::camera::MapView;
 use game_client::models::Roster;
 use game_client::models::{LibrarySet, ModelRecipes};
-use game_client::sim::{Sim, SimEvents};
+use game_client::sim::{Sim, SimEvents, clock};
 use game_core::{Rules, TICKS_PER_SECOND};
 
 use super::EditorView;
@@ -329,12 +329,6 @@ pub fn window(
         view.again(seed);
     }
     Ok(())
-}
-
-/// Game time `tick` as minutes and seconds.
-fn clock(tick: u64) -> String {
-    let seconds = tick / u64::from(TICKS_PER_SECOND);
-    format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
 const SIDE_NAMES: [&str; 2] = ["blue", "red"];

@@ -80,7 +80,9 @@ impl World {
             }
         }
         match order {
-            Order::Move(_) | Order::AttackMove(_) => self.order_group(start, order),
+            Order::Move(target) | Order::AttackMove(target) => {
+                self.order_group(start, order, target);
+            }
             _ => {
                 for id in start {
                     if let Some(i) = self.unit_index(id) {
@@ -95,16 +97,13 @@ impl World {
     /// group; ignored if `target` is on an impassable or off-map tile (see [`World::step`]).
     /// Their queued orders stay.
     pub(crate) fn order_move(&mut self, ids: Vec<UnitId>, target: FxVec) {
-        self.order_group(ids, Order::Move(target));
+        self.order_group(ids, Order::Move(target), target);
     }
 
-    /// Starts `order`, a [`Order::Move`] or [`Order::AttackMove`], for `ids` (units it applies
-    /// to, in any order, duplicates allowed; ids of units gone are skipped) as one group, which
-    /// shares an arrival radius; ignored if its point is on an impassable or off-map tile.
-    fn order_group(&mut self, ids: Vec<UnitId>, order: Order) {
-        let (Order::Move(target) | Order::AttackMove(target)) = order else {
-            unreachable!("order_group takes moves and attack-moves");
-        };
+    /// Starts `order`, which heads for `target`, for `ids` (units it applies to, in any order,
+    /// duplicates allowed; ids of units gone are skipped) as one group, which shares an arrival
+    /// radius; ignored if `target` is on an impassable or off-map tile.
+    fn order_group(&mut self, ids: Vec<UnitId>, order: Order, target: FxVec) {
         let (tx, ty) = target.tile();
         if !self.map.is_passable(tx, ty) {
             return;

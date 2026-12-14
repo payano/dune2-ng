@@ -5,8 +5,8 @@ use alloc::vec::Vec;
 
 use super::Ai;
 use super::area::Area;
-use super::tiles::{centre, dist2, isqrt};
-use crate::base::building::Building;
+use crate::base::building::{Building, Footprint};
+use crate::map::tile_distance_sq;
 use crate::rules::BuildingKind;
 use crate::world::World;
 
@@ -27,7 +27,7 @@ pub const GUARD_OFFSET: i32 = 3;
 
 /// The middle tile of `b`'s footprint.
 fn middle(b: &Building) -> (i32, i32) {
-    centre(b.origin, b.size)
+    Footprint::new(b.origin, b.size).middle_tile()
 }
 
 impl Ai {
@@ -112,7 +112,10 @@ impl Ai {
         let builder = |b: &&Building| rules.is_builder(b.kind);
         let guards = |b: &Building| {
             let r2 = GUARD_RADIUS * GUARD_RADIUS;
-            armed.iter().filter(|&&t| dist2(t, middle(b)) <= r2).count()
+            armed
+                .iter()
+                .filter(|&&t| tile_distance_sq(t, middle(b)) <= r2)
+                .count()
         };
         let guarded = (self.own_buildings(world).filter(refinery))
             .chain(self.own_buildings(world).filter(builder))
@@ -122,7 +125,7 @@ impl Ai {
         let point = guarded.map(|(x, y)| {
             let map = world.map();
             let (dx, dy) = (map.width() / 2 - x, map.height() / 2 - y);
-            let len = isqrt(dx * dx + dy * dy).max(1);
+            let len = (dx * dx + dy * dy).isqrt().max(1);
             (x + dx * GUARD_OFFSET / len, y + dy * GUARD_OFFSET / len)
         });
         point
@@ -166,7 +169,8 @@ mod tests {
             .map(|b| b.origin)
             .collect();
         assert_eq!(turrets.len(), 3, "{:?}", world.buildings());
-        let near = |t: (i32, i32), c: (i32, i32)| dist2(t, c) <= GUARD_RADIUS * GUARD_RADIUS;
+        let near =
+            |t: (i32, i32), c: (i32, i32)| tile_distance_sq(t, c) <= GUARD_RADIUS * GUARD_RADIUS;
         let (yard, refinery) = ((5, 5), (15, 5));
         // First the refinery, then the yard, then the refinery again (a tie, refinery first);
         // each on the side toward the map centre (20, 20).

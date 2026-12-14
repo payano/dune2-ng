@@ -72,17 +72,9 @@ fn away_from(avoid: &[Threat], from: (i32, i32)) -> impl Fn((i32, i32), (i32, i3
     move |(fx, fy), (x, y)| {
         let (here, there) = (FxVec::tile_center(fx, fy), FxVec::tile_center(x, y));
         avoid.iter().zip(&around).all(|(t, &around)| {
-            !near(t, there)
-                || (around && distance_sq(t.centre, there) >= distance_sq(t.centre, here))
+            !near(t, there) || (around && t.centre.distance_sq(there) >= t.centre.distance_sq(here))
         })
     }
-}
-
-/// The squared distance between `a` and `b`, in raw units squared. Exact on any map.
-pub(crate) fn distance_sq(a: FxVec, b: FxVec) -> i64 {
-    let dx = i64::from(b.x.raw()) - i64::from(a.x.raw());
-    let dy = i64::from(b.y.raw()) - i64::from(a.y.raw());
-    dx * dx + dy * dy
 }
 
 /// The refinery of `owner` a harvester at `from` should unload at, and the way to the tile to
@@ -332,7 +324,7 @@ mod tests {
         };
         let route = ore_route(&map, (13, 10), &[], &[threat]).unwrap();
         assert_eq!(route.last(), Some(&(2, 10)));
-        let d = |(x, y): (i32, i32)| distance_sq(threat.centre, FxVec::tile_center(x, y));
+        let d = |(x, y): (i32, i32)| threat.centre.distance_sq(FxVec::tile_center(x, y));
         let mut left = false;
         for pair in route.windows(2) {
             let inside = near(&threat, FxVec::tile_center(pair[1].0, pair[1].1));

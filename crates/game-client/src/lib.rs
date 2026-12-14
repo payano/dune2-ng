@@ -22,6 +22,7 @@ pub mod hud;
 pub mod input;
 pub mod models;
 pub mod picking;
+pub mod program;
 pub mod screenshot;
 pub mod sim;
 pub mod terrain;

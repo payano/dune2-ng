@@ -37,7 +37,7 @@ pub mod units;
 pub mod world;
 
 pub use ai::{Ai, AiConfig, BuildStep, TargetWorth};
-pub use base::building::{Building, BuildingId, PlaceError};
+pub use base::building::{Building, BuildingId, Footprint, PlaceError, Refusal};
 pub use base::economy::{Harvest, Job, Threat};
 pub use base::level::Lock;
 pub use base::power::Power;
@@ -48,7 +48,7 @@ pub use fx::{Fx, FxVec};
 pub use map::mapgen::MapGenParams;
 pub use map::relief::{Ramp, Relief};
 pub use map::vision::{Remembered, Sight, Vision};
-pub use map::{Map, Terrain, Tile};
+pub use map::{Map, Terrain, Tile, tile_distance_sq};
 pub use outcome::{Outcome, Standing};
 pub use rng::Rng;
 pub use rules::{

@@ -21,7 +21,7 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::ui::RelativeCursorPosition;
 use game_core::{Map, Sight, Target, Terrain, Vision, World};
 
-use super::pings::{self, PING_COLOR, Pings};
+use super::pings::{self, PING_COLOUR, Pings};
 use super::style::{MARGIN, PANEL_BG};
 use super::{HudBlock, HudInputSet, HudPanelsSet};
 use crate::camera::{Lens, MapView};
@@ -403,7 +403,7 @@ fn redraw(
     let now = time.elapsed_secs();
     for ping in &pings.0 {
         if let Some((size, alpha)) = pings::ring(ping.age(now)) {
-            let mut colour = rgba(PING_COLOR);
+            let mut colour = rgba(PING_COLOUR);
             colour[3] = to_byte(alpha);
             let radius = (pings::GROUND_RADIUS * 3.0 * size * minimap.scale).max(4.0 * size);
             canvas.circle(ping.at * minimap.scale, radius, colour);

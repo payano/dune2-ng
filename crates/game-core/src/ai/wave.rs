@@ -6,12 +6,13 @@ use alloc::vec::Vec;
 use super::Ai;
 use super::army::{ids, order};
 use super::strength::strength;
-use super::tiles::{dist2, in_field};
+use super::tiles::in_field;
 use crate::Target;
 use crate::base::building::BuildingId;
 use crate::command::{Command, Order};
 use crate::fx::FxVec;
 use crate::map::Terrain;
+use crate::map::tile_distance_sq;
 use crate::units::path::Distances;
 use crate::world::{TICKS_PER_SECOND, Unit, UnitId, World};
 
@@ -125,8 +126,8 @@ impl Ai {
         let Some((aim, tile)) = self.wave_goal(world, wave, lead) else {
             return;
         };
-        let moved =
-            (wave.goal.as_ref()).is_none_or(|g| dist2(g.tile, tile) > REGOAL_TILES * REGOAL_TILES);
+        let moved = (wave.goal.as_ref())
+            .is_none_or(|g| tile_distance_sq(g.tile, tile) > REGOAL_TILES * REGOAL_TILES);
         if moved {
             wave.goal = Some(Goal {
                 aim,
@@ -186,7 +187,7 @@ impl Ai {
             .units()
             .iter()
             .filter(|u| u.owner != me && world.sees(me, Target::Unit(u.id)))
-            .min_by_key(|u| (dist2(u.pos.tile(), lead), u.id))
+            .min_by_key(|u| (tile_distance_sq(u.pos.tile(), lead), u.id))
             .map(|u| (Aim::Unit(u.id), u.pos.tile()));
         unit.or_else(|| Some((Aim::Explore, self.unexplored(world, lead)?)))
     }
@@ -220,7 +221,7 @@ impl Ai {
                 (0..map.width() / step).map(move |i| (i * step + step / 2, j * step + step / 2))
             })
             .filter(|&(x, y)| !vision.is_explored(x, y) && in_field(world, region, x, y))
-            .min_by_key(|&t| (!rock(t), dist2(t, from), t.1, t.0))
+            .min_by_key(|&t| (!rock(t), tile_distance_sq(t, from), t.1, t.0))
     }
 }
 

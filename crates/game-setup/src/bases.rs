@@ -3,12 +3,12 @@
 //! `add_standard_bases`); as a game adds it to a map of [`StartBases::Standard`], and as the
 //! map editor places it as ordinary pieces ([`standard_bases`]).
 
-use game_core::{BuildingKind, PlaceError, PlayerId, Rules, World};
+use game_core::{BuildingKind, PlaceError, PlayerId, Rules, World, tile_distance_sq};
 use game_data::map_file::Placed;
 use game_data::{MapData, StartBases};
 
 use crate::pieces::{PieceProblem, spawn_placed_building};
-use crate::siting::{distance_sq, footprint, home_tile, place_refinery, spawn_group};
+use crate::siting::{footprint, home_tile, place_refinery, spawn_group};
 use crate::{Note, START_BUILDING, START_REFINERY, StartError};
 
 /// What `build_start_bases` built.
@@ -145,11 +145,11 @@ pub(crate) fn build_start_bases(
             continue;
         }
         let nearest = |tile: (i32, i32)| {
-            let own = distance_sq(tile, start);
+            let own = tile_distance_sq(tile, start);
             starts
                 .iter()
                 .filter(|&&other| other != start)
-                .all(|&other| own < distance_sq(tile, other))
+                .all(|&other| own < tile_distance_sq(tile, other))
         };
         let owner = player_of(i);
         match place_refinery(world, owner, kind, base.yard.0, &|x, y| nearest((x, y))) {

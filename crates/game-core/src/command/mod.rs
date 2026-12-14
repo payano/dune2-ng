@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 
 use crate::base::building::BuildingId;
 use crate::base::production::Item;
-use crate::fx::{Fx, FxVec};
+use crate::fx::FxVec;
 use crate::rules::{BuildingKind, PlayerId, Rules};
 use crate::units::combat::Target;
 use crate::world::{UnitId, World};
@@ -56,14 +56,12 @@ impl Order {
     /// building's centre (`None` if it is gone).
     #[must_use]
     pub fn point(&self, world: &World) -> Option<FxVec> {
-        let centre = |b: &crate::Building| {
-            let half = |o: i32, s: i32| Fx::from_ratio(2 * o + s, 2);
-            FxVec::new(half(b.origin.0, b.size.0), half(b.origin.1, b.size.1))
-        };
         match *self {
             Order::Move(p) | Order::AttackMove(p) | Order::Guard(p) => Some(p),
             Order::Harvest((x, y)) => Some(FxVec::tile_center(x, y)),
-            Order::Unload(b) | Order::Attack(Target::Building(b)) => world.building(b).map(centre),
+            Order::Unload(b) | Order::Attack(Target::Building(b)) => {
+                world.building(b).map(|b| b.footprint().centre())
+            }
             Order::Attack(Target::Unit(u)) => world.unit(u).map(|u| u.pos),
         }
     }

@@ -6,13 +6,8 @@
 
 use std::process::ExitCode;
 
-use bevy::app::AppExit;
+use game_client::program::{EXIT_DATA, EXIT_USAGE, exit_code, game_data, load_map};
 use game_client::{app, args, models};
-
-/// Exit code for invalid command-line arguments (BSD `EX_USAGE`).
-const EXIT_USAGE: u8 = 64;
-/// Exit code for data files that cannot be loaded (BSD `EX_DATAERR`).
-const EXIT_DATA: u8 = 65;
 
 /// Arguments are parsed and the data files loaded before Bevy starts: they decide which
 /// plugins and window it gets, and what the world is made of.
@@ -60,29 +55,6 @@ fn main() -> ExitCode {
         }
     };
     exit_code(app.run())
-}
-
-/// A data file's contents, or prints why it cannot be loaded and gives the exit code.
-fn game_data<T, E: std::fmt::Display>(loaded: Result<T, E>) -> Result<T, ExitCode> {
-    loaded.map_err(|err| {
-        eprintln!("error: cannot load the game data: {err}");
-        ExitCode::from(EXIT_DATA)
-    })
-}
-
-fn exit_code(exit: AppExit) -> ExitCode {
-    match exit {
-        AppExit::Success => ExitCode::SUCCESS,
-        AppExit::Error(code) => ExitCode::from(code.get()),
-    }
-}
-
-/// Loads the map file at `path`, or prints why not and gives the exit code.
-fn load_map(path: &std::path::Path) -> Result<game_data::MapData, ExitCode> {
-    game_data::load_map(path).map_err(|err| {
-        eprintln!("error: cannot load the map: {err}");
-        ExitCode::from(EXIT_DATA)
-    })
 }
 
 /// `--save-map`: writes the map the game would start on to `path`: the map file `map` as it

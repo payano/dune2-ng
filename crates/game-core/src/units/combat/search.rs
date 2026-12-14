@@ -6,7 +6,7 @@
 //! scanned. Cheap checks (distance) come before dear ones (sight, a clear line) throughout;
 //! none changes anything, so their order does not change the result.
 
-use super::{Line, Target, distance_sq, in_range, nearest_point, square};
+use super::{Line, Target, in_range, nearest_point, square};
 use crate::fx::{Fx, FxVec};
 use crate::rules::PlayerId;
 use crate::units::unit_grid::UnitGrid;
@@ -86,7 +86,7 @@ impl World {
             if unit.owner == player {
                 continue;
             }
-            let d = distance_sq(centre, unit.pos);
+            let d = centre.distance_sq(unit.pos);
             // The grid is not in id order, so ties are settled by the id.
             let rank = (d, unit.id);
             if nearest_unit.is_none_or(|best| rank < best)
@@ -102,7 +102,7 @@ impl World {
         let mut nearest_building = None;
         for building in self.buildings.iter().filter(|b| b.owner != player) {
             let point = nearest_point(building, centre);
-            let d = distance_sq(centre, point);
+            let d = centre.distance_sq(point);
             if d > farthest_sq {
                 continue;
             }
@@ -192,7 +192,7 @@ mod tests {
                 in_range(centre, p, world.reach_to(reach, centre, t))
                     && world.line_allows(line, centre, t, p)
             })
-            .min_by_key(|&(class, t, p)| (class, distance_sq(centre, p), t))
+            .min_by_key(|&(class, t, p)| (class, centre.distance_sq(p), t))
             .map(|(_, t, _)| t)
     }
 

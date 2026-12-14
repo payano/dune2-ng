@@ -14,9 +14,10 @@ use std::f32::consts::TAU;
 use bevy::prelude::*;
 use game_core::{Storm, TICKS_PER_SECOND};
 
-use crate::sim::{self, Sim};
+use crate::sim::{self, Sim, ticks_to_seconds};
+use crate::terrain::over_ground;
+use crate::view::jitter;
 use crate::view::units::interpolate;
-use crate::view::wrecks::{jitter, over_ground, ticks_to_seconds};
 
 /// Dust puffs in the cloud.
 const PUFFS: u32 = 72;

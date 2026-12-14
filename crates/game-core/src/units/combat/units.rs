@@ -1,7 +1,7 @@
 //! Armed units: picking, chasing and firing at targets by their order (see "Picking targets"
 //! in the module docs of [`combat`](super)).
 
-use super::{Line, Target, armament, distance_sq, in_range};
+use super::{Line, Target, armament, in_range};
 use crate::base::building::Footprint;
 use crate::command::Order;
 use crate::fx::{Fx, FxVec};
@@ -66,7 +66,7 @@ impl World {
                 ring.tiles()
                     .filter(|&(tx, ty)| !b.covers(tx, ty) && self.map.is_passable(tx, ty))
                     .map(|(tx, ty)| FxVec::tile_center(tx, ty))
-                    .min_by_key(|&p| distance_sq(from, p))
+                    .min_by_key(|&p| from.distance_sq(p))
             }
         }
     }
@@ -99,7 +99,7 @@ impl World {
         for y in (cy - r)..=(cy + r) {
             for x in (cx - r)..=(cx + r) {
                 let spot = FxVec::tile_center(x, y);
-                let d = distance_sq(from, spot);
+                let d = from.distance_sq(spot);
                 if best.is_none_or(|(b, _)| d < b)
                     && self.pathfinder.region(x, y) == Some(region)
                     && self.fires_from(spot, target, reach)

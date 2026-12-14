@@ -60,7 +60,7 @@ impl World {
             t.owner == unit.owner
                 && t.seen + 1 >= self.tick()
                 && t.covers(unit.pos)
-                && economy::distance_sq(t.centre, ahead) < economy::distance_sq(t.centre, here)
+                && t.centre.distance_sq(ahead) < t.centre.distance_sq(here)
         })
     }
 

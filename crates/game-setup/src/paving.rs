@@ -2,11 +2,11 @@
 //! map for every cramped base ([`pave_cramped_bases`]), in the editor for the start just
 //! placed ([`room_to_build`]).
 
-use game_core::{Map, PlayerId, Rules, Sketch, Terrain, World};
+use game_core::{Map, PlayerId, Rules, Sketch, Terrain, World, tile_distance_sq};
 use game_data::MapData;
 
 use crate::bases::{BaseProblem, build_start_bases};
-use crate::siting::{distance_sq, full_room, room, room_on};
+use crate::siting::{full_room, room, room_on};
 use crate::{Note, START_BUILDING, START_REFINERY};
 use game_data::StartBases;
 
@@ -145,7 +145,7 @@ fn pave(map: &mut Map, centre: (i32, i32), radius: i32) -> bool {
                 (-PAVE_ORE_GAP..=PAVE_ORE_GAP)
                     .any(|dx| map.get(x + dx, y + dy).is_some_and(|t| t.ore > 0))
             });
-            if distance_sq((x, y), centre) <= radius * radius
+            if tile_distance_sq((x, y), centre) <= radius * radius
                 && sandy
                 && map.slope(x, y) == Some(0)
                 && !near_ore
@@ -186,7 +186,7 @@ mod tests {
         assert!(rock.len() > 9, "{} tiles", rock.len());
         assert!(
             rock.iter()
-                .all(|&t| distance_sq(t, (20, 20)) <= PAVE_RADIUS.pow(2))
+                .all(|&t| tile_distance_sq(t, (20, 20)) <= PAVE_RADIUS.pow(2))
         );
         assert!(!rock.contains(&(20, 20)), "the pad is rock already");
         // With that rock laid the base has its room, as the checks measure it.

@@ -5,7 +5,7 @@
 //! ([`Map::set_blocked`](crate::map::Map::set_blocked)), so units neither enter nor path
 //! through them.
 //!
-//! # Placement rules (`check_placement`)
+//! # Placement rules ([`World::can_place`](crate::World::can_place))
 //! In this order, the first failure being the reported [`PlaceError`]:
 //! 1. The kind exists.
 //! 2. The footprint lies on the map.
@@ -37,9 +37,8 @@ use crate::base::production::Production;
 use crate::rules::{BuildingKind, PlayerId};
 use crate::units::combat::Target;
 
-pub(crate) use footprint::Footprint;
-pub use placement::PlaceError;
-pub(crate) use placement::check_placement;
+pub use footprint::Footprint;
+pub use placement::{PlaceError, Refusal};
 
 /// Identifies a building for the lifetime of a world. Ids are assigned in increasing order
 /// and never reused.
@@ -72,10 +71,16 @@ pub struct Building {
 }
 
 impl Building {
+    /// The tiles it stands on.
+    #[must_use]
+    pub const fn footprint(&self) -> Footprint {
+        Footprint::new(self.origin, self.size)
+    }
+
     /// Whether tile `(x, y)` is part of the footprint.
     #[must_use]
-    pub fn covers(&self, x: i32, y: i32) -> bool {
-        Footprint::new(self.origin, self.size).contains(x, y)
+    pub const fn covers(&self, x: i32, y: i32) -> bool {
+        self.footprint().contains(x, y)
     }
 }
 

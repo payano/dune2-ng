@@ -75,7 +75,7 @@ pub fn build(
     let difficulty = game.difficulty.unwrap_or_default();
     let staging: Option<Staging> = mode.staging().cloned();
     let playing = matches!(mode, Mode::Play { .. });
-    let view = base(&mut app, mode);
+    let view = add_window_and_tools(&mut app, mode);
     if playing {
         app.add_systems(
             Update,
@@ -119,7 +119,7 @@ pub fn build(
 
 /// The window or offscreen target for `mode` and the tools every mode has (debug keys,
 /// overlay, egui); gives the mode's [`View`].
-pub fn base(app: &mut App, mode: Mode) -> View {
+pub fn add_window_and_tools(app: &mut App, mode: Mode) -> View {
     let view = match mode {
         Mode::Play { fullscreen, view } => {
             app.add_plugins(DefaultPlugins.set(display::window_plugin(fullscreen)))

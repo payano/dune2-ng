@@ -73,8 +73,9 @@ pub use error::MapError;
 pub use format::{Downhill, MapFile, OreRun, PlacedEntry, RampEntry, parse_map};
 pub use write::file_text;
 
-/// The format version this game reads and writes. Raised whenever the format changes in a way
-/// older games could misread; a file of any other version is refused.
+/// The format version this game writes. Raised whenever the format changes in a way older games
+/// could misread. Files of older versions, down to [`OLDEST_MAP_FORMAT_VERSION`], are upgraded
+/// on loading; newer ones are refused.
 pub const MAP_FORMAT_VERSION: u32 = 4;
 
 /// The oldest format version this game still reads (upgrading it on loading).

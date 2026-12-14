@@ -78,9 +78,11 @@
 //! does: units before buildings, walls last, ties to the lower id. Enemies are everything of another
 //! player; outside an attack order, only those its owner sees qualify (see
 //! [`vision`](crate::map::vision)). An attack order needs a target the player sees when it is
-//! given, but is then followed out of sight. A unit chasing an aim out of range drives to it (a unit's position, or the
-//! passable tile next to a building nearest to the chaser) and asks for a new path when its
-//! quarry has moved more than a tile from where it was heading; in range, it stops.
+//! given, but is then followed out of sight. A unit chasing an aim it cannot fire at drives to
+//! the nearest tile it could fire from, or, if there is none, to the aim itself (a unit's
+//! position, or the passable tile next to a building nearest to the chaser). It looks for
+//! another spot once it could not fire from where it is heading any more; when it can fire, it
+//! stops.
 //!
 //! # Armed buildings
 //! A building whose type has a weapon ([`BuildingType::weapon`](crate::BuildingType::weapon))
@@ -177,14 +179,7 @@ pub enum Course {
 /// Whether `to` is within `range` of `from` (inclusive).
 #[must_use]
 pub fn in_range(from: FxVec, to: FxVec, range: Fx) -> bool {
-    distance_sq(from, to) <= square(range)
-}
-
-/// The squared distance in raw units squared. Exact: positions are within a map.
-fn distance_sq(a: FxVec, b: FxVec) -> i64 {
-    let dx = i64::from(b.x.raw()) - i64::from(a.x.raw());
-    let dy = i64::from(b.y.raw()) - i64::from(a.y.raw());
-    dx * dx + dy * dy
+    from.distance_sq(to) <= square(range)
 }
 
 fn square(v: Fx) -> i64 {

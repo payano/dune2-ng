@@ -70,7 +70,7 @@ use crate::units::combat::in_range;
 use crate::world::TICKS_PER_SECOND;
 
 pub use search::{THREAT_CLEARANCE, nearest_ore, ore_route};
-pub(crate) use search::{claimed_tiles, distance_sq, nearest_dock, touches};
+pub(crate) use search::{claimed_tiles, nearest_dock, touches};
 
 /// How many tiles a harvester's search for ore may reach (the nearest first, by path cost):
 /// a whole 256×256 map, so a harvester finds ore wherever its region has some, however far

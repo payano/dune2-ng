@@ -46,6 +46,11 @@ pub use surface::STEP_HEIGHT;
 pub fn ground_height(world: &game_core::World, p: Vec2) -> f32 {
     crate::sim::ground_steps(world, p) * STEP_HEIGHT
 }
+
+/// The map point `p` at `lift` world units over the simulation's ground ([`ground_height`]).
+pub fn over_ground(world: &game_core::World, p: Vec2, lift: f32) -> Vec3 {
+    Vec3::new(p.x, ground_height(world, p) + lift, p.y)
+}
 use surface::{MARGIN, SUB, Surface};
 
 /// Tiles per chunk side.
@@ -516,6 +521,21 @@ impl Changes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use game_core::{Rules, World};
+
+    #[test]
+    fn over_ground_lifts_from_the_sims_ground() {
+        let mut map = Map::new(4, 4);
+        for cy in 0..=4 {
+            for cx in 0..=4 {
+                map.set_corner_height(cx, cy, Map::STEPS_PER_LEVEL);
+            }
+        }
+        let world = World::new(Rules::default(), map, 0);
+        let at = over_ground(&world, Vec2::new(1.5, 2.5), 0.5);
+        let ground = f32::from(Map::STEPS_PER_LEVEL) * STEP_HEIGHT;
+        assert_eq!(at, Vec3::new(1.5, ground + 0.5, 2.5));
+    }
 
     #[test]
     fn chunks_cover_map_and_margin_once() {

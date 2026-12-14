@@ -92,8 +92,8 @@ pub struct Unit {
     pub(crate) stall: u8,
     /// The hold and job of a harvester (see [`economy`](crate::base::economy)); `None` for other unit types.
     pub harvest: Option<Harvest>,
-    /// The player's order being carried out ([`Order::Move`] or [`Order::Unload`]), or `None`
-    /// when the unit acts on its own: idle, or a harvester in its loop.
+    /// The player's order being carried out, or `None` when the unit acts on its own: idle, or
+    /// a harvester in its loop (which [`Order::Harvest`] sends it back to).
     pub order: Option<Order>,
     /// Orders to carry out after `order`, next first ([`Command::Order`] with `queue`).
     /// Empty whenever `order` is `None`.
@@ -371,7 +371,11 @@ impl World {
     /// 12. Units and buildings with no health left are removed; a building's tiles become
     ///     passable and the pathfinder is refreshed. A player left without a construction
     ///     yard drops to base level 1 ([`level`](crate::base::level)).
-    /// 13. Increments [`World::tick`].
+    /// 13. **Defeats**: players who have lost everything that keeps them in the game are out
+    ///     ([`outcome`](crate::outcome)).
+    /// 14. **Sight**: what each player sees and remembers is brought up to date
+    ///     ([`vision`](crate::map::vision)).
+    /// 15. Increments [`World::tick`].
     ///
     /// # Blocked moves
     /// A unit never enters an impassable tile ([`Map::is_passable`]: mountains and cliffs) or

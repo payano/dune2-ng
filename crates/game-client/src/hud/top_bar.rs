@@ -6,14 +6,12 @@
 //! speed too, M3-20).
 
 use bevy::prelude::*;
-use game_core::{BaseLevel, PlayerId, Power, TICKS_PER_SECOND, World};
+use game_core::{BaseLevel, PlayerId, Power, World};
 
 use super::HudBlock;
 use super::style::{BAD, DIM, GOOD, PANEL_BG, TEXT, TOP_BAR_HEIGHT, TRACK, WARN, set_text, text};
 use crate::input::speed::GameSpeed;
-use crate::sim::LOCAL_PLAYER;
-use crate::sim::Sim;
-use crate::view::combat::armed_buildings;
+use crate::sim::{LOCAL_PLAYER, Sim, armed_buildings, clock};
 
 /// Use above this share of the supply turns the meter amber.
 pub const TIGHT: f32 = 0.8;
@@ -77,17 +75,6 @@ pub fn base_level_text(world: &World, player: PlayerId) -> String {
         return String::new();
     }
     format!("Base level {} of {}", world.base_level(player).0, top.0)
-}
-
-/// Game time at `tick` as `m:ss`, or `h:mm:ss` past the hour.
-pub fn clock(tick: u64) -> String {
-    let seconds = tick / u64::from(TICKS_PER_SECOND);
-    let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
-    if h > 0 {
-        format!("{h}:{m:02}:{s:02}")
-    } else {
-        format!("{m}:{s:02}")
-    }
 }
 
 fn spawn(mut commands: Commands) {
@@ -235,14 +222,6 @@ mod tests {
             power_warning(power(20, 50), 25, true),
             "LOW POWER: production and turrets 40%"
         );
-    }
-
-    #[test]
-    fn the_clock_counts_game_seconds() {
-        assert_eq!(clock(0), "0:00");
-        assert_eq!(clock(19), "0:00");
-        assert_eq!(clock(20 * 75), "1:15");
-        assert_eq!(clock(20 * 3725), "1:02:05");
     }
 
     /// A rock map with the local player's yard, refinery and factory, credits to spare.

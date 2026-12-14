@@ -1,33 +1,14 @@
-//! Tiles and footprints: the ring of tiles around a footprint, where footprints fit, distances.
+//! Tiles and footprints: the ring of tiles around a footprint and where footprints fit.
 
-use game_core::{BuildingKind, Map, PlayerId, World};
+use game_core::{BuildingKind, Footprint, Map, PlayerId, World, tile_distance_sq};
 
-/// Where a building stands: its north-west tile and its size, in tiles.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Footprint {
-    pub(super) origin: (i32, i32),
-    pub(super) size: (i32, i32),
-}
-
-impl Footprint {
-    /// Whether tile `(x, y)` lies on the footprint.
-    pub(super) fn contains(self, x: i32, y: i32) -> bool {
-        let ((fx, fy), (w, h)) = (self.origin, self.size);
-        (fx..fx + w).contains(&x) && (fy..fy + h).contains(&y)
-    }
-}
-
-/// The on-map tiles touching a `(w, h)` footprint at `(x, y)` at an edge or corner, row by row.
+/// The on-map tiles touching a footprint of `size` at `origin` at an edge or corner, row by row.
 pub(super) fn ring(
     map: &Map,
-    (x, y): (i32, i32),
-    (w, h): (i32, i32),
+    origin: (i32, i32),
+    size: (i32, i32),
 ) -> impl Iterator<Item = (i32, i32)> {
-    ((y - 1)..=(y + h))
-        .flat_map(move |ry| ((x - 1)..=(x + w)).map(move |rx| (rx, ry)))
-        .filter(move |&(rx, ry)| {
-            map.in_bounds(rx, ry) && (!(x..x + w).contains(&rx) || !(y..y + h).contains(&ry))
-        })
+    (Footprint::new(origin, size).ring()).filter(|&(x, y)| map.in_bounds(x, y))
 }
 
 /// Row-major index of in-bounds tile `(x, y)`.
@@ -51,7 +32,7 @@ pub(super) fn sites_by_distance(
     let mut sites: Vec<(i32, i32)> = (0..=map.height() - h)
         .flat_map(|y| (0..=map.width() - w).map(move |x| (x, y)))
         .collect();
-    sites.sort_by_key(|&(x, y)| (distance_sq((x + w / 2, y + h / 2), point), y, x));
+    sites.sort_by_key(|&(x, y)| (tile_distance_sq((x + w / 2, y + h / 2), point), y, x));
     sites.into_iter()
 }
 
@@ -84,25 +65,19 @@ pub(super) fn sites_near_base(
         .into_iter()
         .flatten()
         .collect();
-    sites.sort_by_key(|&(x, y)| (distance_sq((x + w / 2, y + h / 2), point), y, x));
+    sites.sort_by_key(|&(x, y)| (tile_distance_sq((x + w / 2, y + h / 2), point), y, x));
     sites.into_iter()
 }
 
-/// The row-major indices of the tiles of a `(w, h)` footprint at `(x, y)` that are on the map.
+/// The row-major indices of the tiles of a footprint of `size` at `origin` that are on the map.
 pub(super) fn footprint_tiles(
     map: &Map,
-    (x, y): (i32, i32),
-    (w, h): (i32, i32),
+    origin: (i32, i32),
+    size: (i32, i32),
 ) -> impl Iterator<Item = usize> {
-    (y..y + h)
-        .flat_map(move |fy| (x..x + w).map(move |fx| (fx, fy)))
+    (Footprint::new(origin, size).tiles())
         .filter(|&(fx, fy)| map.in_bounds(fx, fy))
         .map(|(fx, fy)| tile_index(map, fx, fy))
-}
-
-/// The squared distance between two tiles, in tiles².
-pub(crate) fn distance_sq(a: (i32, i32), b: (i32, i32)) -> i32 {
-    (a.0 - b.0).pow(2) + (a.1 - b.1).pow(2)
 }
 
 #[cfg(test)]
@@ -131,8 +106,8 @@ mod tests {
         assert_eq!(sites.len(), 7 * 5);
         assert_eq!(sites[0], (3, 2), "centred on the point");
         assert!(sites.windows(2).all(|w| {
-            distance_sq((w[0].0 + 1, w[0].1 + 1), (4, 3))
-                <= distance_sq((w[1].0 + 1, w[1].1 + 1), (4, 3))
+            tile_distance_sq((w[0].0 + 1, w[0].1 + 1), (4, 3))
+                <= tile_distance_sq((w[1].0 + 1, w[1].1 + 1), (4, 3))
         }));
         let yard = world.rules().building_kind("construction_yard").unwrap();
         assert_eq!(footprint(&world, yard), Some((3, 3)));

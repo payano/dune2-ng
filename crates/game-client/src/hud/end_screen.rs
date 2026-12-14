@@ -10,12 +10,10 @@ use bevy::prelude::*;
 use game_core::{Outcome, PlayerId, Standing, World};
 
 use super::style::{self, BAD, BUTTON_BG, BUTTON_HOVER, DIM, GOOD, PANEL_BG, TEXT};
-use super::top_bar::clock;
 use super::{HudBlock, HudInputSet, HudPanelsSet};
 use crate::app::ai::AiPlayers;
 use crate::app::scenario;
-use crate::sim::LOCAL_PLAYER;
-use crate::sim::{PendingCommands, Sim};
+use crate::sim::{LOCAL_PLAYER, PendingCommands, Sim, clock};
 
 /// Dims the map behind the panel.
 const BACKDROP: Color = Color::srgba(0.0, 0.0, 0.0, 0.45);

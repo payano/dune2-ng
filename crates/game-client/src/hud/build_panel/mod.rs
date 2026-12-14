@@ -51,8 +51,8 @@ const BUTTON_LOCKED: Color = Color::srgba(0.11, 0.11, 0.12, 0.95);
 /// A locked item's name and cost.
 const LOCKED_TEXT: Color = Color::srgb(0.45, 0.45, 0.44);
 const BAR: Color = Color::srgb(0.4, 0.85, 1.0);
-/// Width of an item button, logical pixels.
-/// Wide enough for the longest word of a name and a four-digit cost ("Construction 2500").
+/// Width of an item button, logical pixels: wide enough for the longest word of a name and a
+/// four-digit cost ("Construction 2500").
 const BUTTON_WIDTH: f32 = 148.0;
 /// Height of an item button whose name fits on one line, logical pixels.
 const BUTTON_MIN_HEIGHT: f32 = 42.0;

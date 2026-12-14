@@ -126,7 +126,7 @@ impl std::error::Error for ReloadError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             ReloadError::Data(error) => Some(error),
-            ReloadError::Refused(_) => None,
+            ReloadError::Refused(error) => Some(error),
         }
     }
 }
@@ -315,6 +315,8 @@ mod tests {
         edit_unit(&dir, "tank", |tank| tank.name = "heavy_tank".into());
         let why = load(&dir, &world).expect_err("a renamed type");
         assert!(matches!(why, ReloadError::Refused(_)), "{why}");
+        let cause = std::error::Error::source(&why).expect("the refusal is the cause");
+        assert!(cause.is::<RulesChangeError>(), "{cause}");
         let why = why.to_string();
         assert!(
             why.starts_with("not applied: the unit types changed"),

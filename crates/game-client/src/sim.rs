@@ -5,7 +5,7 @@
 //! changes it is [`World::step`], fed from [`PendingCommands`].
 
 use bevy::prelude::*;
-use game_core::{Command, Event, Fx, FxVec, PlayerId, TICKS_PER_SECOND, World};
+use game_core::{Building, Command, Event, Fx, FxVec, PlayerId, TICKS_PER_SECOND, World};
 
 /// The player at this computer: the only one whose units can be selected and ordered.
 pub const LOCAL_PLAYER: PlayerId = PlayerId(0);
@@ -189,6 +189,31 @@ pub fn from_fx(v: Fx) -> f32 {
 /// `Fx::ONE` as a float.
 const ONE: f32 = (1u32 << Fx::FRAC_BITS) as f32;
 
+/// `player`'s armed buildings, in id order.
+pub fn armed_buildings(world: &World, player: PlayerId) -> impl Iterator<Item = &Building> {
+    let rules = world.rules();
+    world.buildings().iter().filter(move |b| {
+        b.owner == player && rules.building(b.kind).is_some_and(|t| t.weapon.is_some())
+    })
+}
+
+/// Game time at `tick` as `m:ss`, or `h:mm:ss` past the hour.
+pub fn clock(tick: u64) -> String {
+    let seconds = tick / u64::from(TICKS_PER_SECOND);
+    let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
+/// Ticks as seconds of game time.
+#[expect(clippy::cast_precision_loss, reason = "game ticks stay far below 2^24")]
+pub fn ticks_to_seconds(ticks: i64) -> f32 {
+    ticks as f32 / TICKS_PER_SECOND as f32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -205,6 +230,14 @@ mod tests {
         assert_eq!(ground_steps(&world, Vec2::new(2.5, 2.0)), 2.0);
         // Off the map: the nearest map point.
         assert_eq!(ground_steps(&world, Vec2::new(-100.0, 1e9)), 0.0);
+    }
+
+    #[test]
+    fn the_clock_counts_game_seconds() {
+        assert_eq!(clock(0), "0:00");
+        assert_eq!(clock(19), "0:00");
+        assert_eq!(clock(20 * 75), "1:15");
+        assert_eq!(clock(20 * 3725), "1:02:05");
     }
 
     #[test]

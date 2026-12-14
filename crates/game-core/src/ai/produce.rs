@@ -5,11 +5,12 @@
 use alloc::vec::Vec;
 
 use super::Ai;
-use super::tiles::{centre, dist2, in_field, ring};
-use crate::base::building::Building;
+use super::tiles::in_field;
+use crate::base::building::{Building, Footprint};
 use crate::base::production::Item;
 use crate::command::Command;
 use crate::fx::FxVec;
+use crate::map::tile_distance_sq;
 use crate::rules::{BuildingKind, PlayerId, Rules, UnitKind};
 use crate::world::World;
 
@@ -134,10 +135,11 @@ fn door(
     field: Option<u32>,
     gather: Option<(i32, i32)>,
 ) -> Option<(i32, i32)> {
-    let to = gather.unwrap_or_else(|| centre(producer.origin, producer.size));
-    ring(producer.origin, producer.size)
+    let to = gather.unwrap_or_else(|| Footprint::new(producer.origin, producer.size).middle_tile());
+    Footprint::new(producer.origin, producer.size)
+        .ring()
         .filter(|&(x, y)| in_field(world, field, x, y))
-        .min_by_key(|&t| (dist2(t, to), t.1, t.0))
+        .min_by_key(|&t| (tile_distance_sq(t, to), t.1, t.0))
 }
 
 #[cfg(test)]

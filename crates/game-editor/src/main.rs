@@ -1,5 +1,5 @@
-//! The editor program: the map editor (and, from X-17, the unit designer), on top of the
-//! game client's library. The game itself is the `game-client` program; "Play this map"
+//! The editor program: the map editor and the unit designer, on top of the game client's
+//! library. The game itself is the `game-client` program; "Play this map"
 //! starts it beside this one.
 
 // Bevy system parameters are written without their lifetimes, as in the client.
@@ -11,13 +11,13 @@ mod editor;
 
 use std::process::ExitCode;
 
-use bevy::app::AppExit;
 use bevy::prelude::*;
-use game_client::app::{base, scene};
+use game_client::app::{add_window_and_tools, scene};
 use game_client::args::Mode;
 use game_client::input::selection::Selection;
 use game_client::models::ModelRecipes;
 use game_client::picking::ShotPick;
+use game_client::program::{EXIT_DATA, EXIT_USAGE, exit_code, game_data, load_map};
 use game_client::sim::Sim;
 use game_client::view::buildings::BuildingsPlugin;
 use game_client::view::combat::CombatViewPlugin;
@@ -26,11 +26,6 @@ use game_client::view::wrecks::WrecksPlugin;
 
 use designer::{DesignerPlugin, EditorView, FightAtStart};
 use editor::{Editor, EditorPlugin, EditorStart};
-
-/// Exit code for invalid command-line arguments (BSD `EX_USAGE`).
-const EXIT_USAGE: u8 = 64;
-/// Exit code for data files that cannot be loaded (BSD `EX_DATAERR`).
-const EXIT_DATA: u8 = 65;
 
 /// The arguments are this program's own ([`args::usage`]): a map file, `--seed`, the window
 /// and screenshot options, and the view to start in.
@@ -94,29 +89,6 @@ fn run_editor(run: args::Run, rules: game_core::Rules, recipes: ModelRecipes) ->
     exit_code(app.run())
 }
 
-/// A data file's contents, or prints why it cannot be loaded and gives the exit code.
-fn game_data<T, E: std::fmt::Display>(loaded: Result<T, E>) -> Result<T, ExitCode> {
-    loaded.map_err(|err| {
-        eprintln!("error: cannot load the game data: {err}");
-        ExitCode::from(EXIT_DATA)
-    })
-}
-
-fn exit_code(exit: AppExit) -> ExitCode {
-    match exit {
-        AppExit::Success => ExitCode::SUCCESS,
-        AppExit::Error(code) => ExitCode::from(code.get()),
-    }
-}
-
-/// Loads the map file at `path`, or prints why not and gives the exit code.
-fn load_map(path: &std::path::Path) -> Result<game_data::MapData, ExitCode> {
-    game_data::load_map(path).map_err(|err| {
-        eprintln!("error: cannot load the map: {err}");
-        ExitCode::from(EXIT_DATA)
-    })
-}
-
 /// The map editor's app for `mode` (play: a window; screenshot: offscreen), on `start`.
 fn build_editor(
     mode: Mode,
@@ -129,7 +101,7 @@ fn build_editor(
         // Where the brush outline shows in a screenshot.
         app.insert_resource(ShotPick(Vec2::new(x, y)));
     }
-    let view = base(&mut app, mode);
+    let view = add_window_and_tools(&mut app, mode);
     let editor = Editor::new(start, rules);
     let sim = Sim::new(editor.world(), editor.seed());
     // The start yards and placed buildings and units, drawn as in a game.

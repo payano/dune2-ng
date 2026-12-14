@@ -402,7 +402,7 @@ fn hash_target(hash: &mut Fnv1a, target: Target) {
     }
 }
 
-/// Feeds `projectile` into `hash` (see [`World::checksum`]).
+/// Feeds wreck `w` into `hash` (see [`World::checksum`]).
 fn hash_wreck(hash: &mut Fnv1a, w: &Wreck) {
     hash.u32(w.id.0);
     hash.u8(w.owner.0);
@@ -424,6 +424,7 @@ fn hash_wreck(hash: &mut Fnv1a, w: &Wreck) {
     hash.u64(w.expires);
 }
 
+/// Feeds projectile `p` into `hash` (see [`World::checksum`]).
 fn hash_projectile(hash: &mut Fnv1a, p: &Projectile) {
     hash.u32(p.id.0);
     hash.u8(p.owner.0);

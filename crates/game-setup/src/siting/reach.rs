@@ -5,9 +5,9 @@
 use std::cmp::Reverse;
 
 use game_core::units::path::Pathfinder;
-use game_core::{Map, PlayerId, World};
+use game_core::{Footprint, Map, PlayerId, World};
 
-use super::tiles::{Footprint, ring, tile_index};
+use super::tiles::{ring, tile_index};
 
 /// Whether every player's last building, `owner`'s included, touches the walkable region that
 /// holds the most ore (on a tie, the lowest-numbered one), so a new base neither walls itself

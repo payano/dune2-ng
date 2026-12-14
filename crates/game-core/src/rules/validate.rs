@@ -326,7 +326,6 @@ impl Rules {
     }
 }
 
-/// Whether the names of one table are all non-empty and different from each other.
 /// Whether `flight`'s numbers are within their bounds (see [`Flight`]).
 fn flight_fits(flight: Flight) -> bool {
     match flight {
@@ -340,6 +339,7 @@ fn flight_fits(flight: Flight) -> bool {
     }
 }
 
+/// Checks that the names of one table are all non-empty and different from each other.
 fn check_names<'a>(names: impl Iterator<Item = &'a str>) -> Result<(), RulesError> {
     let mut seen: Vec<&str> = Vec::new();
     for name in names {

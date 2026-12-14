@@ -21,7 +21,7 @@ pub(crate) use base::place_refinery;
 pub(crate) use group::spawn_group;
 pub(crate) use ore::{field_drives, home_tile, without_own_ore};
 pub(crate) use room::{full_room, room, room_on};
-pub(crate) use tiles::{distance_sq, footprint};
+pub(crate) use tiles::footprint;
 
 /// How far west (player 0) and east (player 1) of the map centre the bases are sought, in
 /// tiles.
