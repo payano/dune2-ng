@@ -219,6 +219,17 @@ mod tests {
     }
 
     #[test]
+    fn the_last_entries_of_a_one_line_list_go() {
+        let text = shipped(crate::AI_FILE);
+        let mut ai: AiFile = load(&text);
+        ai.medium
+            .build_order
+            .truncate(ai.medium.build_order.len() - 2);
+        let out = patch(&text, &ai).expect("patches");
+        assert_eq!(load::<AiFile>(&out), ai);
+    }
+
+    #[test]
     fn a_weapon_takes_an_arc_and_gives_it_up() {
         let text = shipped(crate::WEAPONS_FILE);
         let mut weapons: WeaponsFile = load(&text);

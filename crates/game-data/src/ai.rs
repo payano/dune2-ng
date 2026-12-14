@@ -60,7 +60,7 @@ pub fn to_ai_config(def: &AiDef, rules: &Rules) -> Result<AiConfig, DataError> {
     };
     let steps = |field: &str, names: &[String]| {
         (names.iter())
-            .map(|name| match base_level(name) {
+            .map(|name| match level_step(name) {
                 Some(level) if (BaseLevel(2)..=rules.top_base_level()).contains(&level) => {
                     Ok(BuildStep::BaseLevel(level))
                 }
@@ -128,9 +128,10 @@ pub fn to_ai_config(def: &AiDef, rules: &Rules) -> Result<AiConfig, DataError> {
 /// The name a build order gives the upgrade of a base to a level: `base_level_<level>`.
 const BASE_LEVEL_PREFIX: &str = "base_level_";
 
-/// The base level a build order step names (`base_level_2`), if it names one rather than a
-/// building.
-fn base_level(name: &str) -> Option<BaseLevel> {
+/// The base level a build or expand order step of `ai.ron` names (`base_level_2`), if it
+/// names one rather than a building.
+#[must_use]
+pub fn level_step(name: &str) -> Option<BaseLevel> {
     name.strip_prefix(BASE_LEVEL_PREFIX)?
         .parse()
         .ok()

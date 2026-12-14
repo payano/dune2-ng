@@ -69,11 +69,7 @@ fn level_buttons(ui: &mut egui::Ui, doc: &mut DataDoc, status: &mut Status) {
             .clicked()
         {
             let lowered = doc.remove_top_base_level();
-            *status = (!lowered.is_empty()).then(|| {
-                let names = lowered.join(", ");
-                let message = format!("level {top} removed: {names} now need level {}", top - 1);
-                (message, true)
-            });
+            *status = lowered.message(top).map(|message| (message, true));
         }
     });
 }

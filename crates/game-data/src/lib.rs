@@ -37,7 +37,7 @@ pub mod ron_edit;
 mod rules;
 mod ticks;
 
-pub use ai::{AiLevels, load_ai, load_shipped_ai, to_ai, to_ai_config};
+pub use ai::{AiLevels, level_step, load_ai, load_shipped_ai, to_ai, to_ai_config};
 pub use data_dir::find_data_dir;
 pub use decimal::Decimal;
 pub use difficulty::{ByDifficulty, Difficulty};

@@ -2,7 +2,7 @@
 //! top or the top one removed, so the levels stay numbered 1, 2, 3, ... and nothing made is
 //! left needing a level that is gone.
 
-use game_data::{BaseLevelsDef, Decimal, LevelUpgradeDef};
+use game_data::{BaseLevelsDef, Decimal, Difficulty, LevelUpgradeDef};
 
 use super::DataDoc;
 
@@ -43,10 +43,11 @@ impl DataDoc {
     }
 
     /// Removes the upgrade to the top level; without upgrades left, the base levels go. Units
-    /// and buildings that needed the removed level need the new top one. Returns their names.
-    pub fn remove_top_base_level(&mut self) -> Vec<String> {
+    /// and buildings that needed the removed level need the new top one, and the computer
+    /// players' build and expand orders drop their steps to it. Returns what changed.
+    pub fn remove_top_base_level(&mut self) -> Lowered {
         let Some(levels) = &mut self.buildings.base_levels else {
-            return Vec::new();
+            return Lowered::default();
         };
         levels.upgrades.pop();
         if levels.upgrades.is_empty() {
@@ -55,16 +56,50 @@ impl DataDoc {
         let top = self.top_base_level();
         let units = (self.units.units.iter_mut()).map(|u| (&u.name, u.build.as_mut()));
         let buildings = (self.buildings.buildings.iter_mut()).map(|b| (&b.name, b.build.as_mut()));
-        let mut lowered = Vec::new();
+        let mut lowered = Lowered::default();
         for (name, build) in units.chain(buildings) {
             if let Some(build) = build
                 && build.needs_base > top
             {
                 build.needs_base = top;
-                lowered.push(name.clone());
+                lowered.types.push(name.clone());
+            }
+        }
+        let reachable = |step: &String| game_data::level_step(step).is_none_or(|l| l.0 <= top);
+        for (difficulty, ai) in Difficulty::ALL.into_iter().zip(self.ai.iter_mut()) {
+            let steps = ai.build_order.len() + ai.expand_order.len();
+            ai.build_order.retain(reachable);
+            ai.expand_order.retain(reachable);
+            if ai.build_order.len() + ai.expand_order.len() < steps {
+                lowered.ais.push(difficulty);
             }
         }
         lowered
+    }
+}
+
+/// What removing the top base level changed ([`DataDoc::remove_top_base_level`]).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Lowered {
+    /// Units and buildings that needed the removed level and now need the new top one.
+    pub types: Vec<String>,
+    /// The computer players whose build or expand order lost its steps to the removed level.
+    pub ais: Vec<Difficulty>,
+}
+
+impl Lowered {
+    /// The status line saying what removing level `top` changed, if anything did.
+    pub fn message(&self, top: u8) -> Option<String> {
+        let mut parts = Vec::new();
+        if !self.types.is_empty() {
+            let names = self.types.join(", ");
+            parts.push(format!("{names} now need level {}", top - 1));
+        }
+        if !self.ais.is_empty() {
+            let names: Vec<_> = self.ais.iter().map(|d| d.name()).collect();
+            parts.push(format!("the {} AI no longer go up to it", names.join(", ")));
+        }
+        (!parts.is_empty()).then(|| format!("level {top} removed: {}", parts.join("; ")))
     }
 }
 
@@ -107,11 +142,24 @@ mod tests {
         );
         doc.check().expect("valid");
 
-        assert!(
-            doc.remove_top_base_level().is_empty(),
+        assert_eq!(
+            doc.remove_top_base_level(),
+            Lowered::default(),
             "nothing needed level 4"
         );
-        assert_eq!(doc.remove_top_base_level(), ["artillery"]);
+        let lowered = doc.remove_top_base_level();
+        assert_eq!(lowered.types, ["artillery"]);
+        assert_eq!(
+            lowered.ais,
+            [Difficulty::Medium, Difficulty::Hard],
+            "their level 3 steps go"
+        );
+        assert_eq!(
+            lowered.message(3).as_deref(),
+            Some(
+                "level 3 removed: artillery now need level 2; the medium, hard AI no longer go up to it"
+            )
+        );
         assert_eq!((doc.top_base_level(), needs(&doc)), (2, 2));
         doc.check().expect("still valid");
         doc.remove_top_base_level();
@@ -123,7 +171,7 @@ mod tests {
                 .is_none_or(|b| b.needs_base == BaseLevel::FIRST.0)
         }));
         doc.check().expect("valid without levels");
-        assert!(doc.remove_top_base_level().is_empty(), "none left");
+        assert_eq!(doc.remove_top_base_level(), Lowered::default(), "none left");
 
         // The first new level is made at the first building that is no wall.
         doc.add_base_level();
