@@ -1,6 +1,7 @@
 //! Heads-up interface (M2-09): everything drawn over the map.
 //!
-//! - Top bar ([`top_bar`]): credits, power (a meter and the numbers), game speed and game time.
+//! - Top bar ([`top_bar`]): credits, base level, power (a meter and the numbers), game speed
+//!   and game time.
 //! - Bottom left, the minimap ([`minimap`]): terrain, ore, buildings and units in their
 //!   owners' colours, the camera's view and pings. Left click or drag moves the camera, right
 //!   click orders the selected units there, Ctrl+click pings.
