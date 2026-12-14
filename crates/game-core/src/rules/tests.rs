@@ -21,6 +21,7 @@ pub(crate) fn with_turret() -> Rules {
             made_at: BuildingKind(0),
             cost: 100,
             ticks: 4,
+            needs_base: BaseLevel::FIRST,
         }),
         health: 500,
         armour: ArmourKind(1),
@@ -61,9 +62,32 @@ pub(crate) fn with_mortar() -> Rules {
             made_at: BuildingKind(0),
             cost: 150,
             ticks: 4,
+            needs_base: BaseLevel::FIRST,
         }),
         weapon: Some(MORTAR_WEAPON),
         ..gun_unit
+    });
+    rules
+}
+
+/// [`rules`] with base levels made at the yard: level 2 for 100 credits in 10 ticks, with the
+/// plant standing; level 3 for 200 credits in 20 ticks.
+pub(crate) fn with_levels() -> Rules {
+    let mut rules = rules();
+    rules.base_levels = Some(BaseLevels {
+        at: BuildingKind(0),
+        upgrades: vec![
+            LevelUpgrade {
+                cost: 100,
+                ticks: 10,
+                needs: vec![BuildingKind(1)],
+            },
+            LevelUpgrade {
+                cost: 200,
+                ticks: 20,
+                needs: vec![],
+            },
+        ],
     });
     rules
 }
@@ -85,6 +109,7 @@ pub(crate) fn with_wall() -> Rules {
             made_at: BuildingKind(0),
             cost: 20,
             ticks: 0,
+            needs_base: BaseLevel::FIRST,
         }),
         health: 200,
         armour: ArmourKind(1),
@@ -111,6 +136,7 @@ pub(crate) fn rules() -> Rules {
             made_at: BuildingKind(0),
             cost,
             ticks,
+            needs_base: BaseLevel::FIRST,
         })
     };
     Rules {
@@ -200,6 +226,7 @@ pub(crate) fn rules() -> Rules {
         threat_ticks: 100,
         high_ground: HighGround::default(),
         storm: None,
+        base_levels: None,
     }
 }
 

@@ -215,7 +215,7 @@ fn merge_items(
         }
     }
     for (o, _) in matched.iter().enumerate().filter(|(_, m)| !**m) {
-        edits.push(removal(ot, oi, o));
+        edits.extend(removal(ot, oi, &matched, o));
     }
     for (anchor, texts) in inserts {
         edits.push(insertion(ot, oi, anchor, &texts));

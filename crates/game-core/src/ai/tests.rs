@@ -5,7 +5,7 @@ use super::*;
 use crate::base::production::Item;
 use crate::command::Order;
 use crate::map::{Map, Terrain};
-use crate::rules::{BuildingKind, BuildingType, Recipe, Rules, UnitKind};
+use crate::rules::{BaseLevel, BuildingKind, BuildingType, Recipe, Rules, UnitKind};
 use alloc::string::ToString;
 
 pub(super) const P0: PlayerId = PlayerId(0);
@@ -39,6 +39,7 @@ pub(super) fn rules() -> Rules {
         made_at: FACTORY,
         cost: 1000,
         ticks: 20,
+        needs_base: BaseLevel::FIRST,
     });
     rules
 }
@@ -54,11 +55,39 @@ pub(super) fn rock_map(width: i32, height: i32) -> Map {
 }
 
 pub(super) fn config(build_order: &[BuildingKind]) -> AiConfig {
+    let steps: Vec<BuildStep> = build_order
+        .iter()
+        .copied()
+        .map(BuildStep::Building)
+        .collect();
+    config_of(&steps)
+}
+
+/// A config that thinks every tick and follows the build order `steps`.
+pub(super) fn config_of(steps: &[BuildStep]) -> AiConfig {
     AiConfig {
         think_interval: 1,
-        build_order: build_order.to_vec(),
+        build_order: steps.to_vec(),
         ..AiConfig::default()
     }
+}
+
+/// The armed unit type [`levelled_rules`] adds, made at the factory from base level 2.
+pub(super) const LANCER: UnitKind = UnitKind(2);
+
+/// [`rules`] with base levels made at the yard (level 2 for 100 credits in 10 ticks, with a
+/// refinery standing; level 3 for 200 credits in 20 ticks) and a [`LANCER`] that needs level 2.
+pub(super) fn levelled_rules() -> Rules {
+    let mut rules = rules();
+    rules.base_levels = crate::rules::tests::with_levels().base_levels;
+    let mut lancer = rules.units[usize::from(UNIT.0)].clone();
+    lancer.name = "lancer".to_string();
+    lancer.recipe = lancer.recipe.map(|r| Recipe {
+        needs_base: BaseLevel(2),
+        ..r
+    });
+    rules.units.push(lancer);
+    rules
 }
 
 /// A 40×40 rock world with player 0's yard at (4, 4) (centre (5, 5)) and credits.

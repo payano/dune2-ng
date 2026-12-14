@@ -9,13 +9,19 @@
 //   think_interval:  seconds between decisions at 1x game speed (at least one tick). What sets
 //                    the levels apart most: a factory is only given its next unit at a
 //                    decision, so near the time a unit takes to make (6 to 16 s) it stands idle.
-//   build_order:     buildings to have, in the order they are built, by name; a name listed
-//                    twice is built twice. Lost buildings are rebuilt; a lost yard first of all,
-//                    at the factory. A power plant comes first whenever the next building
-//                    would leave the player short of power.
+//   build_order:     what to have, in the order it is made: buildings by name (a name listed
+//                    twice is built twice) and base levels as "base_level_2", "base_level_3"
+//                    (the upgrades at the yard, each level through the ones below; levels are
+//                    in buildings.ron). A step the player cannot make yet (a building or unit
+//                    level it lacks, an upgrade whose needed buildings do not stand) is passed
+//                    over until it can. Lost buildings are rebuilt; a lost yard first of all,
+//                    at the factory, and then the levels it lost with it. A power plant comes
+//                    first whenever the next building would leave the player short of power.
+//                    Units are made only of the types its level unlocks.
 //                    Armed buildings (gun turrets) go by the refinery or yard with the fewest.
-//   expand_order:    buildings to add once the build order is complete, one after another and
-//                    over again, while it has expand_credits to spare; [] for none.
+//   expand_order:    buildings and base levels to add once the build order is complete, one
+//                    after another and over again (a level only once), while it has
+//                    expand_credits to spare; [] for none.
 //   expand_credits:  credits it must have before it adds one.
 //   harvesters_per_refinery: harvesters it keeps per refinery.
 //   first_wave:      armed units gathered at home before the first attack.
@@ -45,11 +51,11 @@
 //   high_ground_search: they gather on the highest ground this close to that point (tiles);
 //                    0: at the point.
 (
-    // Very slow to react, so its factory often stands idle; a small base with a late factory, and
-    // small waves that fight to the end.
+    // Very slow to react, so its factory often stands idle; a small base with a late factory, base
+    // level 2 only at the end of it, and small waves that fight to the end.
     easy: (
         think_interval: "20",
-        build_order: ["power_plant", "refinery", "gun_turret", "factory"],
+        build_order: ["power_plant", "refinery", "gun_turret", "factory", "base_level_2"],
         expand_order: [],
         expand_credits: 0,
         harvesters_per_refinery: 2,
@@ -78,11 +84,11 @@
         rally_distance: 6,
         high_ground_search: 0,
     ),
-    // Slow to react; the full build order but no expansion; middling waves that neither wait for
-    // their rear nor retreat.
+    // Slow to react; the full build order up to base level 3 but no expansion; middling waves
+    // that neither wait for their rear nor retreat.
     medium: (
         think_interval: "5",
-        build_order: ["power_plant", "factory", "refinery", "gun_turret", "refinery", "power_plant", "gun_turret"],
+        build_order: ["power_plant", "factory", "refinery", "gun_turret", "refinery", "power_plant", "gun_turret", "base_level_2", "base_level_3"],
         expand_order: [],
         expand_credits: 0,
         harvesters_per_refinery: 2,
@@ -111,11 +117,12 @@
         rally_distance: 6,
         high_ground_search: 6,
     ),
-    // As well as the AI can.
+    // As well as the AI can. Base level 2 ends the build order and level 3 waits for credits to
+    // spare: in ai_match, upgrading any earlier lost more games against plain_ai than it won.
     hard: (
         think_interval: "0.5",
-        build_order: ["power_plant", "factory", "refinery", "gun_turret", "refinery", "power_plant", "gun_turret"],
-        expand_order: ["factory", "refinery", "gun_turret"],
+        build_order: ["power_plant", "factory", "refinery", "gun_turret", "refinery", "power_plant", "gun_turret", "base_level_2"],
+        expand_order: ["factory", "refinery", "gun_turret", "base_level_3"],
         expand_credits: 2000,
         harvesters_per_refinery: 2,
         first_wave: 10,

@@ -78,7 +78,7 @@ fn think(sim: Res<Sim>, mut ais: ResMut<AiPlayers>, mut pending: ResMut<PendingC
 #[cfg(test)]
 mod tests {
     use super::*;
-    use game_core::{AiConfig, Command, Outcome, World};
+    use game_core::{AiConfig, BaseLevel, BuildStep, Command, Outcome, World};
 
     fn shipped_levels() -> (game_core::Rules, AiLevels) {
         let rules = game_data::load_shipped_rules().expect("shipped data");
@@ -193,6 +193,8 @@ mod tests {
         ais: Vec<Ai>,
         units_destroyed: usize,
         buildings_destroyed: usize,
+        /// The highest base level each player reached, in player order.
+        top_levels: Vec<BaseLevel>,
         outcome: Option<Outcome>,
     }
 
@@ -209,6 +211,7 @@ mod tests {
             ais: Vec::new(),
             units_destroyed: 0,
             buildings_destroyed: 0,
+            top_levels: vec![BaseLevel::FIRST; usize::from(PLAYERS)],
             outcome: None,
         };
         for _ in 0..SOAK_TICKS {
@@ -219,6 +222,9 @@ mod tests {
             run.commands.push(std::hash::Hasher::finish(&hash));
             world.step(&commands);
             run.trace.push(world.checksum());
+            for (p, top) in (0..PLAYERS).zip(&mut run.top_levels) {
+                *top = (*top).max(world.base_level(PlayerId(p)));
+            }
             for event in world.events() {
                 match event {
                     game_core::Event::UnitDestroyed { .. } => run.units_destroyed += 1,
@@ -230,10 +236,12 @@ mod tests {
         }
         run.outcome = world.outcome();
         println!(
-            "soak seed {seed:#x}: {} units and {} buildings destroyed, waves {:?}, outcome {:?}: {}",
+            "soak seed {seed:#x}: {} units and {} buildings destroyed, waves {:?}, top levels {:?}, \
+             outcome {:?}: {}",
             run.units_destroyed,
             run.buildings_destroyed,
             ais.iter().map(Ai::waves_sent).collect::<Vec<_>>(),
+            run.top_levels,
             run.outcome,
             summary(&world)
         );
@@ -275,18 +283,27 @@ mod tests {
             "buildings fell: {}",
             a.buildings_destroyed
         );
+        assert!(
+            a.top_levels.iter().all(|&level| level >= BaseLevel(2)),
+            "every AI raised its base: {:?}",
+            a.top_levels
+        );
     }
 
-    /// Whether `player` has every building of `order` standing (a kind listed twice, twice).
-    fn has_build_order(world: &World, player: PlayerId, order: &[game_core::BuildingKind]) -> bool {
-        order.iter().all(|&kind| {
-            let wanted = order.iter().filter(|&&k| k == kind).count();
-            let standing = world
-                .buildings()
-                .iter()
-                .filter(|b| b.owner == player && b.kind == kind)
-                .count();
-            standing >= wanted
+    /// Whether `player` has every building of `order` standing (a kind listed twice, twice)
+    /// and every base level of it reached.
+    fn has_build_order(world: &World, player: PlayerId, order: &[BuildStep]) -> bool {
+        order.iter().all(|&step| match step {
+            BuildStep::Building(kind) => {
+                let wanted = (order.iter()).filter(|&&s| s == step).count();
+                let standing = world
+                    .buildings()
+                    .iter()
+                    .filter(|b| b.owner == player && b.kind == kind)
+                    .count();
+                standing >= wanted
+            }
+            BuildStep::BaseLevel(level) => world.base_level(player) >= level,
         })
     }
 
@@ -300,10 +317,12 @@ mod tests {
         let costliest = config
             .build_order
             .iter()
-            .filter_map(|&kind| rules.building(kind)?.recipe)
-            .map(|recipe| recipe.cost)
+            .filter_map(|&step| match step {
+                BuildStep::Building(kind) => rules.building(kind)?.recipe.map(|r| r.cost),
+                BuildStep::BaseLevel(level) => rules.level_upgrade(level).map(|u| u.cost),
+            })
             .max()
-            .expect("the build order has producible buildings");
+            .expect("the build order has producible steps");
         let patience = TEN_MINUTES / 10;
         let mut stalls = Vec::new();
         for seed in 0..=5 {

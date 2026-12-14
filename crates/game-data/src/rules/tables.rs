@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use game_core::{
-    ArmourKind, BuildingKind, BuildingType, Flight, HarvesterStats, Recipe, StormType,
+    ArmourKind, BaseLevel, BuildingKind, BuildingType, Flight, HarvesterStats, Recipe, StormType,
     TICKS_PER_SECOND, UnitType, WeaponKind, WeaponType,
 };
 
@@ -83,9 +83,8 @@ impl Names<'_> {
             file: file.into(),
             message: format!("`{name}`: {message}"),
         };
-        let made_at = (self.buildings.buildings.iter())
-            .position(|b| b.name == def.at)
-            .and_then(|i| u16::try_from(i).ok())
+        let made_at = self
+            .building(&def.at)
             .ok_or_else(|| error(format!("built at unknown building `{}`", def.at)))?;
         let ticks = match def.time {
             None => 0,
@@ -93,10 +92,19 @@ impl Names<'_> {
                 .ok_or_else(|| error(format!("build time {time} out of range")))?,
         };
         Ok(Some(Recipe {
-            made_at: BuildingKind(made_at),
+            made_at,
             cost: def.cost,
             ticks,
+            needs_base: BaseLevel(def.needs_base),
         }))
+    }
+
+    /// The building type named `name` in `buildings.ron`, if there is one.
+    pub(super) fn building(&self, name: &str) -> Option<BuildingKind> {
+        (self.buildings.buildings.iter())
+            .position(|b| b.name == name)
+            .and_then(|i| u16::try_from(i).ok())
+            .map(BuildingKind)
     }
 }
 
@@ -247,6 +255,7 @@ mod tests {
             at: "yard".into(),
             cost: 5,
             time: None,
+            needs_base: 1,
         };
         let recipe = names
             .recipe(BUILDINGS_FILE, "wall", Some(&wall))

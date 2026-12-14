@@ -5,8 +5,8 @@
 use std::collections::BTreeMap;
 
 use game_core::{
-    BuildingId, Command, Event, Fx, FxVec, Job, Map, Order, PlayerId, Sight, Standing, Threat,
-    Unit, UnitId, World, WreckId,
+    BaseLevel, BuildingId, Command, Event, Fx, FxVec, Job, Map, Order, PlayerId, Sight, Standing,
+    Threat, Unit, UnitId, World, WreckId,
 };
 
 use crate::rules::{TURRET, WALL};
@@ -114,6 +114,7 @@ struct Before {
     tried: usize,
     spent: BTreeMap<BuildingId, u32>,
     credits: Vec<u32>,
+    levels: Vec<BaseLevel>,
 }
 
 impl Before {
@@ -136,6 +137,9 @@ impl Before {
                 .map(|b| (b.id, b.production.spent))
                 .collect(),
             credits: (0..PLAYERS).map(|p| world.credits(PlayerId(p))).collect(),
+            levels: (0..PLAYERS)
+                .map(|p| world.base_level(PlayerId(p)))
+                .collect(),
         }
     }
 
@@ -181,6 +185,9 @@ struct Tally {
     rallied: usize,
     short_ticks: u32,
     powered_up: u32,
+    /// Player-ticks in which a base went up a level, and down to level 1.
+    levelled_up: u32,
+    levelled_down: u32,
     queued: usize,
     queue_started: usize,
     harvest_orders: usize,
@@ -389,8 +396,14 @@ impl Tally {
         }
     }
 
-    /// Refunds, units rolling out (some to a rally point), and buildings and walls placed.
+    /// Refunds, units rolling out (some to a rally point), buildings and walls placed, and
+    /// bases going up and down a level.
     fn production(&mut self, world: &World, before: &Before) {
+        for (p, &was) in (0..PLAYERS).zip(&before.levels) {
+            let now = world.base_level(PlayerId(p));
+            self.levelled_up += u32::from(now > was);
+            self.levelled_down += u32::from(now < was);
+        }
         // A cancel that gave money back: credits rose with no harvester unloading.
         let unloading = world
             .units()
@@ -658,6 +671,7 @@ impl Tally {
             powered_up,
             placed,
             rejected,
+            levelled_up,
             ..
         } = *self;
         // (Fewer since M3-01: producers can be destroyed.)
@@ -675,6 +689,8 @@ impl Tally {
             "{short_ticks} player-ticks short of power"
         );
         assert!(powered_up > 0, "nobody placed a plant");
+        // Upgrades are made like anything else (#30).
+        assert!(levelled_up > 0, "no base went up a level");
         assert!(placed > 2, "{placed} placed");
         assert!(rejected > 100, "{rejected} rejected");
     }

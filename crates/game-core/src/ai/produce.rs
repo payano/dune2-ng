@@ -1,5 +1,6 @@
 //! The AI's units: each idle unit producer makes harvesters up to the refineries' share,
 //! then a scout if one is due, else the armed unit type the player has fewest of, and rallies them on its doorstep.
+//! Only unit types the player's base level unlocks are made.
 
 use alloc::vec::Vec;
 
@@ -9,7 +10,7 @@ use crate::base::building::Building;
 use crate::base::production::Item;
 use crate::command::Command;
 use crate::fx::FxVec;
-use crate::rules::{Rules, UnitKind};
+use crate::rules::{BuildingKind, PlayerId, Rules, UnitKind};
 use crate::world::World;
 
 impl Ai {
@@ -32,7 +33,7 @@ impl Ai {
         let wanted = refineries * self.config.harvesters_per_refinery as usize;
         let mut scout = self.wanted_scout(world);
         for producer in self.own_buildings(world) {
-            let Some(units) = unit_menu(rules, producer.kind) else {
+            let Some(units) = unit_menu(world, me, producer.kind) else {
                 continue;
             };
             let door = door(world, producer, field, gather).map(|(x, y)| FxVec::tile_center(x, y));
@@ -109,16 +110,15 @@ fn is_harvester(rules: &Rules, kind: UnitKind) -> bool {
     rules.unit(kind).is_some_and(|t| t.harvester.is_some())
 }
 
-/// The unit types a `kind` building makes, if it makes units: the unit producers the AI
-/// queues units at. A building it makes there too (a new yard at the factory) is queued by
-/// [`Ai::build`], which runs first.
-fn unit_menu(rules: &Rules, kind: crate::rules::BuildingKind) -> Option<Vec<UnitKind>> {
-    let units: Vec<UnitKind> = rules
-        .made_at(kind)
-        .into_iter()
+/// The unit types a `kind` building makes that `player` may queue now ([`World::lock`]), if
+/// it makes units: the unit producers the AI queues units at. A building it makes there too (a
+/// new yard at the factory) is queued by [`Ai::build`], which runs first.
+fn unit_menu(world: &World, player: PlayerId, kind: BuildingKind) -> Option<Vec<UnitKind>> {
+    let units: Vec<UnitKind> = (world.rules().made_at(kind).into_iter())
+        .filter(|&item| world.lock(player, item).is_none())
         .filter_map(|item| match item {
             Item::Unit(kind) => Some(kind),
-            Item::Building(_) => None,
+            Item::Building(_) | Item::BaseLevel(_) => None,
         })
         .collect();
     (!units.is_empty()).then_some(units)
@@ -144,20 +144,62 @@ fn door(
 mod tests {
     use super::*;
     use crate::ai::tests::{
-        FACTORY, HARVESTER, P0, REFINERY, UNIT, YARD, base, config, queued, rules,
+        FACTORY, HARVESTER, LANCER, P0, REFINERY, UNIT, YARD, base, config, levelled_rules, queued,
+        rock_map, rules,
     };
+    use crate::rules::BaseLevel;
     use alloc::vec;
 
     #[test]
     fn only_unit_producers_get_units() {
-        let rules = rules();
-        assert_eq!(unit_menu(&rules, YARD), None, "the yard makes buildings");
+        let world = base();
         assert_eq!(
-            unit_menu(&rules, REFINERY),
+            unit_menu(&world, P0, YARD),
+            None,
+            "the yard makes buildings"
+        );
+        assert_eq!(
+            unit_menu(&world, P0, REFINERY),
             None,
             "the refinery makes nothing"
         );
-        assert_eq!(unit_menu(&rules, FACTORY), Some(vec![UNIT, HARVESTER]));
+        assert_eq!(unit_menu(&world, P0, FACTORY), Some(vec![UNIT, HARVESTER]));
+    }
+
+    #[test]
+    fn only_units_the_base_level_unlocks_are_made() {
+        let mut world = World::new(levelled_rules(), rock_map(40, 40), 1);
+        world.spawn_building(P0, YARD, (4, 4)).expect("rock");
+        world.spawn_building(P0, FACTORY, (4, 9)).expect("rock");
+        world.set_credits(P0, 100_000);
+        assert_eq!(
+            unit_menu(&world, P0, FACTORY),
+            Some(vec![UNIT, HARVESTER]),
+            "the lancer needs level 2"
+        );
+        // No refinery, so no harvesters wanted: armed units only, and never the locked lancer
+        // although the player has fewest of it.
+        let mut ai = Ai::new(P0, config(&[]));
+        let mut items = Vec::new();
+        for _ in 0..100 {
+            let commands = ai.think(&world);
+            items.extend(queued(&commands));
+            world.step(&commands);
+        }
+        assert!(!items.is_empty() && items.iter().all(|&i| i == Item::Unit(UNIT)));
+        world.reach_level(P0, BaseLevel(2));
+        assert_eq!(
+            unit_menu(&world, P0, FACTORY),
+            Some(vec![UNIT, HARVESTER, LANCER])
+        );
+        let mut after = Vec::new();
+        for _ in 0..100 {
+            let commands = ai.think(&world);
+            after.extend(queued(&commands));
+            world.step(&commands);
+        }
+        // Its fewest are lancers once they are unlocked.
+        assert_eq!(after.first(), Some(&Item::Unit(LANCER)), "{after:?}");
     }
 
     #[test]

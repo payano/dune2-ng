@@ -37,15 +37,16 @@ pub mod ron_edit;
 mod rules;
 mod ticks;
 
-pub use ai::{AiLevels, load_ai, load_shipped_ai, to_ai, to_ai_config};
+pub use ai::{AiLevels, level_step, load_ai, load_shipped_ai, to_ai, to_ai_config};
 pub use data_dir::find_data_dir;
 pub use decimal::Decimal;
 pub use difficulty::{ByDifficulty, Difficulty};
 pub use error::DataError;
 pub use files::{
-    AI_FILE, AiDef, AiFile, ArcDef, BUILDINGS_FILE, BuildDef, BuildingDef, BuildingsFile,
-    HarvesterDef, StormDef, TargetsDef, UNITS_FILE, UnitDef, UnitsFile, WEAPONS_FILE, WeaponDef,
-    WeaponsFile, parse_ai, parse_ai_def, parse_buildings, parse_units, parse_weapons,
+    AI_FILE, AiDef, AiFile, ArcDef, BUILDINGS_FILE, BaseLevelsDef, BuildDef, BuildingDef,
+    BuildingsFile, HarvesterDef, LevelUpgradeDef, StormDef, TargetsDef, UNITS_FILE, UnitDef,
+    UnitsFile, WEAPONS_FILE, WeaponDef, WeaponsFile, parse_ai, parse_ai_def, parse_buildings,
+    parse_units, parse_weapons,
 };
 pub use map_file::{MapData, MapError, StartBases, load_map, save_map};
 pub use rules::{load_rules, load_shipped_rules, rules_from_str, to_rules};

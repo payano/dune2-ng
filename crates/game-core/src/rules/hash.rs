@@ -17,8 +17,11 @@ impl Rules {
     /// percentage (`u32`); then `chase_range`, `wreck_ticks` and `ruin_ticks` (`u32`), `threat_margin` and
     /// `threat_ticks` (`u32`); the high ground's `sight` (`i32`) and `range`; then the storm: `u8` `0` for none, or `1` followed by its
     /// radius, speed, damage and interval (`u32`), the versus count (`u64`) and each
-    /// percentage (`u32`), the duration and the calm (`u32`). A recipe is `u8` `0`
-    /// for none, or `1` followed by `made_at` (`u16`), cost and ticks (`u32`).
+    /// percentage (`u32`), the duration and the calm (`u32`); then the base levels: `u8` `0`
+    /// for none, or `1` followed by where they are made (`u16`), the upgrade count (`u64`)
+    /// and per upgrade its cost and ticks (`u32`), the needed building count (`u64`) and each
+    /// one (`u16`). A recipe is `u8` `0` for none, or `1` followed by `made_at` (`u16`), cost
+    /// and ticks (`u32`) and `needs_base` (`u8`).
     #[must_use]
     pub fn hash(&self) -> u64 {
         let mut hash = Fnv1a::new();
@@ -104,6 +107,22 @@ impl Rules {
                 hash.u32(storm.calm);
             }
         }
+        match &self.base_levels {
+            None => hash.u8(0),
+            Some(levels) => {
+                hash.u8(1);
+                hash.u16(levels.at.0);
+                hash.u64(levels.upgrades.len() as u64);
+                for upgrade in &levels.upgrades {
+                    hash.u32(upgrade.cost);
+                    hash.u32(upgrade.ticks);
+                    hash.u64(upgrade.needs.len() as u64);
+                    for kind in &upgrade.needs {
+                        hash.u16(kind.0);
+                    }
+                }
+            }
+        }
         hash.finish()
     }
 }
@@ -128,6 +147,7 @@ fn hash_recipe(hash: &mut Fnv1a, recipe: Option<Recipe>) {
             hash.u16(r.made_at.0);
             hash.u32(r.cost);
             hash.u32(r.ticks);
+            hash.u8(r.needs_base.0);
         }
     }
 }

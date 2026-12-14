@@ -46,7 +46,7 @@ impl World {
     /// 5. The next building id (`u32`), the building count (`u64`), then every building in id
     ///    order: id (`u32`), owner (`u8`), kind (`u16`), origin x and y, width and height
     ///    (`i32`), then its production: the queue length (`u64`), each item (`u8` `0` and the
-    ///    unit kind or `1` and the building kind, as `u16`), the progress and credits spent
+    ///    unit kind, `1` and the building kind, or `2` and the base level, as `u16`), the progress and credits spent
     ///    (`u32`), and the rally point (`u8` `0` for none, or `1` followed by x and y); then
     ///    its health and cooldown (`u32`) and its aim (as a unit's).
     /// 6. The credits: the number of entries (`u64`), then each player's (`u32`) by id.
@@ -76,6 +76,8 @@ impl World {
     /// 13. The weather: storms on (`u8` 0 or 1), the tick the next storm forms (`u64`), then
     ///     the storm (`u8` `0` for none, or `1` followed by `pos`, `prev_pos` and `goal`, x
     ///     then y, and the ticks it formed and ends, `u64`).
+    /// 14. The base levels: the number of entries (`u64`), then each player's level (`u8`)
+    ///     by id.
     ///
     /// The last step's [`World::events`] are output, not state, and are not included.
     ///
@@ -125,6 +127,10 @@ impl World {
             hash_threat(&mut hash, threat);
         }
         hash_weather(&mut hash, &self.weather);
+        hash.u64(self.base_levels.len() as u64);
+        for level in &self.base_levels {
+            hash.u8(level.0);
+        }
         hash.finish()
     }
 
@@ -258,6 +264,10 @@ fn hash_production(hash: &mut Fnv1a, production: &Production) {
             Item::Building(kind) => {
                 hash.u8(1);
                 hash.u16(kind.0);
+            }
+            Item::BaseLevel(level) => {
+                hash.u8(2);
+                hash.u16(u16::from(level.0));
             }
         }
     }

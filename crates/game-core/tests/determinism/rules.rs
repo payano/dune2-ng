@@ -1,8 +1,8 @@
 //! The test rules table and the building kinds the scenario uses by name.
 
 use game_core::{
-    ArmourKind, BuildingKind, BuildingType, Flight, Fx, HarvesterStats, HighGround, Recipe, Rules,
-    StormType, UnitType, WeaponKind, WeaponType,
+    ArmourKind, BaseLevel, BaseLevels, BuildingKind, BuildingType, Flight, Fx, HarvesterStats,
+    HighGround, LevelUpgrade, Recipe, Rules, StormType, UnitType, WeaponKind, WeaponType,
 };
 
 pub(crate) const YARD: BuildingKind = BuildingKind(0);
@@ -21,15 +21,18 @@ pub(crate) const WALL: BuildingKind = BuildingKind(5);
 /// Combat: light, heavy and structure armour; a quick light `gun` and a slow, long `cannon`;
 /// the fast unit type and the harvester are unarmed. Units chase 3 tiles beyond range.
 /// Wrecks last 15 s and ruins 25 s, well within the run, so some are cleared. Storms of 3
-/// tiles last 20 s after 15 s of calm, so several cross the map in the run.
+/// tiles last 20 s after 15 s of calm, so several cross the map in the run. Base levels: the
+/// yard upgrades to level 2 and 3 (with a refinery standing); the racer needs level 2.
 pub(crate) fn rules() -> Rules {
-    let made = |made_at, cost, ticks| {
+    let made_needing = |made_at, cost, ticks, needs_base| {
         Some(Recipe {
             made_at,
             cost,
             ticks,
+            needs_base,
         })
     };
+    let made = |made_at, cost, ticks| made_needing(made_at, cost, ticks, BaseLevel::FIRST);
     let (light, heavy, structure) = (ArmourKind(0), ArmourKind(1), ArmourKind(2));
     let (gun, cannon) = (Some(WeaponKind(0)), Some(WeaponKind(1)));
     let unit = |name: &str, sixteenths: i32, health, armour, weapon| UnitType {
@@ -61,7 +64,10 @@ pub(crate) fn rules() -> Rules {
             unit("slow", 3, 160, heavy, gun),
             unit("medium", 8, 120, light, cannon),
             unit("fast", 13, 90, light, None),
-            unit("racer", 19, 70, light, gun),
+            UnitType {
+                recipe: made_needing(FACTORY, 440, 30, BaseLevel(2)),
+                ..unit("racer", 19, 70, light, gun)
+            },
             UnitType {
                 harvester: Some(HarvesterStats {
                     capacity: 100,
@@ -91,6 +97,7 @@ pub(crate) fn rules() -> Rules {
             BuildingType {
                 health: 300,
                 weapon: gun,
+                recipe: made(YARD, 120, 40),
                 ..building("turret", 1, 1, 120, 0)
             },
             BuildingType {
@@ -141,6 +148,21 @@ pub(crate) fn rules() -> Rules {
             versus: vec![100, 60, 30],
             duration: 400,
             calm: 300,
+        }),
+        base_levels: Some(BaseLevels {
+            at: YARD,
+            upgrades: vec![
+                LevelUpgrade {
+                    cost: 200,
+                    ticks: 40,
+                    needs: vec![],
+                },
+                LevelUpgrade {
+                    cost: 300,
+                    ticks: 40,
+                    needs: vec![REFINERY],
+                },
+            ],
         }),
     }
 }

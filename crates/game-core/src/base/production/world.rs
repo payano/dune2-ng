@@ -11,9 +11,12 @@ use crate::world::World;
 /// The production commands and step 3 of [`World::step`].
 impl World {
     /// Applies [`Command::Queue`](crate::Command::Queue): appends `item` to `player`'s
-    /// `producer` if it makes the item and its queue has room. Walls (no production time) are
-    /// placed, never queued.
+    /// `producer` if it makes the item, its queue has room and nothing locks it
+    /// ([`World::lock`]). Walls (no production time) are placed, never queued.
     pub(crate) fn queue_item(&mut self, player: PlayerId, producer: BuildingId, item: Item) {
+        if self.lock(player, item).is_some() {
+            return;
+        }
         let rules = &self.rules;
         let made_here = |b: &Building| {
             rules
@@ -69,25 +72,41 @@ impl World {
             let Some((item, recipe)) = self.buildings[i].production.head(&self.rules) else {
                 continue;
             };
-            if !self.advance(i, recipe, &mut powered) {
+            if !self.advance(i, item, recipe, &mut powered) {
                 continue;
             }
-            // A finished building waits for its owner to place it.
-            if let Item::Unit(kind) = item {
-                self.roll_out(i, kind);
+            match item {
+                Item::Unit(kind) => self.roll_out(i, kind),
+                // A finished building waits for its owner to place it.
+                Item::Building(_) => {}
+                Item::BaseLevel(level) => {
+                    let owner = self.buildings[i].owner;
+                    self.buildings[i].production.pop();
+                    self.reach_level(owner, level);
+                }
             }
         }
     }
 
-    /// One tick of producer `i`'s first item, made by `recipe`: it advances if its owner's
-    /// power allows (`powered` keeps that per player id for the tick) and the owner can pay
-    /// the tick's share. Returns whether the item is finished.
-    fn advance(&mut self, i: usize, recipe: Recipe, powered: &mut Vec<Option<bool>>) -> bool {
+    /// One tick of producer `i`'s first item, `item` made by `recipe`: it advances if its
+    /// owner lacks nothing it needs ([`level`](crate::base::level)), their power allows
+    /// (`powered` keeps that per player id for the tick) and they can pay the tick's share.
+    /// Returns whether the item is finished.
+    fn advance(
+        &mut self,
+        i: usize,
+        item: Item,
+        recipe: Recipe,
+        powered: &mut Vec<Option<bool>>,
+    ) -> bool {
         let building = &self.buildings[i];
         let owner = building.owner;
         let (progress, spent) = (building.production.progress, building.production.spent);
         if progress >= recipe.ticks {
             return true;
+        }
+        if self.missing(owner, item).is_some() {
+            return false;
         }
         let slot = usize::from(owner.0);
         if powered.len() <= slot {

@@ -219,6 +219,17 @@ mod tests {
     }
 
     #[test]
+    fn the_last_entries_of_a_one_line_list_go() {
+        let text = shipped(crate::AI_FILE);
+        let mut ai: AiFile = load(&text);
+        ai.medium
+            .build_order
+            .truncate(ai.medium.build_order.len() - 2);
+        let out = patch(&text, &ai).expect("patches");
+        assert_eq!(load::<AiFile>(&out), ai);
+    }
+
+    #[test]
     fn a_weapon_takes_an_arc_and_gives_it_up() {
         let text = shipped(crate::WEAPONS_FILE);
         let mut weapons: WeaponsFile = load(&text);
@@ -245,6 +256,73 @@ mod tests {
         // Two lines gone, one added (written as the lines around it), nothing else touched.
         assert_eq!(out.lines().count(), text.lines().count() - 1, "{out}");
         assert!(out.lines().all(|l| text.lines().any(|t| t == l)), "{out}");
+    }
+
+    #[test]
+    fn a_needed_base_level_comes_and_goes() {
+        let text = shipped(crate::UNITS_FILE);
+        let mut units: UnitsFile = load(&text);
+        let tank = (units.units.iter())
+            .position(|u| u.name == "tank")
+            .expect("shipped");
+        let lancer = (units.units.iter())
+            .position(|u| u.name == "lancer")
+            .expect("shipped");
+        fn build(units: &mut UnitsFile, i: usize) -> &mut crate::BuildDef {
+            units.units[i].build.as_mut().expect("made")
+        }
+        build(&mut units, tank).needs_base = 3;
+        build(&mut units, lancer).needs_base = 1;
+        let out = patch(&text, &units).expect("patches");
+        assert_eq!(load::<UnitsFile>(&out), units);
+        let (old, new) = changed_lines(&text, &out);
+        assert_eq!(old.len(), new.len(), "{old:?} {new:?}");
+        assert!(
+            new.iter().any(|l| l.ends_with("time: \"11\"),")),
+            "the lancer's gone: {new:?}"
+        );
+        assert!(new.iter().any(|l| l.contains("needs_base: 3)")), "{new:?}");
+        build(&mut units, tank).needs_base = 1;
+        build(&mut units, lancer).needs_base = 2;
+        assert_eq!(patch(&out, &units).expect("patches"), text);
+    }
+
+    #[test]
+    fn base_levels_are_changed_removed_and_added_back() {
+        let text = shipped(crate::BUILDINGS_FILE);
+        let mut buildings: BuildingsFile = load(&text);
+        let shipped_levels = buildings.base_levels.clone().expect("shipped");
+
+        // A third upgrade, needs dropped from the first and changed in the second.
+        let levels = buildings.base_levels.as_mut().expect("shipped");
+        levels.upgrades[0].needs.clear();
+        levels.upgrades[1].needs = vec!["refinery".into()];
+        levels.upgrades.push(crate::LevelUpgradeDef {
+            cost: 3000,
+            time: "60".parse().expect("a decimal"),
+            needs: vec!["factory".into()],
+        });
+        let out = patch(&text, &buildings).expect("patches");
+        assert_eq!(load::<BuildingsFile>(&out), buildings);
+        assert!(out.contains("(cost: 1000, time: \"25\"),"), "{out}");
+        assert!(
+            out.contains("(cost: 3000, time: \"60\", needs: [\"factory\"]),"),
+            "{out}"
+        );
+        assert!(
+            out.contains("//   base_levels:"),
+            "the field docs stay: {out}"
+        );
+
+        // Gone, and back as shipped.
+        buildings.base_levels = None;
+        let out = patch(&out, &buildings).expect("patches");
+        assert_eq!(load::<BuildingsFile>(&out), buildings);
+        assert!(!out.contains("base_levels: ("), "{out}");
+        buildings.base_levels = Some(shipped_levels);
+        let out = patch(&out, &buildings).expect("patches");
+        assert_eq!(load::<BuildingsFile>(&out), buildings);
+        assert!(out.starts_with(&text[..text.find("    base_levels").expect("shipped")]));
     }
 
     #[test]

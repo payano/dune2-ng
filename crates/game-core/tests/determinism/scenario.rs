@@ -2,8 +2,8 @@
 //! front from its own seed, like a replay.
 
 use game_core::{
-    BuildingId, BuildingKind, Command, Fx, FxVec, Item, MapGenParams, Order, PlayerId, Rng, Target,
-    UnitId, UnitKind, World, map::mapgen,
+    BaseLevel, BuildingId, BuildingKind, Command, Fx, FxVec, Item, MapGenParams, Order, PlayerId,
+    Rng, Target, UnitId, UnitKind, World, map::mapgen,
 };
 
 use crate::rules::{FACTORY, REFINERY, WALL, YARD, rules};
@@ -56,7 +56,17 @@ impl Scenario {
         let producers = producers_of(&world);
         let script = Script::new(&world, &yards, &producers, width, height);
         spawn_units(&mut world, &mut rng, &yards);
-        let log: Vec<Vec<Command>> = (0..TICKS).map(|_| script.tick(&mut rng)).collect();
+        let mut log: Vec<Vec<Command>> = (0..TICKS).map(|_| script.tick(&mut rng)).collect();
+        // Every yard starts on level 2 before the script fills its queue, and later tries
+        // level 3 (needs a refinery standing) and a level the rules do not have.
+        for (tick, level) in [(0, 2), (TICKS / 3, 3), (TICKS / 2, 4)] {
+            let upgrades = (0..PLAYERS).map(|player| Command::Queue {
+                player: PlayerId(player),
+                producer: producers[usize::from(player)][0],
+                item: Item::BaseLevel(BaseLevel(level)),
+            });
+            log[tick].splice(0..0, upgrades);
+        }
         let log = add_walls(log, self.script_seed, &yards);
         (world, log)
     }

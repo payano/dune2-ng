@@ -26,9 +26,10 @@ pub type AiFile = ByDifficulty<AiDef>;
 pub struct AiDef {
     /// Seconds between decisions at 1× game speed; rounded down to whole ticks, at least one.
     pub think_interval: Decimal,
-    /// Building type names, in the order they are built.
+    /// Building type names and base levels (`base_level_2`), in the order they are made.
     pub build_order: Vec<String>,
-    /// Building type names, added over and over in this order once the build order is complete.
+    /// Building type names and base levels, added over and over in this order once the build
+    /// order is complete.
     pub expand_order: Vec<String>,
     /// Credits to spare before each of those.
     pub expand_credits: u32,
@@ -122,6 +123,9 @@ pub struct BuildDef {
     /// Left out for walls, which are placed at once and never produced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time: Option<Decimal>,
+    /// The base level its owner needs to make it; 1 (every base) when left out.
+    #[serde(default = "first_level", skip_serializing_if = "is_first_level")]
+    pub needs_base: u8,
 }
 
 /// A harvester's hold and rates in `units.ron` (see [`HarvesterStats`](game_core::HarvesterStats)).
@@ -145,6 +149,32 @@ pub struct BuildingsFile {
     /// Production speed in percent that a player short of power never drops below.
     pub low_power_min_speed: u32,
     pub buildings: Vec<BuildingDef>,
+    /// How bases go up from level 1; absent for rules where every base stays at level 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_levels: Option<BaseLevelsDef>,
+}
+
+/// The base levels in `buildings.ron` (see [`BaseLevels`](game_core::BaseLevels)).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BaseLevelsDef {
+    /// Name of the building type that makes the upgrades.
+    pub at: String,
+    /// The upgrade to level 2 first, then to level 3, and so on.
+    pub upgrades: Vec<LevelUpgradeDef>,
+}
+
+/// One upgrade of a base to the next level in `buildings.ron`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LevelUpgradeDef {
+    /// Credits.
+    pub cost: u32,
+    /// Production time in seconds at 1× game speed; rounded down to whole ticks, at least one.
+    pub time: Decimal,
+    /// Names of the building types that must stand to make it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<String>,
 }
 
 /// One building type in `buildings.ron`.
@@ -267,6 +297,15 @@ pub struct WeaponDef {
 #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's signature")]
 fn is_zero(value: &i32) -> bool {
     *value == 0
+}
+
+fn first_level() -> u8 {
+    game_core::BaseLevel::FIRST.0
+}
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's signature")]
+fn is_first_level(value: &u8) -> bool {
+    *value == first_level()
 }
 
 #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's signature")]

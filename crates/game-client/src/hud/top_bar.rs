@@ -1,4 +1,4 @@
-//! The top bar: credits, power, game speed and game time.
+//! The top bar: credits, base level, power, game speed and game time.
 //!
 //! Power shows as a meter of use against supply: green with room to spare, amber when the
 //! buildings use more than [`TIGHT`] of the supply, red when short, with the production speed
@@ -6,7 +6,7 @@
 //! speed too, M3-20).
 
 use bevy::prelude::*;
-use game_core::{Power, TICKS_PER_SECOND};
+use game_core::{BaseLevel, PlayerId, Power, TICKS_PER_SECOND, World};
 
 use super::HudBlock;
 use super::style::{BAD, DIM, GOOD, PANEL_BG, TEXT, TOP_BAR_HEIGHT, TRACK, WARN, set_text, text};
@@ -29,6 +29,8 @@ impl Plugin for TopBarPlugin {
 
 #[derive(Component)]
 struct CreditsText;
+#[derive(Component)]
+struct LevelText;
 #[derive(Component)]
 struct PowerText;
 #[derive(Component)]
@@ -67,6 +69,16 @@ pub fn power_warning(power: Power, min_speed: u32, guns: bool) -> String {
     format!("LOW POWER: {what} {}%", num * 100 / den)
 }
 
+/// `player`'s base level as the bar shows it: `Base level 2 of 3`; nothing when the rules
+/// have no levels past the first.
+pub fn base_level_text(world: &World, player: PlayerId) -> String {
+    let top = world.rules().top_base_level();
+    if top == BaseLevel::FIRST {
+        return String::new();
+    }
+    format!("Base level {} of {}", world.base_level(player).0, top.0)
+}
+
 /// Game time at `tick` as `m:ss`, or `h:mm:ss` past the hour.
 pub fn clock(tick: u64) -> String {
     let seconds = tick / u64::from(TICKS_PER_SECOND);
@@ -103,6 +115,11 @@ fn spawn(mut commands: Commands) {
                 },
                 children![
                     (CreditsText, text("Credits", 17.0, TEXT)),
+                    (Node {
+                        width: px(24.0),
+                        ..default()
+                    }),
+                    (LevelText, text("", 15.0, TEXT)),
                     (Node {
                         width: px(24.0),
                         ..default()
@@ -146,6 +163,7 @@ fn refresh(
         Single<&mut Text, With<PowerText>>,
         Single<&mut Text, With<PowerWarning>>,
         Single<&mut Text, With<ClockText>>,
+        Single<&mut Text, With<LevelText>>,
     )>,
     mut fill: Single<(&mut Node, &mut BackgroundColor), With<PowerFill>>,
 ) {
@@ -167,6 +185,7 @@ fn refresh(
             armed_buildings(world, LOCAL_PLAYER).next().is_some(),
         ),
     );
+    set_text(&mut texts.p4(), base_level_text(world, LOCAL_PLAYER));
     let speed = speed.map_or_else(String::new, |s| s.label());
     set_text(
         &mut texts.p3(),
@@ -183,6 +202,9 @@ fn refresh(
 
 #[cfg(test)]
 mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+    use game_core::{Command, Item, Map, Terrain};
+
     use super::*;
 
     fn power(supplied: u32, used: u32) -> Power {
@@ -221,5 +243,59 @@ mod tests {
         assert_eq!(clock(19), "0:00");
         assert_eq!(clock(20 * 75), "1:15");
         assert_eq!(clock(20 * 3725), "1:02:05");
+    }
+
+    /// A rock map with the local player's yard, refinery and factory, credits to spare.
+    fn world() -> World {
+        let rules = game_data::load_shipped_rules().expect("shipped data");
+        let mut map = Map::new(16, 16);
+        for y in 0..16 {
+            for x in 0..16 {
+                map.set_terrain(x, y, Terrain::Rock);
+            }
+        }
+        let mut world = World::new(rules, map, 0);
+        for (name, at) in [
+            ("construction_yard", (2, 2)),
+            ("refinery", (6, 2)),
+            ("factory", (2, 6)),
+        ] {
+            let kind = world.rules().building_kind(name).unwrap();
+            world.spawn_building(LOCAL_PLAYER, kind, at).unwrap();
+        }
+        world.set_credits(LOCAL_PLAYER, 5000);
+        world
+    }
+
+    /// The bar's base level text after [`refresh`] runs on `world`.
+    fn shown_level(world: World) -> String {
+        let mut app = App::new();
+        app.insert_resource(Sim::new(world, 0));
+        app.world_mut().run_system_once(spawn).unwrap();
+        app.world_mut().run_system_once(refresh).unwrap();
+        let mut texts = app.world_mut().query_filtered::<&Text, With<LevelText>>();
+        texts.single(app.world()).unwrap().0.clone()
+    }
+
+    #[test]
+    fn the_bar_shows_the_base_level() {
+        let mut world = world();
+        assert_eq!(shown_level(world.clone()), "Base level 1 of 3");
+        let upgrade = Item::BaseLevel(BaseLevel(2));
+        world.step(&[Command::Queue {
+            player: LOCAL_PLAYER,
+            producer: world.buildings()[0].id,
+            item: upgrade,
+        }]);
+        while world.base_level(LOCAL_PLAYER) == BaseLevel::FIRST {
+            world.step(&[]);
+        }
+        assert_eq!(shown_level(world), "Base level 2 of 3");
+    }
+
+    #[test]
+    fn no_levels_no_text() {
+        let world = World::new(game_core::Rules::default(), Map::new(8, 8), 0);
+        assert_eq!(base_level_text(&world, LOCAL_PLAYER), "");
     }
 }

@@ -41,35 +41,30 @@ fn noted_start(ot: &str, at: usize) -> usize {
     start
 }
 
-/// The edit removing entry `i`: its lines and the comment lines right above, or inline its
-/// text and one comma.
-pub(super) fn removal(ot: &str, oi: &[Item], i: usize) -> Edit {
-    if own_lines(ot, oi, i) {
-        let start = noted_start(ot, oi[i].start);
-        let end = line_end(ot, item_end(&oi[i]));
-        return Edit {
+/// The edit removing entry `i`, one of those not `kept`: its lines and the comment lines right
+/// above, or inline its text and one comma. Inline entries that end the group are removed
+/// together, by the edit of the first of them (from the end of the entry before, dropping its
+/// comma): one edit each would overlap. `None` for the others of them.
+pub(super) fn removal(ot: &str, oi: &[Item], kept: &[bool], i: usize) -> Option<Edit> {
+    let empty = |start, end| {
+        Some(Edit {
             start,
             end,
             text: String::new(),
-        };
+        })
+    };
+    if own_lines(ot, oi, i) {
+        return empty(noted_start(ot, oi[i].start), line_end(ot, item_end(&oi[i])));
     }
-    match oi.get(i + 1) {
-        Some(next) => Edit {
-            start: oi[i].start,
-            end: next.start,
-            text: String::new(),
-        },
-        // The last entry inline: from the end of the one before (dropping its comma).
-        None if i > 0 => Edit {
-            start: oi[i - 1].value.end,
-            end: item_end(&oi[i]),
-            text: String::new(),
-        },
-        None => Edit {
-            start: oi[i].start,
-            end: item_end(&oi[i]),
-            text: String::new(),
-        },
+    let inline_gone = |j: usize| !kept[j] && !own_lines(ot, oi, j);
+    if !(i + 1..oi.len()).all(inline_gone) {
+        return empty(oi[i].start, oi[i + 1].start);
+    }
+    let last = item_end(&oi[oi.len() - 1]);
+    match i.checked_sub(1) {
+        Some(before) if inline_gone(before) => None,
+        Some(before) => empty(oi[before].value.end, last),
+        None => empty(oi[i].start, last),
     }
 }
 
@@ -155,18 +150,26 @@ mod tests {
     #[test]
     fn an_entry_on_its_own_lines_goes_with_its_notes() {
         let oi = items(LINES);
-        assert_eq!(
-            apply(LINES, vec![removal(LINES, &oi, 1)]),
-            "[\n    1,\n    3,\n]"
-        );
+        let kept = [true, false, true];
+        let edits = removal(LINES, &oi, &kept, 1).into_iter().collect();
+        assert_eq!(apply(LINES, edits), "[\n    1,\n    3,\n]");
     }
 
     #[test]
     fn an_inline_entry_goes_with_one_comma() {
         let text = "[1, 2, 3]";
         let oi = items(text);
-        assert_eq!(apply(text, vec![removal(text, &oi, 1)]), "[1, 3]");
-        assert_eq!(apply(text, vec![removal(text, &oi, 2)]), "[1, 2]");
+        let without = |kept: [bool; 3]| {
+            let edits = (0..3).filter(|&i| !kept[i]);
+            let edits = edits.filter_map(|i| removal(text, &oi, &kept, i)).collect();
+            apply(text, edits)
+        };
+        assert_eq!(without([true, false, true]), "[1, 3]");
+        assert_eq!(without([true, true, false]), "[1, 2]");
+        // The last ones together (#30: one edit each overlapped and broke the file).
+        assert_eq!(without([true, false, false]), "[1]");
+        assert_eq!(without([false, true, false]), "[2]");
+        assert_eq!(without([false, false, false]), "[]");
     }
 
     #[test]

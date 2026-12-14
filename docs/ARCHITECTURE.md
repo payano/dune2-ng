@@ -79,8 +79,10 @@ world.checksum()       // u64 over all state, for desync detection and tests
     (shared rules in `mod.rs`; `search.rs`: finding targets; `units.rs`, `buildings.rs`, `high_ground.rs`, `projectiles/`
     with the pure flight geometry in `flight.rs`); `unit_grid.rs` finds the units near a point for both.
   - `base/`: `building/` (`footprint.rs`, `placement.rs`), `production/` (`world.rs`: the commands and the
-    step; `exit.rs`: where a made unit rolls out), `power.rs` and `economy/` (`search.rs`: ore and dock
-    searches; `harvesters/`: the loop, with `threats.rs`).
+    step; `exit.rs`: where a made unit rolls out), `level/` (base levels: `World::lock` says why an item
+    cannot be queued; the drop to level 1 when the last yard is lost; the tables are in
+    `rules/levels.rs`), `power.rs` and `economy/`
+    (`search.rs`: ore and dock searches; `harvesters/`: the loop, with `threats.rs`).
 
   The public paths name the domain (`game_core::map::mapgen`, `game_core::units::path`); the common types are
   re-exported at the crate root. A module that grew into a folder keeps its public items reachable from its
@@ -223,9 +225,13 @@ mesh and terrain material), `models` (low-poly model kit made in code), `picking
   behind it. Every panel is a `HudBlock`; `HudHover` says the cursor is over one. Panel input runs in
   `HudInputSet`/`HudPanelsSet` (after picking, before placement and selection); then `consume_clicks` clears the
   mouse presses while over the interface, and the camera ignores the wheel there. Shared colours in `style.rs`.
-- `hud/build_panel.rs`: `BuildPanelPlugin` (M2-07), the HUD's build and production panel, bottom right: one
-  section per producer (rebuilt when the producers change) with a button per item: name, cost, queued
-  count, progress (text and bar), "no credits", "low power", READY; an idle building shows its power. Left
+- `hud/build_panel/`: `BuildPanelPlugin` (M2-07), the HUD's build and production panel, bottom right: one
+  section per producer (rebuilt when the producers or the base level change) with a button per item
+  (`items.rs`: what is listed, names, notes, clicks; `status.rs`: queue state; `rally.rs`: rally points and
+  flags): name, cost, queued count, progress (text and bar), "no credits", "low power", READY; an idle
+  building shows its power. The yard lists only the upgrade to the next base level (#30). A locked item
+  (`World::lock`) is greyed out with its reason ("needs base level 2", "needs a Refinery") and a left click
+  on it does nothing. The top bar shows the base level. Left
   click queues (`Command::Queue`) or, on a ready building, starts placing; right click cancels
   (`Command::Cancel`); Rally, then a ground click, sets the rally point (`Command::SetRally`, right click on
   Rally clears it); flags mark rally points. Hover comes from Bevy's UI picking (`Hovered`). `--produce`
@@ -754,7 +760,7 @@ Later:
 ## Data files (`game-data`)
 `lib.rs` re-exports the crate's API from its modules: `files.rs` (the serde types of the four data files and
 `parse_*`), `rules/` (`to_rules`: `tables.rs` converts the unit, building and weapon tables, looking names up
-through `Names`; `mod.rs` the rest and loading), `ai.rs` (`to_ai`, `load_ai`),
+through `Names`; `levels.rs` the base levels of `buildings.ron`; `mod.rs` the rest and loading), `ai.rs` (`to_ai`, `load_ai`),
 `difficulty.rs` (`Difficulty`, and `ByDifficulty`: a value per level, as `ai.ron` holds), `ticks.rs` (seconds to ticks),
 `decimal.rs`, `error.rs` (`DataError`, which keeps its cause), `data_dir.rs` (`find_data_dir`), and the two
 folders below.

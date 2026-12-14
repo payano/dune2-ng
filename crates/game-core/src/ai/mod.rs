@@ -17,15 +17,20 @@
 //!   building-maker (the yard), with the fewest armed buildings of its own within
 //!   [`GUARD_RADIUS`] tiles, refineries first on a tie: at the free site nearest the point
 //!   [`GUARD_OFFSET`] tiles from its middle toward the map centre ([`Ai::guard_site`]).
-//!   With nothing queued at its builder, queues the next building of
-//!   [`AiConfig::build_order`] it lacks (lost ones are rebuilt); once that is complete and it
-//!   has [`AiConfig::expand_credits`] to spare, the next of [`AiConfig::expand_order`], over
-//!   and over. A power plant comes first when the building would leave it short of power.
+//!   With nothing queued at its builder, queues the next step of [`AiConfig::build_order`] it
+//!   lacks (lost buildings are rebuilt): a building, or the upgrade to the next base level
+//!   ([`BuildStep::BaseLevel`]). A step it may not make yet ([`World::lock`]: a level it lacks,
+//!   an upgrade's needed buildings not standing) is passed over until it may. Once the order is
+//!   complete and it has [`AiConfig::expand_credits`] to spare, it queues the next of
+//!   [`AiConfig::expand_order`], over and over. A power plant comes first when the building
+//!   would leave it short of power.
 //!   A player that lost its builder ([`Rules::is_builder`](crate::Rules::is_builder)) makes a new one first, at the
-//!   building that makes it (the factory), before units there.
+//!   building that makes it (the factory), before units there; with the yard back, the build
+//!   order raises its base again.
 //! - **Produce**: each idle unit producer queues a harvester while the player has fewer than
 //!   [`AiConfig::harvesters_per_refinery`] per refinery (counting those in production), then a
-//!   scout if one is due, else the armed unit type it has fewest of. A producer that could make a harvester the player
+//!   scout if one is due, else the armed unit type it has fewest of: of the types its base
+//!   level unlocks. A producer that could make a harvester the player
 //!   lacks, but is making something else the player cannot pay the rest of, cancels it (the
 //!   credits paid come back) and queues the harvester: with its harvesters lost and no income,
 //!   the item would never finish. Each one's rally point is its doorstep toward the
@@ -82,7 +87,7 @@ use crate::map::vision::Vision;
 use crate::rules::PlayerId;
 use crate::world::{Unit, UnitId, World};
 
-pub use config::{AiConfig, TargetWorth};
+pub use config::{AiConfig, BuildStep, TargetWorth};
 pub use site::{GUARD_OFFSET, GUARD_RADIUS, SITE_RADIUS};
 use tiles::{centre, field_region, ground_region};
 use wave::Wave;
