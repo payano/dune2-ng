@@ -15,6 +15,8 @@ pub(super) struct Lists {
     armours: Vec<String>,
     weapons: Vec<String>,
     buildings: Vec<String>,
+    /// The highest base level the buildings file has: what an item can need at most.
+    top_level: u8,
 }
 
 impl Lists {
@@ -24,6 +26,7 @@ impl Lists {
             armours: doc.names(Table::Armours),
             weapons: doc.names(Table::Weapons),
             buildings: doc.names(Table::Buildings),
+            top_level: doc.top_base_level(),
         }
     }
 }
@@ -169,8 +172,8 @@ pub(super) fn building_form(
     })
 }
 
-/// The `build` rows: whether it is produced, where, for how much and how long (walls: no
-/// time).
+/// The `build` rows: whether it is produced, where, for how much, how long (walls: no time)
+/// and from which base level.
 fn build_rows(f: &mut Form<'_>, build: &mut Option<BuildDef>, wall: bool, lists: &Lists) {
     f.heading("Production");
     let mut made = build.is_some();
@@ -207,6 +210,14 @@ fn build_rows(f: &mut Form<'_>, build: &mut Option<BuildDef>, wall: bool, lists:
                 .get_or_insert_with(|| "10".parse().expect("a decimal"));
             f.decimal("time", "seconds at 1x game speed", time);
         }
+        // A level above the top (the check says so) is shown as it is, not clamped unasked.
+        let top = lists.top_level.max(b.needs_base);
+        f.number(
+            "needs base level",
+            "the base level its owner must have to make it; levels are on the Buildings tab",
+            &mut b.needs_base,
+            game_core::BaseLevel::FIRST.0..=top,
+        );
     }
 }
 
