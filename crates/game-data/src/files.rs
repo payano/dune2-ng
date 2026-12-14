@@ -26,9 +26,10 @@ pub type AiFile = ByDifficulty<AiDef>;
 pub struct AiDef {
     /// Seconds between decisions at 1× game speed; rounded down to whole ticks, at least one.
     pub think_interval: Decimal,
-    /// Building type names, in the order they are built.
+    /// Building type names and base levels (`base_level_2`), in the order they are made.
     pub build_order: Vec<String>,
-    /// Building type names, added over and over in this order once the build order is complete.
+    /// Building type names and base levels, added over and over in this order once the build
+    /// order is complete.
     pub expand_order: Vec<String>,
     /// Credits to spare before each of those.
     pub expand_credits: u32,

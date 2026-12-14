@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use crate::rules::BuildingKind;
+use crate::rules::{BaseLevel, BuildingKind};
 
 /// How an AI plays. Loaded from `ai.ron` by the `game-data` crate. Zero turns a behaviour off
 /// where its field says so.
@@ -10,11 +10,14 @@ use crate::rules::BuildingKind;
 pub struct AiConfig {
     /// Ticks between decisions; at least 1.
     pub think_interval: u32,
-    /// Buildings to have, in the order they are built; a kind listed twice is built twice.
-    pub build_order: Vec<BuildingKind>,
-    /// Buildings to add once the build order is complete, over and over in this order, while
-    /// the player has [`AiConfig::expand_credits`]; empty for none.
-    pub expand_order: Vec<BuildingKind>,
+    /// What to have, in the order it is made: buildings (a kind listed twice is built twice)
+    /// and base levels. A step the player may not make yet ([`World::lock`](crate::World::lock))
+    /// is passed over until it may.
+    pub build_order: Vec<BuildStep>,
+    /// What to add once the build order is complete, over and over in this order, while the
+    /// player has [`AiConfig::expand_credits`]: buildings and base levels (each reached once),
+    /// passed over like the build order's while locked; empty for none.
+    pub expand_order: Vec<BuildStep>,
     /// Credits the player must have to spare before it adds a building of the expand order.
     pub expand_credits: u32,
     /// Harvesters wanted per refinery.
@@ -54,6 +57,15 @@ pub struct AiConfig {
     pub rally_distance: i32,
     /// They gather on the highest ground within this many tiles of that point; 0: at the point.
     pub high_ground_search: i32,
+}
+
+/// One step of an [`AiConfig::build_order`]: something the player should have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuildStep {
+    /// One more building of this type.
+    Building(BuildingKind),
+    /// Its base raised to at least this level (the upgrade to it, made at the yard).
+    BaseLevel(BaseLevel),
 }
 
 /// What each kind of target is worth to a wave, in points, and what counts against it. The

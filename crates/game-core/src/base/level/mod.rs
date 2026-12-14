@@ -1,6 +1,6 @@
 //! Base levels: a player's base grows through levels that unlock what needs them.
 //!
-//! The tables are [`BaseLevels`](crate::rules::BaseLevels) and [`Recipe::needs_base`].
+//! The tables are [`BaseLevels`](crate::rules::BaseLevels) and [`Recipe::needs_base`](crate::rules::Recipe::needs_base).
 //!
 //! # Rules
 //! - Every player starts at [`BaseLevel::FIRST`].

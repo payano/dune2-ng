@@ -177,7 +177,7 @@ impl Data {
         let read = |name: &str| {
             std::fs::read_to_string(dir.join(name)).map_err(|e| format!("{name}: {e}"))
         };
-        Ok(Data {
+        let data = Data {
             units: parse_units(&read(game_data::UNITS_FILE)?).map_err(|e| e.to_string())?,
             buildings: parse_buildings(&read(game_data::BUILDINGS_FILE)?)
                 .map_err(|e| e.to_string())?,
@@ -185,7 +185,26 @@ impl Data {
             ai: parse_ai(&read(game_data::AI_FILE)?)
                 .map_err(|e| e.to_string())?
                 .hard,
-        })
+        };
+        Ok(data.without_base_levels())
+    }
+
+    /// The data with every unit and building open from the start and no base levels (#30), the
+    /// build and expand orders without their level steps. The upgraded side builds
+    /// `factory_up`, not the `factory` an upgrade needs standing, so with levels it would never
+    /// reach them; without, both sides play alike but for the research measured.
+    fn without_base_levels(mut self) -> Data {
+        self.buildings.base_levels = None;
+        let builds = (self.units.units.iter_mut().filter_map(|u| u.build.as_mut()))
+            .chain((self.buildings.buildings.iter_mut()).filter_map(|b| b.build.as_mut()));
+        for build in builds {
+            build.needs_base = 1;
+        }
+        let buildings = &self.buildings.buildings;
+        let is_building = |step: &String| buildings.iter().any(|b| b.name == *step);
+        self.ai.build_order.retain(is_building);
+        self.ai.expand_order.retain(is_building);
+        self
     }
 
     /// The rules with upgraded copies of the factory, the turret, what they make and fire,
