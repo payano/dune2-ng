@@ -8,15 +8,17 @@ use super::army::order;
 use crate::base::production::Item;
 use crate::command::{Command, Order};
 use crate::fx::FxVec;
-use crate::rules::{Rules, UnitKind};
+use crate::rules::{PlayerId, UnitKind};
 use crate::world::{Unit, UnitId, World};
 
-/// The unit type that scouts: the fastest armed one that can be made, the cheapest of those as
-/// fast.
-fn scout_kind(rules: &Rules) -> Option<UnitKind> {
+/// The unit type that scouts for `player`: the fastest armed one they can make at their base
+/// level, the cheapest of those as fast.
+fn scout_kind(world: &World, player: PlayerId) -> Option<UnitKind> {
+    let rules = world.rules();
     (0..rules.units.len())
         .filter_map(|i| u16::try_from(i).ok().map(UnitKind))
         .filter(|&k| rules.unit_weapon(k).is_some())
+        .filter(|&k| world.lock(player, Item::Unit(k)).is_none())
         .filter_map(|k| rules.unit(k).map(|t| (k, t)))
         .filter_map(|(k, t)| t.recipe.map(|r| (k, t.speed, r.cost)))
         .max_by_key(|&(k, speed, cost)| (speed, core::cmp::Reverse((cost, k))))
@@ -32,7 +34,7 @@ impl Ai {
         let due = self.scouts_sent < self.config.scouts
             && at_home.len() > self.config.scout_guard as usize;
         if self.scout.is_none() && due {
-            let kind = scout_kind(world.rules());
+            let kind = scout_kind(world, self.player);
             self.scout = (at_home.iter().find(|u| Some(u.kind) == kind)).map(|u| u.id);
             self.scouts_sent += u32::from(self.scout.is_some());
         }
@@ -55,7 +57,7 @@ impl Ai {
         if self.scout.is_some() || self.scouts_sent >= self.config.scouts {
             return None;
         }
-        let kind = scout_kind(world.rules())?;
+        let kind = scout_kind(world, self.player)?;
         if self.own_units(world).count() < self.config.scout_guard as usize {
             return None;
         }
@@ -76,7 +78,7 @@ mod tests {
     use crate::ai::AiConfig;
     use crate::ai::tests::{FACTORY, P0, UNIT, YARD, config, orders, queued, rock_map, rules};
     use crate::fx::Fx;
-    use crate::rules::UnitType;
+    use crate::rules::{Rules, UnitType};
     use alloc::string::ToString;
 
     /// The test rules with a faster armed unit (kind 2) made at the factory.

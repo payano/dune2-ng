@@ -36,7 +36,7 @@ pub mod storm;
 pub mod units;
 pub mod world;
 
-pub use ai::{Ai, AiConfig, TargetWorth};
+pub use ai::{Ai, AiConfig, BuildStep, TargetWorth};
 pub use base::building::{Building, BuildingId, PlaceError};
 pub use base::economy::{Harvest, Job, Threat};
 pub use base::level::Lock;

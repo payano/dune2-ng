@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use game_core::{AiConfig, Rules, TargetWorth};
+use game_core::{AiConfig, BaseLevel, BuildStep, Rules, TargetWorth};
 
 use crate::ticks::seconds_to_ticks;
 use crate::{AI_FILE, AiDef, AiFile, ByDifficulty, DataError, Difficulty, find_data_dir, parse_ai};
@@ -32,11 +32,12 @@ pub fn to_ai(file: &AiFile, rules: &Rules) -> Result<AiLevels, DataError> {
 }
 
 /// Converts the settings of one computer player into an [`AiConfig`] for `rules`: the think
-/// interval from seconds to ticks (rounded down), building names to kinds.
+/// interval from seconds to ticks (rounded down), building names to kinds, and
+/// `base_level_<N>` in the build and expand orders to a [`BuildStep::BaseLevel`].
 ///
 /// # Errors
-/// An interval under one tick, a negative distance or target cost, or an unknown or unproducible building
-/// name.
+/// An interval under one tick, a negative distance or target cost, an unknown or unproducible
+/// building name, or a base level the rules do not raise a base to.
 pub fn to_ai_config(def: &AiDef, rules: &Rules) -> Result<AiConfig, DataError> {
     let value = |message: String| DataError::Value {
         file: AI_FILE.into(),
@@ -48,20 +49,31 @@ pub fn to_ai_config(def: &AiDef, rules: &Rules) -> Result<AiConfig, DataError> {
             def.think_interval
         ))
     })?;
-    let kinds = |field: &str, names: &[String]| -> Result<Vec<_>, DataError> {
-        (names.iter())
-            .map(|name| {
-                rules
-                    .building_kind(name)
-                    .filter(|&k| rules.building(k).is_some_and(|t| t.recipe.is_some()))
-                    .ok_or_else(|| {
-                        value(format!(
-                            "{field}: '{name}' is no building type with a recipe"
-                        ))
-                    })
+    let kind = |field: &str, name: &String| {
+        (rules.building_kind(name))
+            .filter(|&k| rules.building(k).is_some_and(|t| t.recipe.is_some()))
+            .ok_or_else(|| {
+                value(format!(
+                    "{field}: '{name}' is no building type with a recipe"
+                ))
             })
-            .collect()
     };
+    let steps = |field: &str, names: &[String]| {
+        (names.iter())
+            .map(|name| match base_level(name) {
+                Some(level) if (BaseLevel(2)..=rules.top_base_level()).contains(&level) => {
+                    Ok(BuildStep::BaseLevel(level))
+                }
+                Some(_) => Err(value(format!(
+                    "{field}: '{name}' is no level the rules raise a base to (2 to {})",
+                    rules.top_base_level().0
+                ))),
+                None => kind(field, name).map(BuildStep::Building),
+            })
+            .collect::<Result<Vec<_>, _>>()
+    };
+    let build_order = steps("build_order", &def.build_order)?;
+    let expand_order = steps("expand_order", &def.expand_order)?;
     let t = &def.targets;
     let distances = [
         def.muster_radius,
@@ -82,8 +94,8 @@ pub fn to_ai_config(def: &AiDef, rules: &Rules) -> Result<AiConfig, DataError> {
     }
     Ok(AiConfig {
         think_interval,
-        build_order: kinds("build_order", &def.build_order)?,
-        expand_order: kinds("expand_order", &def.expand_order)?,
+        build_order,
+        expand_order,
         expand_credits: def.expand_credits,
         harvesters_per_refinery: def.harvesters_per_refinery,
         first_wave: def.first_wave,
@@ -111,6 +123,18 @@ pub fn to_ai_config(def: &AiDef, rules: &Rules) -> Result<AiConfig, DataError> {
         rally_distance: def.rally_distance,
         high_ground_search: def.high_ground_search,
     })
+}
+
+/// The name a build order gives the upgrade of a base to a level: `base_level_<level>`.
+const BASE_LEVEL_PREFIX: &str = "base_level_";
+
+/// The base level a build order step names (`base_level_2`), if it names one rather than a
+/// building.
+fn base_level(name: &str) -> Option<BaseLevel> {
+    name.strip_prefix(BASE_LEVEL_PREFIX)?
+        .parse()
+        .ok()
+        .map(BaseLevel)
 }
 
 /// Loads `ai.ron` from `dir` for `rules`.
@@ -169,6 +193,31 @@ mod tests {
         let mut file = shipped;
         file.easy.think_interval = "0.01".parse().expect("decimal");
         assert!(problem(&file, &rules).starts_with("easy: think_interval"));
+    }
+
+    #[test]
+    fn the_build_order_names_base_levels() {
+        let rules = load_shipped_rules().expect("shipped");
+        let mut def = parse_ai(&read(AI_FILE)).expect("parses").hard;
+        def.build_order = vec!["refinery".into(), "base_level_3".into()];
+        let config = to_ai_config(&def, &rules).expect("fits");
+        let refinery = rules.building_kind("refinery").expect("shipped");
+        assert_eq!(
+            config.build_order,
+            [
+                BuildStep::Building(refinery),
+                BuildStep::BaseLevel(BaseLevel(3))
+            ]
+        );
+        for wrong in ["base_level_1", "base_level_4", "base_level_x"] {
+            def.build_order = vec![wrong.into()];
+            let file = AiFile {
+                easy: def.clone(),
+                medium: def.clone(),
+                hard: def.clone(),
+            };
+            assert!(problem(&file, &rules).contains(wrong), "{wrong}");
+        }
     }
 
     #[test]
