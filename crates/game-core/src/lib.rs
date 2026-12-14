@@ -39,6 +39,7 @@ pub mod world;
 pub use ai::{Ai, AiConfig, TargetWorth};
 pub use base::building::{Building, BuildingId, PlaceError};
 pub use base::economy::{Harvest, Job, Threat};
+pub use base::level::Lock;
 pub use base::power::Power;
 pub use base::production::{Item, Production, QUEUE_LIMIT};
 pub use command::{Command, Order};
@@ -51,8 +52,9 @@ pub use map::{Map, Terrain, Tile};
 pub use outcome::{Outcome, Standing};
 pub use rng::Rng;
 pub use rules::{
-    ArmourKind, BuildingKind, BuildingType, Flight, HarvesterStats, HighGround, PlayerId, Recipe,
-    Rules, RulesChangeError, RulesError, StormType, UnitKind, UnitType, WeaponKind, WeaponType,
+    ArmourKind, BaseLevel, BaseLevels, BuildingKind, BuildingType, Flight, HarvesterStats,
+    HighGround, LevelUpgrade, PlayerId, Recipe, Rules, RulesChangeError, RulesError, StormType,
+    UnitKind, UnitType, WeaponKind, WeaponType,
 };
 pub use storm::Storm;
 pub use units::combat::{ArcPath, Course, Projectile, ProjectileId, Target};

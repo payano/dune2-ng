@@ -28,6 +28,9 @@ pub enum RulesChangeError {
     Role(String),
     /// A type's recipe was added or removed, or is now made at another building.
     MadeAt(String),
+    /// The base levels were added or removed, changed in number, or are now made at another
+    /// building (players hold levels and queue upgrades by number).
+    BaseLevels,
 }
 
 impl fmt::Display for RulesChangeError {
@@ -57,6 +60,10 @@ impl fmt::Display for RulesChangeError {
                 f,
                 "`{name}`: a running game keeps whether and where it is made"
             ),
+            RulesChangeError::BaseLevels => write!(
+                f,
+                "a running game keeps its number of base levels and where they are made"
+            ),
         }
     }
 }
@@ -64,7 +71,8 @@ impl Rules {
     /// Whether `new` can replace these rules in a running world ([`Command::SetRules`]):
     /// valid, and keeping every type and what a world builds around it (see
     /// [`RulesChangeError`]). Everything else may change: speeds, health, costs, times,
-    /// power, sight, damage, ranges and the global values.
+    /// power, sight, damage, ranges, the base levels things need and the upgrades' needs, and
+    /// the global values.
     ///
     /// [`Command::SetRules`]: crate::Command::SetRules
     ///
@@ -119,6 +127,10 @@ impl Rules {
             if made_at(&old.recipe) != made_at(&ty.recipe) {
                 return Err(RulesChangeError::MadeAt(name()));
             }
+        }
+        let levels = |r: &Rules| r.base_levels.as_ref().map(|l| (l.at, l.upgrades.len()));
+        if levels(self) != levels(new) {
+            return Err(RulesChangeError::BaseLevels);
         }
         Ok(())
     }

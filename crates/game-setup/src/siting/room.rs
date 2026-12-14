@@ -50,7 +50,7 @@ fn room_kinds(world: &World, yard: BuildingKind) -> Vec<BuildingKind> {
     (rules.made_at(yard).into_iter())
         .filter_map(|item| match item {
             Item::Building(kind) => Some(kind),
-            Item::Unit(_) => None,
+            Item::Unit(_) | Item::BaseLevel(_) => None,
         })
         .filter(|&kind| rules.building(kind).is_some_and(|t| !t.wall))
         .collect()

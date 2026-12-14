@@ -118,7 +118,7 @@ fn unit_menu(rules: &Rules, kind: crate::rules::BuildingKind) -> Option<Vec<Unit
         .into_iter()
         .filter_map(|item| match item {
             Item::Unit(kind) => Some(kind),
-            Item::Building(_) => None,
+            Item::Building(_) | Item::BaseLevel(_) => None,
         })
         .collect();
     (!units.is_empty()).then_some(units)

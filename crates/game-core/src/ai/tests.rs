@@ -5,7 +5,7 @@ use super::*;
 use crate::base::production::Item;
 use crate::command::Order;
 use crate::map::{Map, Terrain};
-use crate::rules::{BuildingKind, BuildingType, Recipe, Rules, UnitKind};
+use crate::rules::{BaseLevel, BuildingKind, BuildingType, Recipe, Rules, UnitKind};
 use alloc::string::ToString;
 
 pub(super) const P0: PlayerId = PlayerId(0);
@@ -39,6 +39,7 @@ pub(super) fn rules() -> Rules {
         made_at: FACTORY,
         cost: 1000,
         ticks: 20,
+        needs_base: BaseLevel::FIRST,
     });
     rules
 }

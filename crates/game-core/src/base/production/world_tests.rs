@@ -6,6 +6,7 @@ use super::*;
 use crate::base::building::BuildingId;
 use crate::command::Command;
 use crate::map::{Map, Terrain};
+use crate::rules::BaseLevel;
 use crate::rules::PlayerId;
 use crate::rules::tests::rules;
 use crate::world::World;
@@ -391,6 +392,7 @@ fn a_player_without_a_yard_makes_one_at_the_factory() {
         made_at: factory_kind,
         cost: 400,
         ticks: 8,
+        needs_base: BaseLevel::FIRST,
     });
     assert!(rules.is_builder(yard_kind) && !rules.is_builder(factory_kind));
     let yard = Item::Building(yard_kind);

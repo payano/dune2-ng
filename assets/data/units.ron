@@ -21,6 +21,8 @@
 //     at:   the building type whose queue makes it.
 //     cost: credits, paid a little each tick of production.
 //     time: seconds at 1x game speed (rounded down to whole ticks).
+//     needs_base: the base level its owner must have to make it (default 1; levels are in
+//                 buildings.ron).
 #![enable(implicit_some)]
 (
     units: [
@@ -60,7 +62,7 @@
             armour: "light",
             weapon: "rockets",
             sight: 7,
-            build: (at: "factory", cost: 450, time: "11"),
+            build: (at: "factory", cost: 450, time: "11", needs_base: 2),
         ),
         (
             // Slow, long range: shells bases and slow columns from beyond turret range; raiders
@@ -71,7 +73,7 @@
             armour: "light",
             weapon: "howitzer",
             sight: 8,
-            build: (at: "factory", cost: 550, time: "13"),
+            build: (at: "factory", cost: 550, time: "13", needs_base: 3),
         ),
     ],
 )

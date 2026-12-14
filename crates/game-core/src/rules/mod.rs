@@ -15,6 +15,7 @@
 mod change;
 mod hash;
 mod high_ground;
+mod levels;
 mod validate;
 
 #[cfg(test)]
@@ -28,6 +29,7 @@ use crate::fx::Fx;
 
 pub use change::RulesChangeError;
 pub use high_ground::HighGround;
+pub use levels::{BaseLevel, BaseLevels, LevelUpgrade};
 pub use validate::RulesError;
 
 /// A player (owner of units and buildings). Player 0 is the local player in single-player.
@@ -167,6 +169,9 @@ pub struct Recipe {
     /// Production time in ticks at full speed. Positive, except for walls
     /// ([`BuildingType::wall`]), which are never produced and have `0`.
     pub ticks: u32,
+    /// The base level its owner must have reached to queue it and while it is made (see
+    /// [`level`](crate::base::level)); [`BaseLevel::FIRST`] for what every base can make.
+    pub needs_base: BaseLevel,
 }
 
 /// What a harvesting unit carries and how fast it loads and unloads. Rates are per second of
@@ -253,6 +258,9 @@ pub struct Rules {
     /// The storms of games that have them on; `None` for rules without storms, which no game
     /// with these rules sees (see [`storm`](crate::storm)).
     pub storm: Option<StormType>,
+    /// How bases are raised to higher levels, which unlock what needs them
+    /// ([`Recipe::needs_base`]); `None` for rules where every base stays at level 1.
+    pub base_levels: Option<BaseLevels>,
 }
 
 impl Rules {
@@ -322,11 +330,12 @@ impl Rules {
         match item {
             Item::Unit(kind) => self.unit(kind)?.recipe,
             Item::Building(kind) => self.building(kind)?.recipe,
+            Item::BaseLevel(level) => self.level_recipe(level),
         }
     }
 
     /// Everything a `producer` building makes, its queue's items: unit types first, then
-    /// building types other than walls, each in table order.
+    /// building types other than walls, each in table order, then base levels, lowest first.
     #[must_use]
     pub fn made_at(&self, producer: BuildingKind) -> Vec<Item> {
         let at = |recipe: &Option<Recipe>| recipe.is_some_and(|r| r.made_at == producer);
@@ -340,7 +349,8 @@ impl Rules {
                     .ok()
                     .map(|i| Item::Building(BuildingKind(i)))
             });
-        units.chain(buildings).collect()
+        let levels = self.levels_made_at(producer).map(Item::BaseLevel);
+        units.chain(buildings).chain(levels).collect()
     }
 
     /// The wall kinds a `producer` building lets its owner place, in table order (walls are
@@ -361,6 +371,7 @@ impl Rules {
         let at = |recipe: &Option<Recipe>| recipe.is_some_and(|r| r.made_at == kind);
         self.units.iter().any(|u| at(&u.recipe))
             || self.buildings.iter().any(|b| !b.wall && at(&b.recipe))
+            || self.levels_made_at(kind).next().is_some()
     }
 
     /// Whether `kind` is a base's builder (the construction yard): it makes buildings and no

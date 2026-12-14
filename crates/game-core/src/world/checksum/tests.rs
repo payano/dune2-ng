@@ -4,7 +4,7 @@ use crate::base::economy::{Harvest, Threat};
 use crate::fx::{Fx, FxVec};
 use crate::map::Terrain;
 use crate::rules::tests::rules;
-use crate::rules::{BuildingKind, PlayerId, UnitKind};
+use crate::rules::{BaseLevel, BuildingKind, PlayerId, UnitKind};
 use crate::storm::Storm;
 use crate::units::combat::{self, ArcPath};
 use crate::world::UnitId;
@@ -56,6 +56,8 @@ fn small_scenario() -> World {
         }),
         next: 7,
     };
+    // Player 1 at base level 2, as if they had upgraded (these rules have no levels).
+    world.base_levels = vec![BaseLevel::FIRST, BaseLevel(2)];
     world
 }
 
@@ -140,7 +142,7 @@ fn checksum_matches_frozen_value() {
             expires: 90,
         }]
     );
-    assert_eq!(world.checksum(), 0x069c_0524_0a35_58da);
+    assert_eq!(world.checksum(), 0x52ab_0b78_56b7_f849);
 }
 
 /// Half a tile in raw units.

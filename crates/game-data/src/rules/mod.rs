@@ -1,6 +1,7 @@
 //! The data files converted into the simulation's rule tables ([`to_rules`]), and loading
 //! them from a directory.
 
+mod levels;
 mod tables;
 #[cfg(test)]
 mod tests;
@@ -14,6 +15,7 @@ use crate::{
     BUILDINGS_FILE, BuildingsFile, DataError, Decimal, UNITS_FILE, UnitsFile, WEAPONS_FILE,
     WeaponsFile, find_data_dir, parse_buildings, parse_units, parse_weapons,
 };
+use levels::base_levels;
 use tables::{Names, building_types, storm_type, unit_types, weapon_types};
 
 /// Converts parsed files into the simulation's rule tables and validates them.
@@ -21,8 +23,9 @@ use tables::{Names, building_types, storm_type, unit_types, weapon_types};
 /// Speeds (of units, projectiles and the storm) go from tiles per second to tiles per tick
 /// (÷ [`TICKS_PER_SECOND`](game_core::TICKS_PER_SECOND)), rounded toward zero to a raw fixed-point unit
 /// ([`Decimal::to_fx_per`]). Production, reload, wreck, ruin and threat times, and the storm's
-/// interval, duration and calm, go from seconds to ticks, rounded down; `at`, `armour` and
-/// `weapon` names, and the armour names in `versus`, are looked up in their tables.
+/// interval, duration and calm, and the base level upgrades' times, go from seconds to ticks,
+/// rounded down; `at`, `armour`, `weapon` and `needs` names, and the armour names in
+/// `versus`, are looked up in their tables.
 ///
 /// # Errors
 /// A value out of range, an unknown name, or tables [`Rules::validate`] rejects.
@@ -50,6 +53,7 @@ pub fn to_rules(
             range: distance("high_ground_range", weapons.high_ground_range)?,
         },
         storm: storm_type(weapons, &names)?,
+        base_levels: base_levels(buildings.base_levels.as_ref(), &names)?,
     };
     rules
         .validate()

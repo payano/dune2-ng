@@ -51,6 +51,10 @@ pub enum RulesError {
     BadSight(String),
     /// A wall that is not 1×1, or not made at a building with a `0`-tick recipe.
     BadWall(String),
+    /// Base levels made at a building that does not exist or is a wall, an upgrade without
+    /// time or needing such a building, 255 levels or more, or a recipe that needs a level the
+    /// rules do not have.
+    BadBaseLevels,
 }
 
 impl fmt::Display for RulesError {
@@ -125,6 +129,11 @@ impl fmt::Display for RulesError {
             RulesError::BadSight(name) => {
                 write!(f, "`{name}`: sight must be 1..={} tiles", Rules::MAX_SIGHT)
             }
+            RulesError::BadBaseLevels => write!(
+                f,
+                "base levels: upgrades must take time, be made at and need existing buildings \
+                 that are no walls, and every `needs_base` must be a level the rules have"
+            ),
             RulesError::BadWall(name) => write!(
                 f,
                 "wall `{name}`: must be 1x1 with a build recipe and no build time"
@@ -177,7 +186,7 @@ impl Rules {
         self.validate_storm()
     }
 
-    /// The production part of [`Rules::validate`]: walls and recipes.
+    /// The production part of [`Rules::validate`]: walls, recipes and base levels.
     fn validate_production(&self) -> Result<(), RulesError> {
         let bad_recipe = |recipe: &Option<Recipe>, wall: bool| {
             recipe.is_some_and(|r| (r.ticks == 0) != wall || self.building(r.made_at).is_none())
@@ -196,6 +205,9 @@ impl Rules {
             .find(|b| bad_recipe(&b.recipe, b.wall))
         {
             return Err(RulesError::BadRecipe(b.name.clone()));
+        }
+        if !self.base_levels_fit() {
+            return Err(RulesError::BadBaseLevels);
         }
         Ok(())
     }

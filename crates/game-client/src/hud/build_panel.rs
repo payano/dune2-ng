@@ -122,6 +122,7 @@ pub fn item_name(rules: &Rules, item: Item) -> String {
     let name = match item {
         Item::Unit(kind) => rules.unit(kind).map(|t| t.name.as_str()),
         Item::Building(kind) => rules.building(kind).map(|t| t.name.as_str()),
+        Item::BaseLevel(level) => return format!("Base level {}", level.0),
     };
     display_name(name.unwrap_or("?"))
 }
@@ -134,7 +135,7 @@ pub fn power_note(rules: &Rules, item: Item) -> String {
             p if p > 0 => format!("+{p} power"),
             p => format!("{p} power"),
         },
-        Item::Unit(_) => String::new(),
+        Item::Unit(_) | Item::BaseLevel(_) => String::new(),
     }
 }
 

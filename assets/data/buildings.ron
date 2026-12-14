@@ -26,6 +26,17 @@
 //           owner places it. A wall needs one of these to be placed.
 //     cost: credits, paid a little each tick of production (a wall's when it is placed).
 //     time: seconds at 1x game speed (rounded down to whole ticks); left out for walls.
+//     needs_base: the base level its owner must have to make it (default 1).
+//
+//   base_levels:    how a base goes up from level 1, where every player starts (leave out for
+//                   none). A level unlocks everything that needs it, in all files. A player who
+//                   loses their last `at` building drops back to level 1: what they have stays,
+//                   and what is queued that needs a higher level is paid back.
+//     at:       the building type whose queue makes the upgrades.
+//     upgrades: to level 2 first, then 3, and so on; each:
+//       cost:  credits, paid a little each tick of production.
+//       time:  seconds at 1x game speed.
+//       needs: building types that must stand to make it (default none).
 #![enable(implicit_some)]
 (
     build_distance: 2,
@@ -90,4 +101,11 @@
             build: (at: "construction_yard", cost: 25),
         ),
     ],
+    base_levels: (
+        at: "construction_yard",
+        upgrades: [
+            (cost: 1000, time: "25", needs: ["refinery", "factory"]),
+            (cost: 2000, time: "40", needs: ["refinery", "factory"]),
+        ],
+    ),
 )

@@ -30,7 +30,7 @@ use crate::map::Map;
 use crate::map::vision::{Sighting, Vision};
 use crate::outcome::Standing;
 use crate::rng::Rng;
-use crate::rules::{PlayerId, Rules, UnitKind};
+use crate::rules::{BaseLevel, PlayerId, Rules, UnitKind};
 use crate::storm::Weather;
 use crate::units::combat::TargetGrid;
 use crate::units::combat::{Projectile, Target};
@@ -128,6 +128,9 @@ pub struct World {
     /// Credits per player, indexed by [`PlayerId`]; players past the end have none. Grows
     /// when a player beyond it first gains credits.
     credits: Vec<u32>,
+    /// Base level per player, indexed by [`PlayerId`]; players past the end are at level 1
+    /// (see [`level`](crate::base::level)). Grows when a player beyond it first goes up a level.
+    pub(crate) base_levels: Vec<BaseLevel>,
     /// Units waiting for a path, in the order they asked but for the front one, whose turn
     /// it is (see `paths`); its search may be under way in `pathfinder`. A unit appears at
     /// most once.
@@ -198,6 +201,7 @@ impl World {
             buildings: Vec::new(),
             next_building_id: 0,
             credits: Vec::new(),
+            base_levels: Vec::new(),
             path_queue: VecDeque::new(),
             path_turn: None,
             path_nodes: 0,
@@ -329,10 +333,12 @@ impl World {
     ///    and `SetRally` change a producer's queue and rally point ([`production`](crate::base::production)). Then
     ///    orders that are done end, and queued ones start.
     /// 3. **Production**, in building id order: the first item of each queue advances one
-    ///    tick if its owner's power allows it this tick ([`power`](crate::base::power)) and they
-    ///    can pay the tick's share; a finished unit rolls out and, unless it
+    ///    tick if its owner's power allows it this tick ([`power`](crate::base::power)), they
+    ///    can pay the tick's share and have the base level and buildings it needs
+    ///    ([`level`](crate::base::level)); a finished unit rolls out and, unless it
     ///    is a harvester, is ordered to the rally point like a `Move` of one unit
-    ///    ([`production`](crate::base::production)).
+    ///    ([`production`](crate::base::production)); a finished level upgrade raises its
+    ///    owner's base level.
     /// 4. **Economy**, in id order: every harvester runs one tick of its loop (see
     ///    [`economy`](crate::base::economy)): gathers or unloads, or gives itself a move order, which joins the path
     ///    queue like a player's (or, while its owner has threats on record, comes with its
@@ -363,7 +369,8 @@ impl World {
     /// 11. **Storms**, if the game has them: the storm under way drifts, or one forms after
     ///     the calm, and hits everything in reach when it is time ([`storm`](crate::storm)).
     /// 12. Units and buildings with no health left are removed; a building's tiles become
-    ///     passable and the pathfinder is refreshed.
+    ///     passable and the pathfinder is refreshed. A player left without a construction
+    ///     yard drops to base level 1 ([`level`](crate::base::level)).
     /// 13. Increments [`World::tick`].
     ///
     /// # Blocked moves
@@ -395,6 +402,7 @@ impl World {
         self.run_projectiles();
         self.run_storms();
         self.remove_dead();
+        self.drop_lost_levels();
         self.check_defeats();
         self.update_vision();
         self.tick += 1;

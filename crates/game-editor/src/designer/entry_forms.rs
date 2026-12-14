@@ -185,6 +185,7 @@ fn build_rows(f: &mut Form<'_>, build: &mut Option<BuildDef>, wall: bool, lists:
                 at: lists.buildings.first().cloned().unwrap_or_default(),
                 cost: 100,
                 time: (!wall).then(|| "10".parse().expect("a decimal")),
+                needs_base: game_core::BaseLevel::FIRST.0,
             });
         }
         (false, Some(_)) => *build = None,

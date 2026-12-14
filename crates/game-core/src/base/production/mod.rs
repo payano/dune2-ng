@@ -1,4 +1,5 @@
-//! Production: queues on producer buildings that turn credits into units and buildings.
+//! Production: queues on producer buildings that turn credits into units, buildings and base
+//! levels.
 //!
 //! A unit or building type with a [`Recipe`] is made at a building of the recipe's
 //! `made_at` kind, a *producer*. Every building carries a [`Production`] state; only
@@ -18,6 +19,9 @@
 //!   Tiles without a unit on them come first; if no passable tile touches the producer, the
 //!   unit waits inside and the queue with it. A rolled-out unit drives to the rally point,
 //!   except harvesters, which start harvesting.
+//! - **Locks**: an item is queued, and advances, only while its owner has the base level and
+//!   buildings it needs ([`level`](crate::base::level)).
+//! - **Finished level upgrade**: its owner's base reaches that level.
 //! - **Finished building**: it is *ready* and waits at the head of the queue, holding the
 //!   queue up, until its owner places it ([`Command::PlaceBuilding`](crate::Command::PlaceBuilding)),
 //!   which takes the ready building from the owner's producer with the lowest id holding one.
@@ -34,7 +38,7 @@ mod world;
 use alloc::vec::Vec;
 
 use crate::fx::FxVec;
-use crate::rules::{BuildingKind, Recipe, Rules, UnitKind};
+use crate::rules::{BaseLevel, BuildingKind, Recipe, Rules, UnitKind};
 
 pub use exit::exit_tile;
 
@@ -48,6 +52,8 @@ pub enum Item {
     Unit(UnitKind),
     /// A building of this type, placed by its owner once ready.
     Building(BuildingKind),
+    /// The upgrade of its owner's base to this level (see [`level`](crate::base::level)).
+    BaseLevel(BaseLevel),
 }
 
 /// A building's production queue and rally point. Empty for buildings that make nothing.
@@ -134,6 +140,7 @@ mod tests {
             made_at: BuildingKind(0),
             cost,
             ticks,
+            needs_base: BaseLevel::FIRST,
         }
     }
 
