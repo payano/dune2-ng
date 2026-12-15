@@ -274,3 +274,73 @@ impl World {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use core::error::Error;
+
+    use super::*;
+    use crate::base::building::tests::rock_map;
+    use crate::rules::tests::rules;
+
+    const P0: PlayerId = PlayerId(0);
+    const P1: PlayerId = PlayerId(1);
+    /// Kinds of the test rules: 3×3 yard, 2×2 plant (500 hit points), 1×1 post.
+    const YARD: BuildingKind = BuildingKind(0);
+    const PLANT: BuildingKind = BuildingKind(1);
+    const POST: BuildingKind = BuildingKind(2);
+
+    #[test]
+    fn a_refusal_by_rule_keeps_the_rule_as_its_cause() {
+        let refusal = Refusal::Rule(PlaceError::Ore);
+        let cause = refusal
+            .source()
+            .and_then(|e| e.downcast_ref::<PlaceError>());
+        assert_eq!(cause, Some(&PlaceError::Ore));
+        assert!(Refusal::Credits.source().is_none());
+    }
+
+    #[test]
+    fn only_a_ready_building_of_the_owner_waits_to_be_put_down() {
+        let mut world = World::new(rules(), rock_map(10, 10), 1);
+        let yard = world.spawn_building(P0, YARD, (0, 0)).expect("rock");
+        assert!(!world.has_to_place(P0, POST), "nothing made yet");
+        world.stock(yard, POST);
+        assert!(world.has_to_place(P0, POST));
+        assert!(!world.has_to_place(P0, PLANT), "another kind");
+        assert!(!world.has_to_place(P1, POST), "another player");
+        assert!(!world.has_to_place(P0, BuildingKind(9)), "no such kind");
+    }
+
+    #[test]
+    fn putting_a_building_numbers_it_and_blocks_its_tiles() {
+        let mut world = World::new(rules(), rock_map(10, 10), 1);
+        let first = world.put(P0, YARD, (0, 0), false).expect("rock");
+        let plant = world.put(P0, PLANT, (5, 5), false).expect("rock");
+        assert_eq!((first, plant), (BuildingId(0), BuildingId(1)));
+        let building = world.building(plant).expect("placed");
+        assert_eq!((building.origin, building.health), ((5, 5), 500));
+        let blocked: Vec<(i32, i32)> = Footprint::new((4, 4), (4, 4))
+            .tiles()
+            .filter(|&(x, y)| world.map().is_blocked(x, y))
+            .collect();
+        assert_eq!(blocked, [(5, 5), (6, 5), (5, 6), (6, 6)]);
+        // A refused one changes nothing and uses up no id.
+        let before = world.checksum();
+        assert_eq!(
+            world.put(P0, POST, (6, 6), false),
+            Err(PlaceError::Building)
+        );
+        assert_eq!(world.checksum(), before);
+        assert_eq!(world.put(P0, POST, (9, 9), false), Ok(BuildingId(2)));
+    }
+
+    #[test]
+    fn a_wall_line_of_an_unknown_kind_is_refused_tile_by_tile() {
+        let mut world = World::new(rules(), rock_map(10, 10), 1);
+        world.spawn_building(P0, YARD, (0, 0)).expect("rock");
+        let unknown = Err(Refusal::Rule(PlaceError::UnknownKind));
+        let verdicts = world.check_wall_line(P0, BuildingKind(9), &[(4, 0), (5, 0)]);
+        assert_eq!(verdicts, [unknown, unknown]);
+    }
+}

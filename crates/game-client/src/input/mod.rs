@@ -70,3 +70,65 @@ pub fn cursor_free(mode: Option<Res<CursorMode>>) -> bool {
 /// buttons and keys they use, so a click that places does not also select.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CursorInputSet;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mode_names_the_building_or_producer_it_works_for() {
+        let place = CursorMode::Place(BuildingKind(3));
+        let rally = CursorMode::Rally(BuildingId(7));
+        assert_eq!(place.placing(), Some(BuildingKind(3)));
+        assert_eq!(rally.rally(), Some(BuildingId(7)));
+        for other in [CursorMode::Select, CursorMode::AttackMove, rally] {
+            assert_eq!(other.placing(), None, "{other:?}");
+        }
+        for other in [CursorMode::Select, CursorMode::AttackMove, place] {
+            assert_eq!(other.rally(), None, "{other:?}");
+        }
+    }
+
+    /// Updates that let a system gated by [`cursor_free`] run.
+    #[derive(Resource, Default)]
+    struct Runs(u32);
+
+    fn count(mut runs: ResMut<Runs>) {
+        runs.0 += 1;
+    }
+
+    /// An app with `count` gated by [`cursor_free`], and `mode` if one is given.
+    fn app(mode: Option<CursorMode>) -> App {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<Runs>()
+            .add_systems(Update, count.run_if(cursor_free));
+        if let Some(mode) = mode {
+            app.insert_resource(mode);
+        }
+        app
+    }
+
+    fn runs(app: &mut App) -> u32 {
+        app.update();
+        app.world().resource::<Runs>().0
+    }
+
+    #[test]
+    fn the_cursor_is_free_only_when_no_mode_holds_it() {
+        assert_eq!(runs(&mut app(None)), 1, "no mode resource at all");
+        assert_eq!(runs(&mut app(Some(CursorMode::Select))), 1);
+        for held in [
+            CursorMode::Place(BuildingKind(0)),
+            CursorMode::Rally(BuildingId(0)),
+            CursorMode::AttackMove,
+        ] {
+            assert_eq!(runs(&mut app(Some(held))), 0, "{held:?}");
+        }
+        // Ending the mode frees the cursor again.
+        let mut placing = app(Some(CursorMode::Place(BuildingKind(0))));
+        assert_eq!(runs(&mut placing), 0);
+        placing.insert_resource(CursorMode::Select);
+        assert_eq!(runs(&mut placing), 1);
+    }
+}

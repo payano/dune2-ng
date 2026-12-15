@@ -84,3 +84,31 @@ fn silos(m: &mut MeshBuilder, w: f32, d: f32, top: f32) {
         METAL,
     );
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Team-coloured triangles of the silos of a `w` × 2 refinery: one dome per silo.
+    fn domes(w: f32) -> usize {
+        let mut m = MeshBuilder::new();
+        silos(&mut m, w, 2.0, 0.5);
+        m.build().team.triangles()
+    }
+
+    #[test]
+    fn there_is_a_silo_for_every_tile_of_width() {
+        assert!(domes(1.0) > 0);
+        assert_eq!(domes(3.0), 3 * domes(1.0));
+        assert_eq!(domes(4.0), 4 * domes(1.0));
+    }
+
+    #[test]
+    fn the_silos_stand_along_the_north_side() {
+        let mut m = MeshBuilder::new();
+        silos(&mut m, 3.0, 2.0, 0.5);
+        let (lo, hi) = m.build().bounds().expect("not empty");
+        assert!(lo.z >= -1.0, "{lo}: on the footprint");
+        assert!(lo.z + hi.z < 0.0, "{lo} {hi}: mostly in the north half");
+    }
+}

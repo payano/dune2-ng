@@ -60,3 +60,32 @@ fn configure_gizmos(mut store: ResMut<GizmoConfigStore>) {
     let (streak, _) = store.config_mut::<StreakGizmos>();
     streak.line.width = 3.0;
 }
+
+#[cfg(test)]
+mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+
+    use super::*;
+
+    #[test]
+    fn bar_backs_frame_their_fills_and_the_fills_draw_in_front() {
+        // The groups alone: the plugin's gizmo meshes need the renderer.
+        let mut store = GizmoConfigStore::default();
+        store.insert(GizmoConfig::default(), BarBackGizmos);
+        store.insert(GizmoConfig::default(), BarGizmos);
+        store.insert(GizmoConfig::default(), StreakGizmos);
+        let mut world = World::new();
+        world.insert_resource(store);
+        world
+            .run_system_once(configure_gizmos)
+            .expect("the store is there");
+        let store = world.resource::<GizmoConfigStore>();
+        let (back, _) = store.config::<BarBackGizmos>();
+        let (fill, _) = store.config::<BarGizmos>();
+        let (streak, _) = store.config::<StreakGizmos>();
+        assert!(back.line.width > fill.line.width);
+        // A more negative bias draws nearer the camera.
+        assert!(fill.depth_bias < back.depth_bias);
+        assert!(streak.line.width > 0.0);
+    }
+}
