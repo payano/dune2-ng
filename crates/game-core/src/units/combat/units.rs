@@ -250,7 +250,7 @@ mod tests {
             w.step(&[]);
         }
         assert_eq!(w.next_projectile_id, 40, "no shot more than needed");
-        assert!(w.projectiles().is_empty());
+        assert_eq!(w.projectiles(), []);
         assert_eq!(w.unit(gun).expect("alive").aim, None);
     }
 
@@ -267,7 +267,7 @@ mod tests {
         for _ in 0..50 {
             w.step(&[]);
         }
-        assert!(w.projectiles().is_empty());
+        assert_eq!(w.projectiles(), []);
         assert_eq!(w.next_projectile_id, 0);
         assert_eq!(health(&w, far), Some(200));
         assert_eq!(w.unit(gun).expect("alive").pos, at(1, 1));
@@ -368,7 +368,7 @@ mod tests {
         // In range, but the ridge is in the way: it drives round instead of firing.
         let spot = w.unit(gun).expect("alive").target.expect("driving");
         assert!(spot.y > Fx::from_int(3), "south of the ridge: {spot:?}");
-        assert!(w.projectiles().is_empty());
+        assert_eq!(w.projectiles(), []);
         for _ in 0..200 {
             w.step(&[]);
             for event in w.events() {
@@ -434,7 +434,7 @@ mod tests {
             false,
         )]);
         assert!(w.unit(mortar).expect("alive").target.is_some(), "driving");
-        assert!(w.projectiles().is_empty());
+        assert_eq!(w.projectiles(), []);
         for _ in 0..200 {
             w.step(&[]);
             for event in w.events() {

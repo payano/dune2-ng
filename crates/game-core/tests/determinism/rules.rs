@@ -23,6 +23,10 @@ pub(crate) const WALL: BuildingKind = BuildingKind(5);
 /// Wrecks last 15 s and ruins 25 s, well within the run, so some are cleared. Storms of 3 tiles
 /// last 20 s after 15 s of calm, so several cross the map in the run. Base levels: the yard
 /// upgrades to level 2 and 3 (with a refinery standing); the racer needs level 2.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one rules table, read top to bottom; splitting it would scatter the scenario's numbers"
+)]
 pub(crate) fn rules() -> Rules {
     let made_needing = |made_at, cost, ticks, needs_base| {
         Some(Recipe {

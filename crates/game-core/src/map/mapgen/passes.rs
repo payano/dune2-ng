@@ -288,11 +288,11 @@ mod tests {
         let (grid, mountain) = grid_of(&[
             "........", ".^^^^...", ".^..^...", ".^..^...", ".^..^...", ".^^^^...",
         ]);
-        assert!(passes(grid, &mountain).is_empty());
+        assert_eq!(passes(grid, &mountain), []);
         let (grid, mountain) = grid_of(&["....", ".^^.", "...."]);
-        assert!(passes(grid, &mountain).is_empty());
+        assert_eq!(passes(grid, &mountain), []);
         let (grid, mountain) = grid_of(&["^^", "^^"]);
-        assert!(passes(grid, &mountain).is_empty());
+        assert_eq!(passes(grid, &mountain), []);
     }
 
     #[test]
@@ -306,7 +306,7 @@ mod tests {
             "..........",
         ]);
         let pass = passes(grid, &mountain);
-        assert!(!pass.is_empty());
+        assert_ne!(pass, []);
         let opened: Vec<bool> = (0..grid.len())
             .map(|i| mountain[i] && !pass.contains(&i))
             .collect();

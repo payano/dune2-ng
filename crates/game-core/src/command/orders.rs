@@ -298,7 +298,7 @@ mod tests {
         }
         assert_eq!(visited, [a, b, c]);
         assert_eq!(unit(&world, id).order, None);
-        assert!(unit(&world, id).queue.is_empty());
+        assert_eq!(unit(&world, id).queue, []);
     }
 
     #[test]
@@ -307,7 +307,7 @@ mod tests {
         let id = world.spawn_with_speed(centre(1, 1), Fx::ZERO);
         world.step(&[queue_move(&[id], centre(5, 5))]);
         assert_eq!(unit(&world, id).target, Some(centre(5, 5)));
-        assert!(unit(&world, id).queue.is_empty());
+        assert_eq!(unit(&world, id).queue, []);
         world.step(&[
             queue_move(&[id], centre(6, 6)),
             queue_move(&[id], centre(7, 7)),
@@ -316,7 +316,7 @@ mod tests {
         // A plain order drops the queue and goes at once.
         world.step(&[move_to(&[id], centre(2, 8))]);
         assert_eq!(unit(&world, id).target, Some(centre(2, 8)));
-        assert!(unit(&world, id).queue.is_empty());
+        assert_eq!(unit(&world, id).queue, []);
         // An order to an impassable tile is ignored whole: the queue stays too.
         world.step(&[queue_move(&[id], centre(6, 6))]);
         world.step(&[move_to(&[id], centre(-1, 3))]);

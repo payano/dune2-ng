@@ -2,7 +2,7 @@
 
 use super::Fx;
 
-/// SplitMix64: a tiny deterministic generator, so property tests need no external crates
+/// `SplitMix64`: a tiny deterministic generator, so property tests need no external crates
 /// and do not depend on the simulation's `Rng`.
 pub(super) struct TestRng(pub(super) u64);
 

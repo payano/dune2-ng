@@ -311,6 +311,6 @@ mod tests {
         let (world, mut ai, u) = wave_at(&ours, &theirs, settings);
         let back = Order::Move(FxVec::tile_center(3, 10));
         assert_eq!(led(&mut ai, &world), [(u, back)]);
-        assert!(ai.waves.is_empty());
+        assert_eq!(ai.waves, []);
     }
 }

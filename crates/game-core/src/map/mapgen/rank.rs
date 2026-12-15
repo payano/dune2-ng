@@ -139,7 +139,7 @@ mod tests {
             select_top(&scores, |i| i % 2 == 1, 2, 0),
             [false, true, false, true, false]
         );
-        assert!(select_top(&[], |_| true, 0, 0).is_empty());
+        assert_eq!(select_top(&[], |_| true, 0, 0), []);
     }
 
     #[test]

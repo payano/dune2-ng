@@ -200,6 +200,10 @@ fn integer_scaling_is_exact_and_integer_division_truncates() {
 }
 
 #[test]
+#[expect(
+    clippy::many_single_char_names,
+    reason = "operands and results of arithmetic laws read best as a, b, v, w, x"
+)]
 fn assign_operators_match_binary_operators() {
     let mut rng = TestRng(6);
     for _ in 0..1000 {

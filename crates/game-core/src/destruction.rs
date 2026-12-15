@@ -268,7 +268,7 @@ mod tests {
         let victim = world.spawn_unit(P1, UnitKind(1), at(4, 2));
         // The victim is unarmed; give it a few hits' worth of health.
         world.units[1].health = 12;
-        assert!(world.events().is_empty());
+        assert_eq!(world.events(), []);
         let events = run(&mut world, 200, |w| w.unit(victim).is_none());
         assert!(world.unit(victim).is_none(), "the victim died");
         assert!(world.unit(shooter).is_some());
@@ -297,7 +297,7 @@ mod tests {
         assert_eq!(w.expires, world.tick() - 1 + 100);
         // The next step's events start empty.
         world.step(&[]);
-        assert!(world.events().is_empty());
+        assert_eq!(world.events(), []);
     }
 
     #[test]
@@ -315,7 +315,7 @@ mod tests {
         }
         assert_eq!(world.wrecks().len(), 1);
         world.step(&[]);
-        assert!(world.wrecks().is_empty());
+        assert_eq!(world.wrecks(), []);
     }
 
     #[test]
@@ -327,7 +327,7 @@ mod tests {
         let victim = world.spawn_unit(P1, UnitKind(1), at(4, 2));
         world.units[1].health = 1;
         let events = run(&mut world, 100, |w| w.unit(victim).is_none());
-        assert!(world.wrecks().is_empty());
+        assert_eq!(world.wrecks(), []);
         assert!(matches!(
             events.as_slice(),
             [Event::UnitDestroyed { wreck: None, .. }]

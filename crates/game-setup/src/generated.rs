@@ -35,7 +35,7 @@ pub fn default_params(seed: u64) -> MapGenParams {
 /// [`StartError::InvalidParams`] if `!params.is_valid()`.
 pub fn start_with(params: &MapGenParams, rules: &Rules) -> Result<Started, StartError> {
     if !params.is_valid() {
-        return Err(StartError::InvalidParams(params.clone()));
+        return Err(StartError::InvalidParams(*params));
     }
     let seed = params.seed;
     let mut world = World::new(rules.clone(), mapgen::generate(params), seed);

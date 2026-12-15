@@ -264,7 +264,7 @@ mod tests {
         let u = unit(&world, id);
         assert_eq!(u.pos.x, Fx::from_int(6) - Fx::EPSILON);
         assert_eq!(u.target, Some(centre(9, 2)));
-        assert!(u.path.is_empty());
+        assert_eq!(u.path, []);
         assert_eq!(world.path_queue().collect::<Vec<_>>(), [id]);
         run_until_idle(&mut world, id, 200);
         assert_eq!(unit(&world, id).pos, centre(9, 2));

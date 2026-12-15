@@ -490,7 +490,7 @@ mod tests {
             (P1, (33, 5), (1, 1))
         );
         // Players never remember their own.
-        assert!(world.vision(P1).unwrap().remembered().is_empty());
+        assert_eq!(world.vision(P1).unwrap().remembered(), []);
         // The scout drives off; the building is destroyed out of sight: still remembered.
         world.step(&[crate::Command::move_to(
             P0,
@@ -516,7 +516,7 @@ mod tests {
             world.step(&[]);
         }
         assert!(world.sees_tile(P0, 33, 5));
-        assert!(ids(&world).is_empty());
+        assert_eq!(ids(&world), []);
     }
 
     #[test]

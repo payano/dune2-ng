@@ -2,8 +2,8 @@
 # Prints what to work on next, from the GitHub project board with id PVT_kwHOAHqH1s4BvNkv, for the
 # logged-in GitHub account: its own work in progress first, then the Ready queue by its Order field.
 # The next task is the first Ready item with no open blocker, no `decision` label and nobody else
-# assigned. Others' work in progress is listed so nobody starts it twice; work in progress with no
-# assignee is flagged. Items labelled `decision` wait on the owner and are listed apart.
+# assigned; Ready items without an Order come last. Others' work in progress is listed so nobody
+# starts it twice; work in progress with no assignee is flagged. Items labelled `decision` wait on the owner and are listed apart.
 # Needs `gh` (logged in, with the `project` scope) and `jq`.
 set -euo pipefail
 
@@ -47,7 +47,7 @@ gh api graphql -f query="$query" -f board="$board" | jq -r --arg me "$me" '
       + (if .owner then " (waits on owner)" else "" end)
       + (if .others != [] then " (taken by \(.others | join(", ")))" else "" end);
   ($items | map(select(.status == "In progress"))) as $doing
-  | ($items | map(select(.status == "Ready")) | sort_by(.order)) as $ready
+  | ($items | map(select(.status == "Ready")) | sort_by([.order == null, .order])) as $ready
   | ($ready | map(select(.blocked == 0 and (.owner | not) and .others == [])) | first) as $next
   | "Your work in progress (\($me)):",
     ($doing | map(select(.assignees | index($me)))[] | line),
@@ -57,7 +57,9 @@ gh api graphql -f query="$query" -f board="$board" | jq -r --arg me "$me" '
     "",
     (if $next then "Next: #\($next.n) \($next.title)" else "Next: nothing free and unblocked in Ready" end),
     "",
-    "Ready queue (by Order):", ($ready[] | "  \(.order | floor)" + line),
+    "Ready queue (by Order):",
+    ($ready[] | "  \(if .order == null then "-" else .order | floor end)" + line
+      + (if .order == null then " (no Order: set one on the board)" else "" end)),
     "",
     "Waiting on the owner (label decision):",
     ($items | map(select(.owner)) | sort_by(.order // 0)[] | line)'
