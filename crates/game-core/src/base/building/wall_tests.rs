@@ -157,7 +157,7 @@ fn units_go_around_walls_and_through_a_gap_shot_in_them() {
     assert!(world.building(post).is_none(), "the post was destroyed");
     assert_eq!(top, 0, "the way round");
     // Walls alone keep no one in the game.
-    assert!(!walls_at(&world).is_empty());
+    assert_ne!(walls_at(&world), []);
     assert!(matches!(world.standing(P0), Standing::Defeated { .. }));
 
     // Ordered to, the gun shoots a segment; its tile opens.

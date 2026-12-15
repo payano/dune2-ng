@@ -446,7 +446,7 @@ mod tests {
         );
         let rules = with_wall();
         assert_eq!(rules.walls_from(BuildingKind(0)), [WALL]);
-        assert!(rules.walls_from(BuildingKind(1)).is_empty());
+        assert_eq!(rules.walls_from(BuildingKind(1)), []);
         assert!(
             !rules
                 .made_at(BuildingKind(0))
@@ -460,7 +460,10 @@ mod tests {
     }
 
     #[test]
-    fn invalid_combat_rules_are_reported() {
+    fn invalid_weapons_are_reported() {
+        fn arc(rise: Fx, hit_radius: Fx) -> Flight {
+            Flight::Arc { rise, hit_radius }
+        }
         let weapon = |f: fn(&mut WeaponType)| {
             let mut r = rules();
             f(&mut r.weapons[0]);
@@ -472,9 +475,6 @@ mod tests {
         assert_eq!(weapon(|w| w.range = Rules::MAX_RANGE + Fx::EPSILON), bad);
         assert_eq!(weapon(|w| w.reload = 0), bad);
         assert_eq!(weapon(|w| w.projectile_speed = Fx::ZERO), bad);
-        fn arc(rise: Fx, hit_radius: Fx) -> Flight {
-            Flight::Arc { rise, hit_radius }
-        }
         assert_eq!(weapon(|w| w.flight = arc(-Fx::EPSILON, Fx::ONE)), bad);
         assert_eq!(
             weapon(|w| w.flight = arc(Rules::MAX_RISE + Fx::EPSILON, Fx::ONE)),
@@ -498,6 +498,10 @@ mod tests {
         );
         assert_eq!(weapon(|w| w.versus[1] = Rules::MAX_VERSUS + 1), bad);
         assert_eq!(weapon(|w| w.range = Rules::MAX_RANGE), Ok(()));
+    }
+
+    #[test]
+    fn invalid_units_and_buildings_are_reported() {
         let mut r = rules();
         r.units[1].health = 0;
         assert_eq!(r.validate(), Err(RulesError::BadHealth("harvester".into())));
@@ -516,6 +520,19 @@ mod tests {
             r.validate(),
             Err(RulesError::BadArmament("harvester".into()))
         );
+        let mut r = rules();
+        r.armours[1] = "light".into();
+        assert_eq!(r.validate(), Err(RulesError::DuplicateName("light".into())));
+        let mut r = rules();
+        r.units[1].sight = 0;
+        assert_eq!(r.validate(), Err(RulesError::BadSight("harvester".into())));
+        let mut r = rules();
+        r.buildings[2].sight = Rules::MAX_SIGHT + 1;
+        assert_eq!(r.validate(), Err(RulesError::BadSight("post".into())));
+    }
+
+    #[test]
+    fn invalid_world_settings_are_reported() {
         let mut r = rules();
         r.chase_range = -Fx::EPSILON;
         assert_eq!(r.validate(), Err(RulesError::BadChaseRange));
@@ -553,15 +570,6 @@ mod tests {
         assert_eq!(storm(|s| s.versus.push(100)), bad);
         assert_eq!(storm(|s| s.versus[0] = Rules::MAX_VERSUS + 1), bad);
         assert_eq!(storm(|s| s.radius = Rules::MAX_RANGE), Ok(()));
-        let mut r = rules();
-        r.armours[1] = "light".into();
-        assert_eq!(r.validate(), Err(RulesError::DuplicateName("light".into())));
-        let mut r = rules();
-        r.units[1].sight = 0;
-        assert_eq!(r.validate(), Err(RulesError::BadSight("harvester".into())));
-        let mut r = rules();
-        r.buildings[2].sight = Rules::MAX_SIGHT + 1;
-        assert_eq!(r.validate(), Err(RulesError::BadSight("post".into())));
     }
 
     #[test]

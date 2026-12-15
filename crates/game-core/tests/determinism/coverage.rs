@@ -285,10 +285,8 @@ impl Tally {
         for (was, unit) in before.kept(world) {
             self.hits += usize::from(unit.health < was.health);
             self.chasing += usize::from(
-                matches!(
-                    unit.order,
-                    Some(Order::Attack(_)) | Some(Order::AttackMove(_))
-                ) && unit.aim.is_some()
+                matches!(unit.order, Some(Order::Attack(_) | Order::AttackMove(_)))
+                    && unit.aim.is_some()
                     && unit.target.is_some(),
             );
             if unit.order != was.order {

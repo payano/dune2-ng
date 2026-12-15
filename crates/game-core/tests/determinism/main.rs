@@ -18,6 +18,7 @@
 
 #![allow(
     clippy::unwrap_used,
+    clippy::expect_used,
     reason = "the whole crate is a test; clippy only exempts `#[test]` functions here"
 )]
 

@@ -48,7 +48,7 @@ use noise::{Fields, NOISE_MAX, mix64};
 use rank::{cutoff, rank_key, score_of, select_top};
 
 /// Inputs to [`generate`]. All percentages are shares of the whole map area.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct MapGenParams {
     /// Width in tiles, `1..=Map::MAX_SIDE`.
     pub width: i32,

@@ -134,9 +134,9 @@ fn check_elevation(map: &Map, report: &ElevationReport, params: &MapGenParams) {
                 assert!(map.is_passable(x, y), "{ramp:?} lane {v} row {u}");
                 assert_eq!(map.slope(x, y), Some(1), "{ramp:?} lane {v} row {u}");
                 let uphill = top - u8::try_from(u).expect("short");
-                let corners = map.tile_corners(x, y).expect("on the map");
-                assert_eq!(corners.iter().filter(|&&h| h == uphill).count(), 2);
-                assert_eq!(corners.iter().filter(|&&h| h == uphill - 1).count(), 2);
+                let mut corners = map.tile_corners(x, y).expect("on the map");
+                corners.sort_unstable();
+                assert_eq!(corners, [uphill - 1, uphill - 1, uphill, uphill]);
             }
         }
     }

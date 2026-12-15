@@ -221,7 +221,7 @@ mod tests {
         // A 4×4 block has only a 2×2 top.
         let (map, levels) = plateau(12, 4);
         assert_eq!(Regions::of(&map).count(), 2);
-        assert!(sunken_plateaus(&map, &levels).is_empty());
+        assert_eq!(sunken_plateaus(&map, &levels), []);
     }
 
     #[test]
@@ -230,8 +230,8 @@ mod tests {
         let (mut map, levels) = plateau(24, 9);
         let report = place_ramps(&mut map, 1);
         assert_eq!(report.ramps.len(), 1);
-        assert!(report.closed.is_empty());
-        assert!(sunken_plateaus(&map, &levels).is_empty());
+        assert_eq!(report.closed, []);
+        assert_eq!(sunken_plateaus(&map, &levels), []);
     }
 
     #[test]
@@ -242,7 +242,7 @@ mod tests {
         let before = Regions::of(&map);
         let plateau = before.at(96, 10, 6).expect("the plateau's top is walkable");
         let report = place_ramps(&mut map, 3);
-        assert!(report.closed.is_empty());
+        assert_eq!(report.closed, []);
         assert!(report.ramps.len() >= 3, "{:?}", report.ramps);
         // Every tile of the top lies near a ramp, by walking on the plateau.
         let starts: Vec<(i32, i32)> = (report.ramps.iter())

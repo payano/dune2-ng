@@ -163,6 +163,10 @@ fn storm(world: &mut World) -> &mut Storm {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table entry per piece of state, so a new field is one more line here"
+)]
 fn checksum_changes_when_any_piece_of_state_changes() {
     type Mutation = (&'static str, fn(&mut World));
     let base = small_scenario();

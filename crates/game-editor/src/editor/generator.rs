@@ -284,7 +284,7 @@ pub fn generator_ui(ui: &mut egui::Ui, generator: &mut Generator, actions: &mut 
         ui.colored_label(egui::Color32::from_rgb(230, 90, 70), why.to_string());
         return;
     }
-    let params = generator.params.clone();
+    let params = generator.params;
     if changed && held {
         generator.dragged = true;
         actions.push(Action::Preview(params));
@@ -316,7 +316,7 @@ mod tests {
             p.rock_pct = 30;
             p.dunes_pct = 10;
             let job = Job {
-                params: p.clone(),
+                params: p,
                 stage: Stage::Full,
             };
             let data = make(&job, &rules).expect("a map");
@@ -347,7 +347,7 @@ mod tests {
         let p = params(7, 80);
         let terrain = make(
             &Job {
-                params: p.clone(),
+                params: p,
                 stage: Stage::Terrain,
             },
             &rules,
@@ -399,7 +399,7 @@ mod tests {
             let mut p = params(4, 64);
             p.rock_pct = rock;
             ed.generator.held = true;
-            crate::editor::actions::run(&mut ed, Action::Preview(p.clone()));
+            crate::editor::actions::run(&mut ed, Action::Preview(p));
             work(&mut ed, true);
             assert_eq!(ed.data().map, mapgen::generate(&p));
             assert!(ed.data().starts.is_empty());
@@ -407,7 +407,7 @@ mod tests {
         let mut p = params(4, 64);
         p.rock_pct = 30;
         ed.generator.held = false;
-        crate::editor::actions::run(&mut ed, Action::Generate(p.clone()));
+        crate::editor::actions::run(&mut ed, Action::Generate(p));
         work(&mut ed, true);
         assert!(!ed.status.error, "{:?}", ed.status);
         assert!(!ed.generator.busy());

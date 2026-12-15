@@ -184,7 +184,7 @@ mod tests {
             Err(PlaceError::NotBuildable)
         );
         assert_eq!(world.checksum(), before);
-        assert!(world.buildings().is_empty());
+        assert_eq!(world.buildings(), []);
     }
 
     #[test]

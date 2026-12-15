@@ -176,7 +176,7 @@ mod tests {
         sketch
             .spawn_building(PlayerId(0), BuildingKind(0), (2, 2))
             .unwrap();
-        assert!(world.buildings().is_empty());
+        assert_eq!(world.buildings(), []);
         assert!(!world.map().is_blocked(2, 2));
     }
 }

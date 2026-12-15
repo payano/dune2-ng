@@ -271,7 +271,7 @@ fn test_rules_are_valid_and_looked_up_by_name() {
     assert!(rules.is_producer(yard) && !rules.is_producer(BuildingKind(1)));
     // It makes units too: no builder (see the AI's rules for one).
     assert!(!rules.is_builder(yard) && !rules.is_builder(BuildingKind(1)));
-    assert!(rules.made_at(BuildingKind(2)).is_empty());
+    assert_eq!(rules.made_at(BuildingKind(2)), []);
     assert_eq!(rules.recipe(Item::Building(yard)), None);
     assert_eq!(rules.recipe(Item::Unit(UnitKind(1))).unwrap().cost, 200);
     assert_eq!(rules.recipe(Item::Unit(UnitKind(7))), None);
