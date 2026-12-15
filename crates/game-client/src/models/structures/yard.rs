@@ -140,3 +140,25 @@ fn crane_hook(m: &mut MeshBuilder, x: f32, z: f32) {
     m.cuboid(at(x, jib_y - 0.3, z), Vec3::new(0.012, 0.5, 0.012), DARK);
     m.cuboid(at(x, jib_y - 0.6, z), Vec3::new(0.2, 0.12, 0.2), TEAM_DARK);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn top(build: impl FnOnce(&mut MeshBuilder)) -> Vec3 {
+        let mut m = MeshBuilder::new();
+        build(&mut m);
+        m.build().bounds().expect("not empty").1
+    }
+
+    #[test]
+    fn the_crane_towers_over_the_control_tower_and_the_tower_over_the_hall() {
+        let hall_top = top(|m| hall(m, 0.0, 0.0, Vec2::new(2.0, 1.2))).y;
+        let tower_top = top(|m| control_tower(m, 1.0, 0.0)).y;
+        let crane_top = top(|m| crane(m, Vec3::ZERO, 2.0));
+        assert!(hall_top < tower_top && tower_top < crane_top.y);
+        assert!(crane_top.y > SLAB + MAST);
+        // The jib reaches its full length east of the mast.
+        assert!((crane_top.x - 2.0).abs() < 1e-3, "{crane_top}");
+    }
+}

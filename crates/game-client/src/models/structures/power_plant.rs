@@ -85,3 +85,33 @@ fn transformers(m: &mut MeshBuilder, w: f32, d: f32) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_cooling_tower_rises_over_the_north_west_and_is_the_tallest_part() {
+        let mut tower = MeshBuilder::new();
+        cooling_tower(&mut tower, 2.0, 2.0);
+        let (lo, hi) = tower.build().bounds().expect("not empty");
+        let centre = (lo + hi) / 2.0;
+        assert!(centre.x < 0.0 && centre.z < 0.0, "{centre}");
+        let mut plant = MeshBuilder::new();
+        power_plant(&mut plant, 2.0, 2.0);
+        let (_, plant_hi) = plant.build().bounds().expect("not empty");
+        assert!((plant_hi.y - hi.y).abs() < 1e-4, "{plant_hi} {hi}");
+    }
+
+    #[test]
+    fn the_tower_is_as_wide_as_the_narrow_side_allows() {
+        let width = |w: f32, d: f32| {
+            let mut m = MeshBuilder::new();
+            cooling_tower(&mut m, w, d);
+            let (lo, hi) = m.build().bounds().expect("not empty");
+            hi.x - lo.x
+        };
+        assert!((width(2.0, 3.0) - width(3.0, 2.0)).abs() < 1e-4);
+        assert!(width(3.0, 3.0) > width(2.0, 3.0));
+    }
+}

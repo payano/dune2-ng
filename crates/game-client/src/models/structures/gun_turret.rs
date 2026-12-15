@@ -88,3 +88,26 @@ fn gun(r: f32) -> MeshBuilder {
     t.cylinder(along(-0.6), 8, 0.042, 0.07, DARK);
     t
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_gun_turns_on_top_of_the_drum() {
+        let mut drum = MeshBuilder::new();
+        let (mount, _) = gun_turret(&mut drum, 1.0, 1.0);
+        let (_, drum_hi) = drum.build().bounds().expect("not empty");
+        assert!((mount.translation.y - (SLAB + DRUM)).abs() < 1e-4);
+        assert!(drum_hi.y <= mount.translation.y + 1e-4, "{drum_hi}");
+    }
+
+    #[test]
+    fn the_barrel_reaches_past_the_drum_toward_minus_z() {
+        let r = 0.4;
+        let (lo, hi) = gun(r).build().bounds().expect("not empty");
+        assert!(lo.z < -r - 0.2, "{lo}");
+        assert!(hi.z < r, "{hi}: the back stays over the drum");
+        assert!(!gun(r).build().team.is_empty());
+    }
+}

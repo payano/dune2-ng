@@ -123,3 +123,34 @@ impl Default for AiConfig {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_default_player_is_the_plain_one_its_docs_describe() {
+        let plain = AiConfig::default();
+        // Twice a second at 20 ticks a second.
+        assert_eq!(plain.think_interval, 10);
+        assert!(plain.build_order.is_empty() && plain.expand_order.is_empty());
+        assert_eq!(plain.harvesters_per_refinery, 2);
+        // Waves of 6, 8, …, 16.
+        let waves: Vec<u32> = (0..)
+            .map(|n| (plain.first_wave + n * plain.wave_growth).min(plain.max_wave))
+            .take(7)
+            .collect();
+        assert_eq!(waves, [6, 8, 10, 12, 14, 16, 16]);
+        // Every target is worth the same, so the nearest wins; it never pulls back.
+        let worth = TargetWorth {
+            per_tile: 0,
+            ..plain.targets
+        };
+        assert_eq!(worth, TargetWorth::default());
+        assert_eq!(plain.targets.per_tile, 1);
+        assert_eq!(plain.retreat_percent, 0);
+        assert_eq!((plain.defence_radius, plain.rally_distance), (12, 6));
+        // No scouts and no harvester escort.
+        assert_eq!((plain.scouts, plain.harvester_defence_radius), (0, 0));
+    }
+}

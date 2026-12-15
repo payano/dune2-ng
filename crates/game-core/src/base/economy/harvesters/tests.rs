@@ -10,14 +10,14 @@ use crate::rules::{BuildingKind, Rules, UnitKind};
 use crate::units::combat::{self, Target};
 use crate::world::UnitId;
 
-const P0: PlayerId = PlayerId(0);
+pub(super) const P0: PlayerId = PlayerId(0);
 const HARVESTER: UnitKind = UnitKind(1);
 const REFINERY: BuildingKind = BuildingKind(1);
 
 /// A 20×8 sand map with a rock pad at x 0..4, ore on the listed tiles, and for player 0 a
 /// 1×1 building at (0, 0) (a base to build from), a harvester at tile (6, 4) and, if
 /// `refinery`, a 2×2 refinery at (1, 3).
-fn field(ore: &[((i32, i32), u16)], refinery: bool) -> (World, UnitId) {
+pub(super) fn field(ore: &[((i32, i32), u16)], refinery: bool) -> (World, UnitId) {
     let mut map = Map::new(20, 8);
     for y in 0..8 {
         for x in 0..4 {
@@ -266,8 +266,8 @@ fn economies_run_in_lockstep() {
     assert!(a.credits(P0) > 0);
 }
 
-const GUN: UnitKind = UnitKind(0);
-const P1: PlayerId = PlayerId(1);
+pub(super) const GUN: UnitKind = UnitKind(0);
+pub(super) const P1: PlayerId = PlayerId(1);
 
 /// A 40×8 sand map with a rock pad at x 10..14 holding player 0's base and a 2×2 refinery
 /// at (11, 3); harvesters of player 0 at the listed tiles; ore on the listed tiles.

@@ -177,18 +177,15 @@ fn tile_index(width: i32, x: i32, y: i32) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::ramps::{RAMP_SPACING, walk};
-    use super::site::Site;
     use super::*;
-    use crate::map::relief::RAMP_WIDTH;
 
     /// A sand map `side` tiles square with a raised rock block of `block` tiles at (2, 2).
-    fn plateau(side: i32, block: i32) -> (Map, Vec<u8>) {
+    pub(super) fn plateau(side: i32, block: i32) -> (Map, Vec<u8>) {
         plateau_of((side, side), (block, block))
     }
 
     /// A sand map of `size` tiles with a raised rock block of `block` tiles at (2, 2).
-    fn plateau_of((width, height): (i32, i32), (bw, bh): (i32, i32)) -> (Map, Vec<u8>) {
+    pub(super) fn plateau_of((width, height): (i32, i32), (bw, bh): (i32, i32)) -> (Map, Vec<u8>) {
         let mut map = Map::new(width, height);
         let mut levels = vec![0; map.terrain_layer().len()];
         for y in 2..2 + bh {
@@ -232,38 +229,5 @@ mod tests {
         assert_eq!(report.ramps.len(), 1);
         assert_eq!(report.closed, []);
         assert_eq!(sunken_plateaus(&map, &levels), []);
-    }
-
-    #[test]
-    fn a_long_plateau_gets_ways_down_along_it() {
-        // A plateau 90 tiles long. One ramp joins it; with only that one, its far end
-        // lay up to 80 steps from the way down.
-        let (mut map, _) = plateau_of((96, 20), (90, 9));
-        let before = Regions::of(&map);
-        let plateau = before.at(96, 10, 6).expect("the plateau's top is walkable");
-        let report = place_ramps(&mut map, 3);
-        assert_eq!(report.closed, []);
-        assert!(report.ramps.len() >= 3, "{:?}", report.ramps);
-        // Every tile of the top lies near a ramp, by walking on the plateau.
-        let starts: Vec<(i32, i32)> = (report.ramps.iter())
-            .flat_map(|ramp| (0..RAMP_WIDTH).map(move |v| Site::tile(ramp, -1, v)))
-            .collect();
-        let steps = walk(&map, &before, plateau, &starts);
-        let farthest = (0..steps.len())
-            .filter(|&i| before.of_tile[i] == Some(plateau) && steps[i] != u32::MAX)
-            .map(|i| steps[i])
-            .max();
-        assert!(
-            farthest.is_some_and(|f| f < RAMP_SPACING + 4),
-            "{farthest:?} {:?}",
-            report.ramps
-        );
-        // No two ramps crowd each other.
-        for (i, a) in report.ramps.iter().enumerate() {
-            for b in &report.ramps[i + 1..] {
-                let apart = (a.top.0 - b.top.0).abs() + (a.top.1 - b.top.1).abs();
-                assert!(apart >= 16, "{a:?} {b:?}");
-            }
-        }
     }
 }

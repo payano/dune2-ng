@@ -90,3 +90,39 @@ fn annex(m: &mut MeshBuilder, centre: Vec3, size: Vec2) {
         DARK,
     );
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Team-coloured triangles of `teeth` saw teeth over a 2 × 2 hall.
+    fn team_triangles(teeth: i32) -> usize {
+        let mut m = MeshBuilder::new();
+        saw_teeth(&mut m, Vec3::ZERO, Vec2::splat(2.0), 0.8, teeth);
+        m.build().team.triangles()
+    }
+
+    #[test]
+    fn the_roof_has_a_tooth_per_tile_of_depth() {
+        let per_tooth = team_triangles(1);
+        assert!(per_tooth > 0);
+        assert_eq!(team_triangles(3), 3 * per_tooth);
+        let mut factory_3x3 = MeshBuilder::new();
+        factory(&mut MeshBuilder::new(), &mut factory_3x3, 3.0, 3.0);
+        let mut annex_only = MeshBuilder::new();
+        annex(&mut annex_only, Vec3::ZERO, Vec2::splat(0.5));
+        assert_eq!(
+            factory_3x3.build().team.triangles(),
+            3 * per_tooth + annex_only.build().team.triangles()
+        );
+    }
+
+    #[test]
+    fn the_teeth_sit_on_the_roof_within_the_hall() {
+        let mut m = MeshBuilder::new();
+        saw_teeth(&mut m, Vec3::ZERO, Vec2::splat(2.0), 0.8, 3);
+        let (lo, hi) = m.build().bounds().expect("not empty");
+        assert!(lo.y >= 0.8 - 1e-4, "{lo}");
+        assert!(lo.z >= -1.0 - 1e-3 && hi.z <= 1.0 + 0.02, "{lo} {hi}");
+    }
+}
